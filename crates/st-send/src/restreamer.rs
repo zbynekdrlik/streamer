@@ -1,4 +1,7 @@
 use std::error::Error;
+use std::io;
+use std::num::NonZeroU16;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::str::FromStr;
 
 use rml_rtmp::handshake::{Handshake, HandshakeProcessResult, PeerType};
@@ -39,7 +42,7 @@ impl FromStr for Restreamer {
     fn from_str(url: &str) -> Result<Self, Self::Err> {
         let parts = url.strip_prefix("rtmp://").map(|rest| rest.split('/').collect::<Vec<_>>());
         match parts.as_deref() {
-            Some([address, app, key]) if address.contains(':') && !app.is_empty() && !key.is_empty() => {
+            Some([address, app, key]) if is_whole(address) && !app.is_empty() && !key.is_empty() => {
                 let [address, app, key] = [address, app, key].map(|part| (*part).to_owned());
                 Ok(Self { address, app, key })
             }
@@ -48,20 +51,19 @@ impl FromStr for Restreamer {
     }
 }
 
+fn is_whole(address: &str) -> bool {
+    let parts = address.split_once(':');
+    parts.is_some_and(|(host, port)| !host.is_empty() && port.parse::<NonZeroU16>().is_ok())
+}
+
 impl Target for Restreamer {
     type Connection = Publishing;
     type Error = Trouble;
 
     async fn connect(&self) -> Result<Publishing, Trouble> {
-        let mut stream = TcpStream::connect(&self.address).await?;
-        // Each tag goes out at once, also a small one.
-        stream.set_nodelay(true)?;
+        let mut stream = dial(&self.address).await?;
         let early = shake_hands(&mut stream).await?;
-        let config = ClientSessionConfig {
-            tc_url: Some(format!("rtmp://{}/{}", self.address, self.app)),
-            ..ClientSessionConfig::new()
-        };
-        let (session, _) = ClientSession::new(config)?;
+        let (session, _) = ClientSession::new(ClientSessionConfig::new())?;
         let mut it = Publishing { stream, session };
         it.answer(&early).await?;
         let request = it.session.request_connection(self.app.clone());
@@ -72,6 +74,20 @@ impl Target for Restreamer {
     }
 }
 
+async fn dial(address: &str) -> io::Result<TcpStream> {
+    let stream = TcpStream::connect(address).await?;
+    // Each tag goes out at once, also a small one.
+    stream.set_nodelay(true)?;
+    Ok(stream)
+}
+
+/// The library breaks down at some of what a server may say, such as a message inside of another. After that only the
+/// connection is of no use.
+fn read<T, E: Into<Trouble>>(read: impl FnOnce() -> Result<T, E>) -> Result<T, Trouble> {
+    let read = catch_unwind(AssertUnwindSafe(read));
+    read.map_err(|_| "nobody can read what restreamer says")?.map_err(Into::into)
+}
+
 /// What the server said beyond its part of it is given back.
 async fn shake_hands(stream: &mut TcpStream) -> Result<Vec<u8>, Trouble> {
     let mut hands = Handshake::new(PeerType::Client);
@@ -79,7 +95,8 @@ async fn shake_hands(stream: &mut TcpStream) -> Result<Vec<u8>, Trouble> {
     let mut heard = [0; 4096];
     loop {
         let count = stream.read(&mut heard).await?;
-        match hands.process_bytes(some(&heard[..count])?)? {
+        let said = some(&heard[..count])?;
+        match read(|| hands.process_bytes(said))? {
             HandshakeProcessResult::InProgress { response_bytes } => {
                 stream.write_all(&response_bytes).await?
             }
@@ -114,10 +131,14 @@ impl Publishing {
         loop {
             let count = self.stream.read(&mut heard).await?;
             for said in self.answer(some(&heard[..count])?).await? {
-                if said == yes {
-                    return Ok(());
+                match said {
+                    said if said == yes => return Ok(()),
+                    ClientSessionEvent::ConnectionRequestRejected { description: why }
+                    | ClientSessionEvent::UnhandleableOnStatusCode { code: why } => {
+                        return Err(format!("restreamer refuses it: {why}").into());
+                    }
+                    other => info!("restreamer says {other:?}"),
                 }
-                info!("restreamer says {said:?}");
             }
         }
     }
@@ -125,7 +146,7 @@ impl Publishing {
     /// Hears what the server says, and answers what wants an answer. Gives what it means.
     async fn answer(&mut self, heard: &[u8]) -> Result<Vec<ClientSessionEvent>, Trouble> {
         let mut events = Vec::new();
-        for result in self.session.handle_input(heard)? {
+        for result in read(|| self.session.handle_input(heard))? {
             match result {
                 ClientSessionResult::RaisedEvent(event) => events.push(event),
                 other => self.say(other).await?,
@@ -157,5 +178,20 @@ impl Connection for Publishing {
             Kind::Sound => self.session.publish_audio_data(body, time, false),
         };
         self.say(packet?).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    /// With the wait for more a piece of sound would come up to 40 ms late.
+    #[tokio::test]
+    async fn it_does_not_wait_for_more_to_send() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stream = dial(&listener.local_addr().unwrap().to_string()).await.unwrap();
+        assert!(stream.nodelay().unwrap());
     }
 }

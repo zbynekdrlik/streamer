@@ -8,6 +8,31 @@ const key = (page: Page, name: string) =>
   page.getByRole('group', { name: 'Do náhľadu' }).getByRole('button', { name: new RegExp(`^${name}`) });
 const fade = (page: Page) => page.getByRole('button', { name: /^Prelínačka/ });
 const cut = (page: Page) => page.getByRole('button', { name: 'Strih', exact: true });
+/**
+ * Presses Strih as soon as the page shows this of a source, or that a fade is over, as somebody does whose finger is on
+ * its way already. It has to be asked for before that: a press from here comes much later on a busy computer. What it
+ * gives waits for the press.
+ */
+async function cutWhen(page: Page, shown: string | null): Promise<() => Promise<void>> {
+  const press = await cut(page).evaluateHandle((key: HTMLElement, shown) => {
+    const isShown = () =>
+      shown === null
+        ? !document.querySelector('.runs')
+        : [...document.querySelectorAll('.source .foot')].some((it) => it.textContent === shown);
+    if (isShown()) throw new Error('it is shown already');
+    const isPressed = new Promise<void>((done) => {
+      const changes = new MutationObserver(() => {
+        if (!isShown()) return;
+        changes.disconnect();
+        key.click();
+        done();
+      });
+      changes.observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
+    return { isPressed };
+  }, shown);
+  return () => press.evaluate(({ isPressed }) => isPressed);
+}
 
 test('a service: broadcast, preview, fade, recording, end', async ({ page, press, streamer }) => {
   const onAir = page.locator('.on-air');
@@ -109,9 +134,9 @@ for (const [name, change] of [['cut', cut], ['fade', fade]] as const) {
 }
 
 test('a double click is one press', async ({ page, press, streamer }) => {
+  const second = await cutWhen(page, 'POSTv programe');
   await press(cut(page));
-  await expect(key(page, 'POST')).toHaveAccessibleName('POST v programe');
-  await press(cut(page));
+  await second();
   await page.waitForTimeout(300);
   expect(await streamer.state()).toMatchObject({ program: 'post', preview: 'pre' });
   // Whoever chose something meanwhile means it.
@@ -123,17 +148,49 @@ test('a double click is one press', async ({ page, press, streamer }) => {
   await expect(key(page, 'POST')).toHaveAccessibleName('POST v programe');
 });
 
-test('a cut that is meant for the fade does not come after it', async ({ page, press, streamer }) => {
-  await press(fade(page));
-  await expect(fade(page)).toBeDisabled();
-  // The finger is on its way when the fade ends. A press from here can come much later on a busy computer.
-  await cut(page).evaluate((key: HTMLElement) => {
-    const press = () => (document.querySelector('.runs') ? requestAnimationFrame(press) : key.click());
-    press();
+for (const chosen of [undefined, 'PRO']) {
+  test(`a cut that is meant for the fade does not come after it, ${chosen ?? 'nothing'} chosen`, async ({ page, press, streamer }) => {
+    await streamer.command('take', { kind: 'fade', durationMs: 5000 });
+    await expect(fade(page)).toBeDisabled();
+    const pressed = await cutWhen(page, null);
+    if (chosen) await press(key(page, chosen));
+    await pressed();
+    await page.waitForTimeout(300);
+    expect(await streamer.state()).toMatchObject({ program: 'post', preview: chosen?.toLowerCase() ?? 'pre' });
   });
-  await expect(fade(page)).toBeEnabled();
+}
+
+test('of two people who cut to the same source the second one does not take it back', async ({ page, press, streamer }) => {
+  await press(key(page, 'PRO'));
+  await expect(key(page, 'PRO')).toHaveAccessibleName('PRO v náhľade');
+  await page.waitForTimeout(600);
+  const pressed = await cutWhen(page, 'PROv programe');
+  await streamer.command('program', { source: 'pro', kind: 'cut' });
+  await pressed();
   await page.waitForTimeout(300);
-  expect(await streamer.state()).toMatchObject({ program: 'post', preview: 'pre' });
+  expect(await streamer.state()).toMatchObject({ program: 'pro', preview: 'pre' });
+});
+
+test('what another person puts into the preview does not go out before it can be seen', async ({ page, streamer }) => {
+  await expect(key(page, 'POST')).toHaveAccessibleName('POST v náhľade');
+  const pressed = await cutWhen(page, 'PROv náhľade');
+  await streamer.command('preview', { source: 'pro' });
+  await pressed();
+  await expect(key(page, 'POST')).toHaveAccessibleName('POST v programe');
+});
+
+test('the keys do not depend on the clock', async ({ page, press }) => {
+  await page.addInitScript(() => {
+    const now = Date.now.bind(Date);
+    addEventListener('set-back', () => (Date.now = () => now() - 60_000));
+  });
+  await page.reload();
+  await press(cut(page));
+  await expect(key(page, 'POST')).toHaveAccessibleName('POST v programe');
+  await page.evaluate(() => dispatchEvent(new Event('set-back')));
+  await page.waitForTimeout(600);
+  await press(cut(page));
+  await expect(key(page, 'PRE')).toHaveAccessibleName('PRE v programe');
 });
 
 test('of two quick presses the last one is in the preview', async ({ page, press, streamer }) => {

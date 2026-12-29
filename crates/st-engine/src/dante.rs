@@ -190,6 +190,22 @@ mod tests {
         assert_eq!(counted(TIMING, false, Counts::default(), &watch).signal, Signal::Off, "it does not come");
     }
 
+    /// A thread that is held up again and again.
+    #[test]
+    fn sound_with_a_hole_every_second_time_is_late() {
+        let mut watch = Watch::default();
+        let mut late = Vec::new();
+        for n in 0..240 {
+            watch.look(n >= 200 || n % 2 == 0);
+            if counted(TIMING, true, Counts::default(), &watch).signal == Signal::Late {
+                late.push(n);
+            }
+        }
+        // From the 60th hole on until there was none for a second.
+        assert_eq!(late, (119..229).collect::<Vec<_>>());
+        assert_eq!(watch.outages, 1);
+    }
+
     #[test]
     fn a_delay_that_the_tape_does_not_have_is_refused() {
         let folder = tempfile::tempdir().unwrap();

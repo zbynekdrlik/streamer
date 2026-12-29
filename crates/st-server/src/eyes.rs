@@ -34,3 +34,13 @@ impl Eyes {
 fn rates() -> Rates {
     Rates::new(VIEW_RATES.0, &VIEW_RATES.1)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_has_the_rates_that_the_card_is_given() {
+        assert_eq!(rates().steps(), [10_000_000, 5_000_000, 3_000_000, 1_500_000]);
+    }
+}

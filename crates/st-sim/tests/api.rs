@@ -240,9 +240,9 @@ async fn it_says_what_comes_from_the_strih() {
         let status = pretend(address, "/sim/inputs", body.clone()).await;
         assert!((400..500).contains(&status), "{body}: {status}");
     }
-    for _ in 0..2 {
-        let all = json!({"picture": {"lost": u64::MAX}, "sound": {"lost": u64::MAX}});
-        assert_eq!(pretend(address, "/sim/inputs", all).await, 204);
+    // That long the signal would have to be `lost`.
+    for (pictures, samples, status) in [(14, 23_999, 204), (15, 0, 400), (0, 24_000, 400)] {
+        let missing = json!({"picture": {"lost": pictures}, "sound": {"lost": samples}});
+        assert_eq!(pretend(address, "/sim/inputs", missing).await, status, "{pictures} {samples}");
     }
-    assert_eq!(count("picture", "signal").await, "ok");
 }

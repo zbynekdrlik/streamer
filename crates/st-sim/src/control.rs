@@ -17,6 +17,10 @@ struct SignalBody {
     signal: Signal,
 }
 
+/// Half a second.
+const HALF_PICTURES: u64 = 15;
+const HALF_SAMPLES: u64 = 24_000;
+
 /// What is not said stays as it is. A field with a wrong name would do nothing without a word.
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -55,6 +59,10 @@ pub fn router(control: Control) -> Router {
         let MissingBody { picture, sound } = body;
         // Sound has no place of its own, so it cannot come late for it.
         if matches!(sound.signal, Some(Signal::Unknown | Signal::Late)) {
+            return StatusCode::BAD_REQUEST;
+        }
+        // After half a second without a picture the signal is `lost`, and that is said to the address of the source.
+        if picture.lost >= HALF_PICTURES || sound.lost >= HALF_SAMPLES {
             return StatusCode::BAD_REQUEST;
         }
         let missing = Missing { pictures: picture.lost, samples: sound.lost, sound: sound.signal };

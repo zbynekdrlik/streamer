@@ -42,8 +42,8 @@ impl Aac {
         &self.config
     }
 
-    /// Takes what comes next, all of it, and gives the packets that are full. One that could not be encoded is only a
-    /// hole: those after it are in their places.
+    /// Takes what comes next, all of it, and gives the packets that are full. One that could not be encoded is a hole:
+    /// the one after it still has wrong sound, and all others are in their places.
     pub fn write(&mut self, frames: &[Frame]) -> Vec<Result<Packet, Error>> {
         self.cutter.write(frames, |samples| Ok(self.encoder.encode_access_unit_f64(samples)?))
     }

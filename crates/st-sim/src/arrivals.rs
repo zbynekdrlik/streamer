@@ -101,7 +101,11 @@ impl Arrivals {
     }
 
     fn sound(&mut self, new: u64) {
-        let missing = if self.sound == Signal::Lost { new } else { new.min(self.samples_to_miss) };
+        let missing = match self.sound {
+            Signal::Ok | Signal::Late => new.min(self.samples_to_miss),
+            Signal::Lost => new,
+            Signal::Off | Signal::Unknown => return,
+        };
         self.samples_to_miss = self.samples_to_miss.saturating_sub(missing);
         self.samples_lost += missing;
         self.packets += (new - missing) / PACKET;

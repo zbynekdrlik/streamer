@@ -197,5 +197,8 @@ fn the_sound_of_the_strih_is_counted() {
     let back = Missing { sound: Some(Signal::Ok), ..Missing::default() };
     bench.pretend(Pretended::Missing(back)).wait(1_000);
     assert_eq!(counts(&bench), (Signal::Ok, 8_940, 48_960));
+    let off = Missing { sound: Some(Signal::Off), ..Missing::default() };
+    bench.pretend(Pretended::Missing(off)).wait(1_000);
+    assert_eq!(counts(&bench), (Signal::Off, 8_940, 48_960));
     assert_eq!(bench.picture().lost, Some(0));
 }

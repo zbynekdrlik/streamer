@@ -122,6 +122,9 @@ mod tests {
         ] {
             assert_eq!(heard::<Message>(wrong), None, "{wrong:?}");
         }
+        let long = |length: usize| [&[WRITES, 0, 0, 0, 0, 0, 0, 0, 1][..], &vec![b'a'; length]].concat();
+        assert!(heard::<Answer>(&long(255)).is_some(), "the longest name of a file");
+        assert_eq!(heard::<Answer>(&long(256)), None);
         let no_text = [WRITES, 0, 0, 0, 0, 0, 0, 0, 1, 0xff];
         let of_the_engine = [PICTURE, 0, 0, 0, 0, 0, 0, 0, 1];
         assert_eq!([heard::<Answer>(&no_text), heard(&of_the_engine)], [None, None]);

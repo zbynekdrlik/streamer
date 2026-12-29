@@ -151,7 +151,7 @@ impl Bench {
             people: vec!["companion".into()],
         };
         let desk = Desk::open(setup, None, Now { wall_ms: 1_000, run_ms: 0 }).unwrap();
-        let (requests, taken) = mpsc::channel(8);
+        let (requests, taken) = mpsc::channel(64);
         let (rig, queue, reel) = (Shared::default(), Arc::<Queue>::default(), Arc::<Queue>::default());
         let config = EncoderConfig::new().rate_control_mode(RateControlMode::Off).skip_frames(false);
         let encoder = Encoder::with_api_config(OpenH264API::from_source(), config).unwrap();
@@ -278,6 +278,32 @@ fn it_makes_a_picture_and_its_sound_for_each_slot() {
         let asked: Vec<_> = rig.pictures.iter().filter(|(of, _)| *of == source).map(|it| it.1).collect();
         assert_eq!(asked, (FIRST..FIRST + 12).collect::<Vec<_>>(), "{source:?} is counted in every slot");
     }
+}
+
+/// However much comes at once, the slot has its time: the rest is done with the next ones.
+#[test]
+fn a_flood_does_not_hold_up_a_slot() {
+    let mut bench = Bench::new();
+    bench.ask("recording", json!({"on": true}));
+    let before = bench.state().rev;
+    for n in 0..1000 {
+        bench.tell_file.send((1, Some(format!("{n}.mkv")))).unwrap();
+    }
+    let now = bench.beats(1).state();
+    assert_eq!(now.recording.file.as_deref(), Some("999.mkv"));
+    assert!(now.rev - before <= 2, "{} changes in one slot", now.rev - before);
+
+    let mut answers: Vec<_> = (0..64).map(|_| bench.ask("preview", json!({"source": "post"}))).collect();
+    let mut answered = || {
+        let before = answers.len();
+        answers.retain_mut(|answer| answer.try_recv().is_err());
+        before - answers.len()
+    };
+    let in_a_slot = [(); 5].map(|()| {
+        bench.beat(0);
+        answered()
+    });
+    assert_eq!(in_a_slot, [16, 16, 16, 16, 0]);
 }
 
 #[test]

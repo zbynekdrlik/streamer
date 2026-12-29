@@ -195,6 +195,23 @@ mod tests {
     }
 
     #[test]
+    fn sound_with_a_wrong_time_does_not_take_the_place_of_the_right_one() {
+        let pages = Pages::new(893);
+        let sounds = |n: u64, level| {
+            let (at_ns, frames) = (made(n) - 100 * MS, vec![[level; 2]; PICTURE]);
+            says(&pages, Some(Message::Sound { page: Page::Post, at_ns, frames }));
+        };
+        let heard = |n| pages.sound(Page::Post, Slot(FIRST.0 + n))[800];
+        assert_eq!(heard(0), [0.0; 2]);
+        sounds(2, 0.5);
+        for wrong in [600, 108_000, 1_000_000] {
+            sounds(wrong, 0.9);
+        }
+        sounds(3, 0.6);
+        assert_eq!([heard(2), heard(3)], [[0.5; 2], [0.6; 2]]);
+    }
+
+    #[test]
     fn the_last_picture_stays_when_the_page_is_gone() {
         let pages = Pages::new(893);
         let signals = || [Page::Pre, Page::Post].map(|page| pages.signal(page));
@@ -216,17 +233,25 @@ mod tests {
     #[test]
     fn pictures_with_a_wrong_time_do_not_stop_the_page() {
         let pages = Pages::new(893);
-        // Far in the future, and more than wait.
-        for n in 0..WAIT as u8 {
-            draws(&pages, Page::Pre, made(1000 + u64::from(n)), n);
+        // More than wait, and all of them soon.
+        for n in 0..=WAIT as u8 {
+            draws(&pages, Page::Pre, made(20 + u64::from(n)), n);
         }
-        assert_eq!(shown(&pages, Page::Pre, 0..1), [None]);
-        draws(&pages, Page::Pre, made(2000), 100);
-        assert_eq!(shown(&pages, Page::Pre, 1..2), [Some(0)]);
-        // The clock was set back: what was to come later is of no use.
+        assert_eq!(shown(&pages, Page::Pre, 0..2), [Some(0); 2]);
+        // The clock was set back a little: what was to come later is of no use.
         draws(&pages, Page::Pre, made(1), 101);
         draws(&pages, Page::Pre, made(1), 102);
-        assert_eq!(shown(&pages, Page::Pre, 2..1200).iter().filter(|it| **it != Some(102)).count(), 2);
+        assert_eq!(shown(&pages, Page::Pre, 2..100).iter().filter(|it| **it != Some(102)).count(), 2);
+        // Far in the future. It would wait for an hour, and the page stands still meanwhile.
+        for (slot, picture) in [(100, 103), (101, 104)] {
+            draws(&pages, Page::Pre, made(108_000 + slot), picture);
+            assert_eq!(shown(&pages, Page::Pre, slot..slot + 1), [Some(picture)]);
+        }
+        // Its clock is right again, or the one of the engine was set back by a minute.
+        draws(&pages, Page::Pre, made(102), 105);
+        assert_eq!(shown(&pages, Page::Pre, 104..107), [Some(104), Some(105), Some(105)]);
+        draws(&pages, Page::Pre, made(1902), 106);
+        assert_eq!(shown(&pages, Page::Pre, 107..108), [Some(106)]);
     }
 
     #[test]

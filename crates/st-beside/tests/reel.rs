@@ -12,7 +12,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 
 const CONFIG: [u8; 2] = [0x11, 0x90];
 const SOON: Duration = Duration::from_secs(5);
@@ -61,6 +61,20 @@ impl Rig {
         self.wanted.send(run).unwrap();
     }
 
+    /// Until a key picture is asked for.
+    async fn opened(&self) {
+        while !self.queue.wants_key() {
+            sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    /// More than it keeps. Without a recording none of it waits for anybody.
+    fn nobody_is_missed(&self) {
+        let before = self.queue.left_out();
+        (0..200).for_each(|slot| self.queue.put(picture(slot, true)));
+        assert_eq!(self.queue.left_out(), before, "it is kept for nobody");
+    }
+
     /// Until so much was said.
     async fn told(&self, much: usize) -> Vec<(u64, Option<String>)> {
         for _ in 0..500 {
@@ -71,6 +85,10 @@ impl Rig {
         }
         self.told.lock().unwrap().clone()
     }
+}
+
+async fn writes(out: &mut UnixStream, run: u64, name: &str) {
+    say(out, &Answer { run, file: Some(name.into()) }).await.unwrap();
 }
 
 async fn next(out: &mut UnixStream) -> Option<Message> {
@@ -84,9 +102,7 @@ async fn a_recording_begins_with_a_key_picture_and_ends() {
     rig.queue.put(picture(1, true));
     rig.want(Some(7));
     assert_eq!(next(&mut out).await, Some(begin(7)));
-    while !rig.queue.wants_key() {
-        sleep(Duration::from_millis(1)).await;
-    }
+    rig.opened().await;
     let sound = Packet::Sound(Sound { at: -5, data: vec![9; 4] });
     for packet in [picture(2, false), sound.clone(), picture(3, true), picture(4, false)] {
         rig.queue.put(packet);
@@ -101,6 +117,7 @@ async fn a_recording_begins_with_a_key_picture_and_ends() {
     rig.want(None);
     assert_eq!(next(&mut out).await, Some(Message::End));
     assert!(!rig.queue.wants_key());
+    rig.nobody_is_missed();
     // One after the other, without a pause between them.
     rig.want(Some(8));
     assert_eq!(next(&mut out).await, Some(begin(8)));
@@ -112,16 +129,14 @@ async fn a_recording_begins_with_a_key_picture_and_ends() {
     timeout(SOON, rig.task).await.expect("it goes on").unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn whoever_comes_again_goes_on_with_the_recording() {
     let rig = Rig::new();
     rig.want(Some(1));
     for _ in 0..2 {
         let mut out = rig.out().await;
         assert_eq!(next(&mut out).await, Some(begin(1)));
-        while !rig.queue.wants_key() {
-            sleep(Duration::from_millis(1)).await;
-        }
+        rig.opened().await;
         rig.queue.put(picture(5, true));
         assert_eq!(next(&mut out).await, Some(Message::Packet(picture(5, true))));
     }
@@ -131,6 +146,82 @@ async fn whoever_comes_again_goes_on_with_the_recording() {
     out.write_all(&[0, 0, 0, 1, 99]).await.unwrap();
     assert_eq!(next(&mut out).await, None);
     assert_eq!(rig.told(0).await, []);
+}
+
+/// Each new one has to begin with a key picture, and too many of them spoil the broadcast.
+#[tokio::test(start_paused = true)]
+async fn whoever_ends_again_and_again_waits_for_the_next_time() {
+    let rig = Rig::new();
+    rig.want(Some(1));
+    let began = Instant::now();
+    for _ in 0..5 {
+        let mut out = rig.out().await;
+        assert_eq!(next(&mut out).await, Some(begin(1)));
+        rig.opened().await;
+        drop(out);
+        sleep(Duration::from_millis(20)).await;
+        rig.nobody_is_missed();
+    }
+    assert!(began.elapsed() >= Duration::from_secs(4), "{:?}", began.elapsed());
+}
+
+/// It takes everything, and nothing comes out of it.
+#[tokio::test(start_paused = true)]
+async fn it_is_said_when_no_file_is_named() {
+    let rig = Rig::new();
+    let mut out = rig.out().await;
+    rig.want(Some(1));
+    sleep(Duration::from_millis(4900)).await;
+    assert_eq!(rig.told(0).await, []);
+    sleep(Duration::from_millis(200)).await;
+    assert_eq!(rig.told(0).await, [(1, None)]);
+    writes(&mut out, 1, "a").await;
+    assert_eq!(rig.told(2).await[1..], [(1, Some("a".into()))]);
+    // The next one has the same time.
+    rig.want(Some(2));
+    sleep(Duration::from_millis(5100)).await;
+    assert_eq!(rig.told(0).await[2..], [(2, None)]);
+    // Without a recording nothing is to be written.
+    rig.want(None);
+    sleep(Duration::from_secs(60)).await;
+    assert_eq!(rig.told(0).await.len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_is_said_when_whoever_writes_ends_again_and_again() {
+    let rig = Rig::new();
+    rig.want(Some(1));
+    let mut out = rig.out().await;
+    writes(&mut out, 1, "a").await;
+    assert_eq!(rig.told(1).await, [(1, Some("a".into()))]);
+    sleep(Duration::from_secs(60)).await;
+    drop(out);
+    for _ in 0..10 {
+        sleep(Duration::from_secs(2)).await;
+        let _out = rig.out().await;
+        sleep(Duration::from_secs(1)).await;
+    }
+    assert_eq!(rig.told(0).await[1..], [(1, None)], "it is said once");
+
+    // One that names a file each time writes only pieces.
+    for name in ["b", "c"] {
+        let mut out = rig.out().await;
+        writes(&mut out, 1, name).await;
+        sleep(Duration::from_secs(1)).await;
+        drop(out);
+        sleep(Duration::from_secs(1)).await;
+    }
+    let files = ["b", "c"].map(|name| [(1, Some(name.into())), (1, None)]);
+    assert_eq!(rig.told(0).await[2..], files.concat());
+
+    // It was well for some time, so whoever comes again soon does not count.
+    let mut out = rig.out().await;
+    writes(&mut out, 1, "d").await;
+    sleep(Duration::from_secs(6)).await;
+    drop(out);
+    sleep(Duration::from_secs(4)).await;
+    writes(&mut rig.out().await, 1, "e").await;
+    assert_eq!(rig.told(8).await[6..], [(1, Some("d".into())), (1, Some("e".into()))]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -157,17 +248,16 @@ async fn it_is_said_when_nobody_writes() {
 #[tokio::test(start_paused = true)]
 async fn whoever_takes_nothing_is_let_go() {
     let rig = Rig::new();
-    let stuck = rig.out().await;
+    let mut stuck = rig.out().await;
     rig.want(Some(1));
+    writes(&mut stuck, 1, "a").await;
     // A picture that finds no room in the socket.
-    while !rig.queue.wants_key() {
-        sleep(Duration::from_millis(1)).await;
-    }
+    rig.opened().await;
     rig.queue.put(Packet::Picture(Picture { slot: 1, is_key: true, data: vec![1; 4 << 20] }));
     sleep(Duration::from_secs(9)).await;
-    assert_eq!(rig.told(0).await, []);
+    assert_eq!(rig.told(0).await.len(), 1);
     sleep(Duration::from_secs(7)).await;
-    assert_eq!(rig.told(0).await, [(1, None)], "ten seconds, and five until somebody else comes");
+    assert_eq!(rig.told(0).await[1..], [(1, None)], "ten seconds, and five until somebody else comes");
     drop(stuck);
     let mut out = rig.out().await;
     assert_eq!(next(&mut out).await, Some(begin(1)));

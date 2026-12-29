@@ -95,6 +95,7 @@ pub fn unheard(phase: &Phase) -> Option<String> {
         Phase::Fault => "Prehliadač zvuk neprehral. Vypni počúvanie a zapni ho znova.",
         Phase::TooOld => "Tento prehliadač je na počúvanie starý, treba novší",
         Phase::NotSecure => "Počúvať sa dá len na adrese, ktorá sa začína https://",
+        Phase::NotPlayable => "Tento prehliadač zvuk zo streamera neprehrá, treba iný",
         Phase::NoServer => "streamer zvuk nedáva. Skús to znova o chvíľu.",
     };
     Some(words.into())

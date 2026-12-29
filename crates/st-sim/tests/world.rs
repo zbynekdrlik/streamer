@@ -1,0 +1,131 @@
+//! The pretended surroundings with the real rules.
+
+use jiff::tz::TimeZone;
+use st_api::{Command, OnAir, OnArgs, Signal, SourceId, State, Switch, Writing};
+use st_core::{Now, Setup, Streamer, Wanted};
+use st_sim::{Pretended, World};
+
+struct Bench {
+    streamer: Streamer,
+    world: World,
+    now: Now,
+}
+
+impl Bench {
+    fn new() -> Self {
+        // 29.12.2026 17:00:00 in Bratislava
+        let now = Now { wall_ms: 1_798_560_000_000, run_ms: 50 };
+        let setup =
+            Setup { version: "0".into(), box_name: "sim".into(), fade_ms: 0, people: vec!["deck".into()] };
+        let world = World::new(TimeZone::get("Europe/Bratislava").unwrap());
+        let mut bench = Self { streamer: Streamer::new(setup, Wanted::default(), now), world, now };
+        bench.wait(0);
+        bench
+    }
+
+    /// Time goes on in steps of 100 ms.
+    fn wait(&mut self, ms: u64) -> &mut Self {
+        for step in 0..=ms / 100 {
+            if step > 0 {
+                self.now = Now { wall_ms: self.now.wall_ms + 100, run_ms: self.now.run_ms + 100 };
+            }
+            self.streamer.step(self.now);
+            for news in self.world.follow(&self.streamer.wanted(), self.now) {
+                self.streamer.hear(news, self.now);
+            }
+        }
+        self
+    }
+
+    fn pretend(&mut self, pretended: Pretended) -> &mut Self {
+        self.world.pretend(pretended);
+        self.wait(0)
+    }
+
+    fn broadcast(&mut self, on: bool) -> &mut Self {
+        let command = Command::Broadcast(OnArgs { on: Switch::Set(on) });
+        self.streamer.apply(&command, "deck", self.now).unwrap();
+        self.wait(0)
+    }
+
+    fn record(&mut self, on: bool) -> &mut Self {
+        let command = Command::Recording(OnArgs { on: Switch::Set(on) });
+        self.streamer.apply(&command, "deck", self.now).unwrap();
+        self.wait(0)
+    }
+
+    fn state(&self) -> &State {
+        self.streamer.state()
+    }
+
+    fn on_air(&self) -> OnAir {
+        self.state().broadcast.state
+    }
+
+    fn tape(&self) -> (Writing, Option<&str>) {
+        (self.state().recording.state, self.state().recording.file.as_deref())
+    }
+}
+
+#[test]
+fn all_pictures_are_there_until_one_is_lost() {
+    let mut bench = Bench::new();
+    assert!(bench.state().sources.iter().all(|source| source.signal == Signal::Ok));
+    assert_eq!(bench.state().alerts, []);
+    bench.pretend(Pretended::Signal(SourceId::Pro, Signal::Lost));
+    let lost: Vec<_> =
+        bench.state().sources.iter().filter(|s| s.signal != Signal::Ok).map(|s| s.id).collect();
+    assert_eq!(lost, [SourceId::Pro]);
+    let rev = bench.wait(1_000).state().rev;
+    assert_eq!(bench.pretend(Pretended::Signal(SourceId::Pro, Signal::Ok)).state().rev, rev + 1);
+}
+
+#[test]
+fn a_broadcast_is_live_a_moment_later() {
+    let mut bench = Bench::new();
+    assert_eq!(bench.broadcast(true).on_air(), OnAir::Connecting);
+    assert_eq!(bench.wait(200).on_air(), OnAir::Connecting);
+    assert_eq!(bench.wait(100).on_air(), OnAir::Live);
+    assert_eq!(bench.broadcast(false).on_air(), OnAir::Off);
+    assert_eq!(bench.broadcast(true).on_air(), OnAir::Connecting, "the next one begins anew");
+    assert_eq!(bench.wait(300).on_air(), OnAir::Live);
+}
+
+#[test]
+fn an_outage_begins_and_ends() {
+    let mut bench = Bench::new();
+    bench.broadcast(true).wait(300).pretend(Pretended::Restreamer(false));
+    assert_eq!((bench.on_air(), bench.state().alerts.len()), (OnAir::Retrying, 1));
+    bench.wait(5_000).pretend(Pretended::Restreamer(true));
+    assert_eq!(bench.on_air(), OnAir::Retrying);
+    assert_eq!(bench.wait(200).on_air(), OnAir::Retrying);
+    bench.wait(100);
+    assert_eq!((bench.on_air(), bench.state().alerts.len()), (OnAir::Live, 0));
+}
+
+/// The old one ended and the new one began between two looks, as when somebody presses twice.
+#[test]
+fn a_new_broadcast_is_not_taken_for_the_old_one() {
+    let mut bench = Bench::new();
+    bench.broadcast(true).wait(300);
+    for on in [false, true] {
+        let command = Command::Broadcast(OnArgs { on: Switch::Set(on) });
+        bench.streamer.apply(&command, "deck", bench.now).unwrap();
+    }
+    assert_eq!(bench.wait(0).on_air(), OnAir::Connecting);
+    assert_eq!(bench.wait(300).on_air(), OnAir::Live);
+}
+
+#[test]
+fn a_recording_has_the_time_of_its_beginning_for_a_name() {
+    let mut bench = Bench::new();
+    assert_eq!(bench.record(true).tape(), (Writing::Writing, Some("2026-12-29 17-00-00.mkv")));
+    let rev = bench.state().rev;
+    assert_eq!(bench.wait(5_000).state().rev, rev, "it is told once");
+    bench.pretend(Pretended::Disk(false));
+    assert_eq!((bench.tape(), bench.state().alerts.len()), ((Writing::Failed, None), 1));
+    bench.wait(5_000).pretend(Pretended::Disk(true));
+    assert_eq!(bench.tape(), (Writing::Writing, Some("2026-12-29 17-00-10.mkv")));
+    bench.record(false).wait(2_000).record(true);
+    assert_eq!(bench.tape(), (Writing::Writing, Some("2026-12-29 17-00-12.mkv")));
+}

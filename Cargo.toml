@@ -11,6 +11,7 @@ license = "LicenseRef-Proprietary"
 [workspace.dependencies]
 st-api = { path = "crates/st-api" }
 st-core = { path = "crates/st-core" }
+jiff = "0.2"
 schemars = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

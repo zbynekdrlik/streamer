@@ -224,7 +224,7 @@ fn a_recording_does_not_wait_for_the_end_of_the_last_one() {
     sleep(Duration::from_millis(100));
     goes.send(()).unwrap();
     writer.close();
-    slow.join().unwrap();
+    assert!(slow.is_finished(), "it did not wait for the first one");
     let files = files(folder.path());
     assert_eq!(files.len(), 2);
     for (n, file) in (0..).zip(&files) {

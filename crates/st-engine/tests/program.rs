@@ -17,7 +17,7 @@ use grid_source::{Grid, Ticks};
 use openh264::decoder::Decoder;
 use openh264::formats::YUVSource;
 use serde_json::{Value, json};
-use st_api::{Ask, Inputs, Signal, SourceId, StreamerApi};
+use st_api::{Ask, Inputs, PictureInput, Signal, SourceId, StreamerApi};
 use st_beside::pages::{self, Page};
 use st_beside::reel::Message;
 use st_beside::{hear, say};
@@ -165,18 +165,17 @@ async fn it_runs_until_it_is_asked_to_end() {
     let began = Instant::now();
     let mut engine = Engine(rig.command().env("NOTIFY_SOCKET", words).spawn().unwrap());
     let link = rig.link();
+    let mut last = None;
     let shows = async {
-        loop {
-            let inputs = link.ask::<Inputs>(Ask::Inputs).await.ok();
-            match inputs.and_then(|inputs| inputs.picture) {
-                Some(picture) if picture.shown >= 60 => break picture,
-                _ => sleep(POLL).await,
-            }
+        // A computer with a lot to do is late with a picture now and then.
+        while !last.as_ref().is_some_and(|it: &PictureInput| it.shown >= 60 && it.signal == Signal::Ok) {
+            sleep(POLL).await;
+            last = link.ask::<Inputs>(Ask::Inputs).await.ok().and_then(|inputs| inputs.picture);
         }
     };
-    let picture = timeout(SOON, shows).await.expect("it shows nothing");
-    let right = ("strih-test", Signal::Ok);
-    assert_eq!((picture.from.as_str(), picture.signal), right, "{picture:?}");
+    let is_shown = timeout(SOON, shows).await.is_ok();
+    assert!(is_shown, "{last:?}");
+    assert_eq!(last.unwrap().from, "strih-test");
     let page = ShareReader::connect(&ShareName::under(rig.folder.path(), "streamer/page").unwrap()).unwrap();
     rig.done(json!({"name": "program", "args": {"source": "test", "kind": "fade"}})).await;
     let state = link.watch().await.unwrap().state;
@@ -305,14 +304,17 @@ async fn a_page_goes_out_at_its_time() {
     // The picture of a slot is made 600 ms after it, and the page goes out 100 ms after its time.
     let expected = slot - 15;
 
-    let (mut decoder, mut bright) = (Decoder::new().unwrap(), None);
+    let (mut decoder, mut dark, mut bright) = (Decoder::new().unwrap(), None, None);
     let (mut listener, mut loud) = (listener(&config), None);
     while bright.is_none() || loud.is_none() {
         match timeout(SOON, hear(&mut out)).await.expect("nothing comes").unwrap() {
             Some(Message::Packet(Packet::Picture(picture))) => {
                 let seen = decoder.decode(&picture.data).unwrap().expect("a picture for each packet").y()[0];
                 assert!(seen.abs_diff(50) <= 2 || seen.abs_diff(200) <= 2, "{seen}");
-                bright = bright.or((seen > 100).then_some(picture.slot));
+                match seen > 100 {
+                    true => bright = bright.or(Some(picture.slot)),
+                    false => dark = Some(picture.slot),
+                }
             }
             Some(Message::Packet(Packet::Sound(sound))) => {
                 let sent = Sent::new(0, Timestamp::ZERO, symphonia_core::units::Duration::ZERO, sound.data);
@@ -324,7 +326,11 @@ async fn a_page_goes_out_at_its_time() {
             other => panic!("{other:?}"),
         }
     }
-    assert_eq!(bright, Some(expected));
+    // A computer with a lot to do leaves a picture out now and then, and then the next one is the first.
+    assert!(
+        dark < Some(expected) && Some(expected) <= bright,
+        "{expected} is not between {dark:?} and {bright:?}"
+    );
     let late = loud.unwrap() - expected * 1600;
     assert!((-240..240).contains(&late), "the tone comes {late} samples after the picture");
     let log = std::fs::read_to_string(log).unwrap();

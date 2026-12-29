@@ -11,7 +11,9 @@ pub enum Refused {
     TooLong(u32),
     #[error("a fade is running; a cut ends it")]
     TransitionActive,
-    #[error("only people touch PRO, and this client is a tool")]
+    #[error(
+        "this client is a tool: it never touches PRO and changes nothing in a service; for tests there is TEST"
+    )]
     PeopleOnly,
     #[error("TEST does not go out while {} is broadcast", .0.name())]
     InService(SourceId),

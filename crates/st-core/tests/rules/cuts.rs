@@ -29,7 +29,7 @@ fn a_cut_changes_both_at_once() {
 #[test]
 fn a_fade_lasts_as_long_as_the_settings_say() {
     let mut bench = Bench::new();
-    let began = bench.now;
+    let began = bench.now.wall_ms;
     bench.deck(&take(TransitionKind::Fade));
     assert_eq!(bench.both(), (Pro, Pre), "the new one is on the air from the first picture");
     let transition = bench.state().transition;
@@ -53,11 +53,14 @@ fn the_length_of_a_fade_can_be_said() {
     assert!(!bench.wait(1).state().transition.active);
     assert_eq!(bench.ask(DECK, &fade(MAX_FADE_MS + 1)), Err(Refused::TooLong(10_001)));
     bench.deck(&fade(0));
+    assert_eq!(bench.both(), (Pre, Pro));
+    let transition = bench.state().transition;
     assert_eq!(
-        (bench.both(), bench.state().transition.active),
-        ((Pre, Pro), false),
+        (transition.active, transition.kind),
+        (false, TransitionKind::Cut),
         "of no length it is a cut"
     );
+    assert_eq!((transition.duration_ms, transition.from, transition.began_ms), (0, None, None));
 }
 
 #[test]
@@ -127,15 +130,26 @@ fn a_change_has_the_next_number_and_the_time() {
     bench.wait(700);
     assert_eq!(bench.state().rev, rev, "time alone changes nothing");
     let done = bench.ask(DECK, &preview(Post)).unwrap();
-    assert_eq!((done.rev, bench.state().rev, bench.state().at_ms), (rev + 1, rev + 1, bench.now));
+    assert_eq!((done.rev, bench.state().rev, bench.state().at_ms), (rev + 1, rev + 1, bench.now.wall_ms));
     assert!(!bench.streamer.step(bench.now));
 }
 
 #[test]
-fn a_clock_that_is_set_back_takes_nothing_back() {
+fn a_cut_to_what_is_on_the_air_ends_the_fade() {
+    let mut bench = Bench::new();
+    bench.deck(&take(TransitionKind::Fade)).wait(500).deck(&cut_to(Pro));
+    assert_eq!((bench.both(), bench.state().transition.active), ((Pro, Pre), false));
+}
+
+/// Its clock is set right after the start, by an hour or by years.
+#[test]
+fn a_clock_that_is_set_back_stops_nothing() {
     let mut bench = Bench::new();
     bench.deck(&take(TransitionKind::Fade)).wait(1500);
-    bench.streamer.step(bench.now - 60_000);
-    assert!(bench.state().transition.active);
-    assert!(!bench.wait(500).state().transition.active);
+    bench.now.wall_ms -= 3_600_000;
+    assert!(bench.wait(499).state().transition.active);
+    assert!(!bench.wait(1).state().transition.active);
+    assert_eq!(bench.state().at_ms, bench.now.wall_ms);
+    bench.deck(&take(TransitionKind::Fade));
+    assert!(!bench.wait(2000).state().transition.active);
 }

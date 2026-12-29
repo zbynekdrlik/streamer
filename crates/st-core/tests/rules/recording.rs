@@ -7,7 +7,7 @@ use crate::{Bench, DECK, broadcast, cut_to, fade_to, record};
 /// A service as it goes: the broadcast begins with PRE, then PRO.
 fn service() -> Bench {
     let mut bench = Bench::new();
-    bench.deck(&broadcast(true)).hear(News::Connected(true)).deck(&cut_to(Pro));
+    bench.deck(&broadcast(true)).connected(true).deck(&cut_to(Pro));
     bench
 }
 
@@ -48,7 +48,7 @@ fn a_test_is_not_recorded() {
 fn it_ends_half_a_minute_after_post() {
     let mut bench = service();
     bench.wait(3_600_000).deck(&fade_to(Post));
-    assert_eq!(end(&bench), Some(bench.now + 30_000));
+    assert_eq!(end(&bench), Some(bench.now.wall_ms + 30_000));
     assert!(is_on(bench.wait(29_999)));
     assert!(!is_on(bench.wait(1)));
     assert_eq!((end(&bench), bench.state().recording.by.as_deref()), (None, None));
@@ -58,7 +58,7 @@ fn it_ends_half_a_minute_after_post() {
 fn it_ends_half_a_minute_after_a_broadcast_without_post() {
     let mut bench = service();
     bench.deck(&broadcast(false));
-    assert_eq!(end(&bench), Some(bench.now + 30_000));
+    assert_eq!(end(&bench), Some(bench.now.wall_ms + 30_000));
     assert!(!is_on(bench.wait(30_000)));
 }
 
@@ -74,7 +74,7 @@ fn the_earlier_end_counts() {
 #[test]
 fn an_outage_does_not_end_it() {
     let mut bench = service();
-    bench.hear(News::Connected(false)).wait(600_000);
+    bench.connected(false).wait(600_000);
     assert!(is_on(&bench));
     assert_eq!(end(&bench), None);
 }
@@ -143,19 +143,63 @@ fn nothing_gets_an_end_that_does_not_run() {
 }
 
 #[test]
+fn an_outage_does_not_begin_it_again() {
+    let mut bench = service();
+    bench.deck(&record(false)).connected(false).wait(5_000).connected(true);
+    assert!(!is_on(&bench));
+}
+
+#[test]
+fn a_broadcast_that_comes_back_without_pro_keeps_the_end() {
+    let mut bench = service();
+    bench.deck(&cut_to(Post));
+    let first = end(&bench);
+    bench.deck(&broadcast(false)).wait(10_000).deck(&broadcast(true)).deck(&cut_to(Pre));
+    assert_eq!((is_on(&bench), end(&bench)), (true, first));
+}
+
+#[test]
+fn pro_without_a_broadcast_keeps_the_end() {
+    let mut bench = service();
+    bench.deck(&cut_to(Post)).deck(&broadcast(false));
+    let first = end(&bench);
+    bench.wait(10_000).deck(&cut_to(Pro));
+    assert_eq!((is_on(&bench), end(&bench)), (true, first));
+}
+
+#[test]
+fn nobody_is_named_when_the_rule_ends_what_a_hand_began() {
+    let mut bench = Bench::new();
+    bench.deck(&record(true)).deck(&broadcast(true)).deck(&broadcast(false)).wait(30_000);
+    assert_eq!((is_on(&bench), bench.state().recording.by.as_deref()), (false, None));
+}
+
+#[test]
+fn a_clock_that_is_set_back_does_not_make_it_longer() {
+    let mut bench = service();
+    bench.deck(&cut_to(Post)).wait(10_000);
+    bench.now.wall_ms -= 3_600_000;
+    assert!(is_on(bench.wait(19_999)));
+    assert!(!is_on(bench.wait(1)));
+}
+
+#[test]
 fn the_state_says_what_is_really_written() {
     let mut bench = Bench::new();
     let written = |bench: &Bench| (bench.state().recording.state, bench.state().recording.file.clone());
-    bench.hear(News::Recorded("a.mkv".into()));
+    bench.recorded(Some("a.mkv"));
     assert_eq!(written(&bench), (Writing::Off, None), "nobody wants it");
     bench.deck(&record(true));
     assert_eq!(written(&bench), (Writing::Starting, None));
-    bench.hear(News::NotRecorded);
+    bench.recorded(None);
     assert_eq!(written(&bench), (Writing::Failed, None));
-    bench.hear(News::Recorded("b.mkv".into()));
+    bench.recorded(Some("b.mkv"));
     assert_eq!(written(&bench), (Writing::Writing, Some("b.mkv".into())));
     bench.deck(&record(true));
     assert_eq!(written(&bench), (Writing::Writing, Some("b.mkv".into())), "the same again does no harm");
+    let run = bench.streamer.wanted().recording.run;
     bench.deck(&record(false));
     assert_eq!(written(&bench), (Writing::Off, None));
+    bench.deck(&record(true)).hear(News::Recorded { run, file: Some("b.mkv".into()) });
+    assert_eq!(written(&bench), (Writing::Starting, None), "that was the one before");
 }

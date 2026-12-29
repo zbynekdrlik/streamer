@@ -8,6 +8,10 @@ mod recording;
 mod refused;
 mod streamer;
 mod switch;
+mod time;
 
+pub use broadcast::WantedBroadcast;
+pub use recording::WantedRecording;
 pub use refused::Refused;
 pub use streamer::{Done, News, Setup, Streamer, Wanted};
+pub use time::Now;

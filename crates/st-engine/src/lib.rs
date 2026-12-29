@@ -7,6 +7,7 @@ mod card;
 mod dante;
 mod engine;
 mod live;
+mod pages;
 mod shown;
 mod strih;
 
@@ -14,5 +15,6 @@ pub use card::OnCard;
 pub use dante::{Dante, Timing};
 pub use engine::{Engine, Maker, Out, Sources, Way};
 pub use live::Live;
+pub use pages::Pages;
 pub use shown::{Fade, Shown};
 pub use strih::{Line, Strih};

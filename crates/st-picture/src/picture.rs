@@ -68,6 +68,13 @@ impl<'a> Picture<'a> {
         Ok(Self { size, planes: [y, u, v], is_halved })
     }
 
+    /// One in 4:2:2 whose planes lie one after the other.
+    pub fn in_one(size: Size, planes: &'a [u8]) -> Result<Self, Error> {
+        let (y, rest) = planes.split_at_checked(size.bright()).ok_or(Error::WrongPlanes(size))?;
+        let (u, v) = rest.split_at_checked(size.coloured()).ok_or(Error::WrongPlanes(size))?;
+        Self::new(size, y, u, v)
+    }
+
     pub fn size(&self) -> Size {
         self.size
     }
@@ -164,5 +171,19 @@ mod tests {
         assert_eq!(program.sources(), size);
         assert_eq!(program.y().len(), 8 * 6);
         assert_eq!(program.uv().len(), 8 * 3, "four pairs in each of three rows");
+    }
+
+    #[test]
+    fn planes_can_lie_one_after_the_other() {
+        let (size, bytes) = (Size::new(4, 2).unwrap(), std::array::from_fn::<u8, 17, _>(|n| n as u8));
+        let planes = Picture::in_one(size, &bytes[..16]).unwrap().planes();
+        assert_eq!(planes, [&bytes[..8], &bytes[8..12], &bytes[12..16]]);
+        for wrong in [0, 7, 11, 12, 14, 15, 17] {
+            assert_eq!(
+                Picture::in_one(size, &bytes[..wrong]).err(),
+                Some(Error::WrongPlanes(size)),
+                "{wrong}"
+            );
+        }
     }
 }

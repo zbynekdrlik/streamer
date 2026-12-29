@@ -12,7 +12,7 @@ use camera_box_jxs::jxs_send::{
 use dlink::{Config, Place};
 use grid_source::{Decoded, Grid, Slot, Ticks};
 use st_api::{Signal, SourceId};
-use st_engine::{Dante, Line, Live, Sources, Strih, Timing};
+use st_engine::{Dante, Line, Live, Pages, Sources, Strih, Timing};
 
 const WIDTH: u32 = 256;
 const HEIGHT: u32 = 64;
@@ -104,7 +104,7 @@ fn the_picture_of_a_slot_is_the_one_that_the_strih_sent_for_it() {
     assert!(strih.input().repeated >= 15);
 }
 
-/// PRO and TEST are both the program of the strih, and the pages are not there yet.
+/// PRO and TEST are both the program of the strih, and nobody draws the pages.
 #[test]
 fn the_strih_is_seen_as_pro_and_as_test() {
     let listen = free_port();
@@ -115,7 +115,7 @@ fn the_strih_is_seen_as_pro_and_as_test() {
     let config = Config::new("streamer-test", folder.path().join("dante.toml")).rx(["L", "R"]);
     let timing = Timing { picture_ms: 400, sound_ms: 147 };
     let dante = Dante::start(config, Place::Iface("no-such-net".into()), timing).unwrap();
-    let mut live = Live::new(strih, dante, 5);
+    let mut live = Live::new(strih, dante, Pages::new(400), 5);
 
     let sender = sender(listen);
     let mut ticks = Ticks::new(grid());

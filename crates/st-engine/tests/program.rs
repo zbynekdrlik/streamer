@@ -12,10 +12,12 @@ use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_send::{BppMode, JxsSender, LinkConfig, RawFrame, RawLayout, SenderOptions};
 use grid_source::{Grid, Ticks};
+use openh264::decoder::Decoder;
+use openh264::formats::YUVSource;
 use serde_json::{Value, json};
 use st_api::{Ask, Inputs, Signal, SourceId, StreamerApi};
-use st_beside::hear;
 use st_beside::reel::Message;
+use st_beside::{hear, pages, say};
 use st_send::{Packet, Picture};
 use tempfile::TempDir;
 use tokio::net::UnixStream;
@@ -79,6 +81,7 @@ impl Rig {
         let folder = self.folder.path();
         let mut command = Command::new(env!("CARGO_BIN_EXE_streamer-engine"));
         command.arg("--out").arg(folder.join("out.sock"));
+        command.arg("--pages").arg(folder.join("pages.sock"));
         command.arg("--link").arg(folder.join("engine.sock")).arg("--keep").arg(folder);
         command.args(["--box", "test", "--strih", "strih-test", "--listen", &self.listen]);
         command.args(["--hold-ms", "60", "--latency-ms", "600", "--sound-ms", "147"]);
@@ -97,25 +100,38 @@ impl Rig {
         assert!(matches!(done, Outcome::Done(_)), "{done:?}");
     }
 
-    /// What a recording begins with, as soon as the engine is there. The sound of the first picture can come before it.
-    async fn recorded(&self) -> (Message, Picture) {
-        let first = async {
-            let mut out = loop {
-                match UnixStream::connect(self.folder.path().join("out.sock")).await {
-                    Ok(out) => break out,
+    /// The engine's end of one of its sockets, as soon as it is there.
+    async fn connected(&self, socket: &str) -> UnixStream {
+        let connected = async {
+            loop {
+                match UnixStream::connect(self.folder.path().join(socket)).await {
+                    Ok(connected) => break connected,
                     Err(_) => sleep(Duration::from_millis(5)).await,
                 }
-            };
-            let begin = hear(&mut out).await.unwrap().unwrap();
-            while let Some(message) = hear(&mut out).await.unwrap() {
-                if let Message::Packet(Packet::Picture(picture)) = message {
-                    return (begin, picture);
-                }
             }
-            panic!("it hung up");
         };
-        timeout(SOON, first).await.expect("nothing to record")
+        timeout(SOON, connected).await.expect("it is not there")
     }
+
+    /// What a recording begins with, as soon as the engine is there.
+    async fn recorded(&self) -> (Message, Picture) {
+        let mut out = self.connected("out.sock").await;
+        let begin = timeout(SOON, hear(&mut out)).await.expect("nothing to record").unwrap().unwrap();
+        (begin, next_picture(&mut out).await)
+    }
+}
+
+/// The next picture of a recording. There is sound between them, and it can also come first.
+async fn next_picture(out: &mut UnixStream) -> Picture {
+    let next = async {
+        while let Some(message) = hear(out).await.unwrap() {
+            if let Message::Packet(Packet::Picture(picture)) = message {
+                return picture;
+            }
+        }
+        panic!("it hung up");
+    };
+    timeout(SOON, next).await.expect("no picture to record")
 }
 
 impl Drop for Rig {
@@ -198,4 +214,45 @@ async fn after_a_crash_it_goes_on() {
     assert!(picture.is_key && picture.slot > before.1);
     let state = rig.link().watch().await.unwrap().state;
     assert_eq!((state.program, state.recording.on), (SourceId::Test, true));
+}
+
+/// Also when nobody draws it any more.
+#[tokio::test]
+async fn a_page_goes_out() {
+    let rig = Rig::new();
+    let _engine = Engine(rig.command().spawn().unwrap());
+    let mut drawn = rig.connected("pages.sock").await;
+    let planes = [vec![200; 1920 * 1080], vec![128; 1920 * 1080]].concat();
+    let picture = pages::Message::Picture { page: pages::Page::Pre, at_ns: 0, planes };
+    for message in [picture, pages::Message::Lives { works: [true, false] }] {
+        say(&mut drawn, &message).await.unwrap();
+    }
+    let link = rig.link();
+    let becomes = async |wanted| {
+        let becomes = async {
+            while link.watch().await.unwrap().state.sources[0].signal != wanted {
+                sleep(POLL).await;
+            }
+        };
+        timeout(SOON, becomes).await.unwrap_or_else(|_| panic!("PRE is not {wanted:?}"));
+    };
+    becomes(Signal::Ok).await;
+    if link.watch().await.unwrap().state.program != SourceId::Pre {
+        rig.done(json!({"name": "program", "args": {"source": "pre", "kind": "cut"}})).await;
+    }
+    rig.done(json!({"name": "recording", "args": {"on": true}})).await;
+
+    drop(drawn);
+    becomes(Signal::Lost).await;
+    let mut out = rig.connected("out.sock").await;
+    let begin = hear(&mut out).await.unwrap();
+    assert!(matches!(begin, Some(Message::Begin { .. })), "{begin:?}");
+    let mut decoder = Decoder::new().unwrap();
+    for n in 0..5 {
+        let packet = next_picture(&mut out).await;
+        let picture = decoder.decode(&packet.data).unwrap().expect("a picture for each packet");
+        assert_eq!(picture.dimensions(), (3840, 2160));
+        let seen = picture.y()[1080 * picture.strides().0 + 1920];
+        assert!(seen.abs_diff(200) <= 2, "{n}: {seen}");
+    }
 }

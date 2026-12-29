@@ -1,53 +1,78 @@
 use grid_source::Slot;
 use st_api::{Inputs, Signal, SourceId};
+use st_beside::pages::Page;
 use st_sound::{Frame, PICTURE};
 
 use crate::dante::Dante;
 use crate::engine::Sources;
+use crate::pages::Pages;
 use crate::strih::Strih;
 
-/// What a stream computer has on the rig. The program of the strih is PRO, and for tools TEST. PRE and POST are black
-/// and silent until their pages come (#5).
+/// What a stream computer has on the rig. The program of the strih is PRO, and for tools TEST. PRE and POST are pages.
 pub struct Live<P> {
     strih: Strih<P>,
     dante: Dante,
+    pages: Pages<P>,
     since_ms: u64,
     /// What the strih had for the slot that was asked for last. It counts each question.
     last: Option<(Slot, Option<P>)>,
 }
 
 impl<P: Clone + Send + 'static> Live<P> {
-    /// `since_ms` is when both began, for the counts.
-    pub fn new(strih: Strih<P>, dante: Dante, since_ms: u64) -> Self {
-        Self { strih, dante, since_ms, last: None }
+    /// `since_ms` is when the strih and Dante began, for the counts.
+    pub fn new(strih: Strih<P>, dante: Dante, pages: Pages<P>, since_ms: u64) -> Self {
+        Self { strih, dante, pages, since_ms, last: None }
     }
 }
 
-fn is_the_strih(source: SourceId) -> bool {
-    matches!(source, SourceId::Pro | SourceId::Test)
+/// Who makes a source.
+enum Maker {
+    Strih,
+    Page(Page),
+    Nobody,
+}
+
+fn maker(source: SourceId) -> Maker {
+    match source {
+        SourceId::Pro | SourceId::Test => Maker::Strih,
+        SourceId::Pre => Maker::Page(Page::Pre),
+        SourceId::Post => Maker::Page(Page::Post),
+        SourceId::Unknown => Maker::Nobody,
+    }
 }
 
 impl<P: Clone + Send + 'static> Sources for Live<P> {
     type Picture = P;
 
     fn picture(&mut self, source: SourceId, slot: Slot) -> Option<P> {
-        if !is_the_strih(source) {
-            return None;
+        match maker(source) {
+            Maker::Strih => {
+                if self.last.as_ref().is_none_or(|(last, _)| *last != slot) {
+                    self.last = Some((slot, self.strih.picture(slot)));
+                    // Whoever is on the air: before a service somebody can still do something about it.
+                    self.dante.look(slot);
+                }
+                self.last.as_ref()?.1.clone()
+            }
+            Maker::Page(page) => self.pages.picture(page, slot),
+            Maker::Nobody => None,
         }
-        if self.last.as_ref().is_none_or(|(last, _)| *last != slot) {
-            self.last = Some((slot, self.strih.picture(slot)));
-            // Whoever is on the air: before a service somebody can still do something about it.
-            self.dante.look(slot);
-        }
-        self.last.as_ref()?.1.clone()
     }
 
     fn signal(&self, source: SourceId) -> Signal {
-        if is_the_strih(source) { self.strih.signal() } else { Signal::Off }
+        match maker(source) {
+            Maker::Strih => self.strih.signal(),
+            Maker::Page(page) => self.pages.signal(page),
+            Maker::Nobody => Signal::Off,
+        }
     }
 
     fn sound(&mut self, source: SourceId, slot: Slot) -> [Frame; PICTURE] {
-        if is_the_strih(source) { self.dante.sound(slot) } else { [[0.0; 2]; PICTURE] }
+        match maker(source) {
+            Maker::Strih => self.dante.sound(slot),
+            Maker::Page(page) => self.pages.sound(page, slot),
+            Maker::Nobody => [[0.0; 2]; PICTURE],
+        }
     }
 
     fn inputs(&self) -> Inputs {
@@ -63,6 +88,7 @@ mod tests {
 
     use dlink::{Config, Place};
     use grid_source::{Arrived, Grid};
+    use st_beside::pages::Message;
 
     use super::*;
     use crate::{Line, Timing};
@@ -83,7 +109,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let config = Config::new("streamer-test", folder.path().join("dante.toml")).rx(["L", "R"]);
         let dante = Dante::start(config, Place::Iface("no-such-net".into()), TIMING).unwrap();
-        Live::new(strih, dante, 5)
+        Live::new(strih, dante, Pages::new(TIMING.picture_ms), 5)
     }
 
     /// The sound of a slot that is `n` after the first one.
@@ -93,6 +119,24 @@ mod tests {
 
     fn comes(live: &Live<()>, n: u64) {
         live.dante.tape.write(TIMING.begin(Slot(FIRST.0 + n)), &part(n));
+    }
+
+    #[test]
+    fn a_page_is_seen_and_heard_as_itself() {
+        let mut live = live();
+        let at_ns = (FIRST.0 as i64 * 100 / 3 + 793) * 1_000_000;
+        for (page, level) in [(Page::Pre, 0.25), (Page::Post, 0.5)] {
+            let picture = Message::Picture { page, at_ns, planes: Vec::new() };
+            let sound = Message::Sound { page, at_ns, frames: vec![[level; 2]; PICTURE] };
+            for message in [picture, sound, Message::Lives { works: [true; 2] }] {
+                live.pages.hear(Some(message), |_| Ok::<_, Infallible>(()));
+            }
+        }
+        let sources = [SourceId::Pre, SourceId::Pro, SourceId::Post, SourceId::Test, SourceId::Unknown];
+        assert_eq!(sources.map(|it| live.sound(it, FIRST)[PICTURE - 1][0]), [0.25, 0.0, 0.5, 0.0, 0.0]);
+        assert_eq!(sources.map(|it| live.picture(it, FIRST).is_some()), [true, false, true, false, false]);
+        let signals = [Signal::Ok, Signal::Off, Signal::Ok, Signal::Off, Signal::Off];
+        assert_eq!(sources.map(|it| live.signal(it)), signals);
     }
 
     #[test]

@@ -1,0 +1,241 @@
+//! PRE and POST, which `streamer-pages` draws.
+
+use std::collections::VecDeque;
+use std::fmt::Display;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use dlink::tape::{Tape, place};
+use grid_source::Slot;
+use st_api::Signal;
+use st_beside::pages::{Message, Page};
+use st_sound::{Frame, PICTURE};
+use tracing::warn;
+
+use crate::dante::{Timing, cut};
+
+/// How long after its time a page goes out, in ms, picture and sound alike. The sound of a whole slot has to be there,
+/// and it comes up to 32 ms after its time (measured with CEF 158).
+const LATER_MS: u32 = 100;
+
+/// So many pictures of a page wait for their time. When more come, the first one does not wait any longer.
+const WAIT: usize = 5;
+
+/// How both pages look and sound. A copy is the same ones.
+pub struct Pages<P>(Arc<Inner<P>>);
+
+struct Inner<P> {
+    timing: Timing,
+    pre: Kept<P>,
+    post: Kept<P>,
+}
+
+struct Kept<P> {
+    looks: Mutex<Looks<P>>,
+    tape: Tape,
+}
+
+struct Looks<P> {
+    /// By the place of the sound that belongs to them.
+    waiting: VecDeque<(u64, P)>,
+    /// It stays until the next one, whatever happens to `streamer-pages`.
+    shown: Option<P>,
+    works: bool,
+    /// The last picture could not be kept.
+    is_refused: bool,
+}
+
+impl<P> Clone for Pages<P> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<P> Default for Kept<P> {
+    fn default() -> Self {
+        let looks = Looks { waiting: VecDeque::new(), shown: None, works: false, is_refused: false };
+        Self { looks: Mutex::new(looks), tape: Tape::default() }
+    }
+}
+
+impl<P: Clone> Pages<P> {
+    /// The most pictures that it holds at once.
+    pub const HOLDS: usize = 2 * (WAIT + 1);
+
+    /// `picture_ms` is how long after its slot the engine makes a picture.
+    pub fn new(picture_ms: u32) -> Self {
+        let timing = Timing { picture_ms, sound_ms: LATER_MS };
+        Self(Arc::new(Inner { timing, pre: Kept::default(), post: Kept::default() }))
+    }
+
+    /// Notes what `streamer-pages` says, or that it is gone. `keep` copies the planes of a picture to where it waits for
+    /// its turn, or says why they cannot be used.
+    pub fn hear<E: Display>(&self, message: Option<Message>, keep: impl FnOnce(&[u8]) -> Result<P, E>) {
+        match message {
+            Some(Message::Picture { page, at_ns, planes }) => self.of(page).draw(at_ns, keep(&planes)),
+            Some(Message::Sound { page, at_ns, frames }) => self.of(page).tape.write(place(at_ns), &frames),
+            Some(Message::Lives { works: [pre, post] }) => self.work(pre, post),
+            None => self.work(false, false),
+        }
+    }
+
+    /// How a page looks in the picture of this slot. To be asked in the order of the slots.
+    pub fn picture(&self, page: Page, slot: Slot) -> Option<P> {
+        // The nearest one, so that the picture is at most half a slot from its sound.
+        let until = self.0.timing.begin(slot) + PICTURE as u64 / 2;
+        let looks = &mut *self.of(page).looks();
+        while let Some((_, picture)) = looks.waiting.pop_front_if(|(at, _)| *at <= until) {
+            looks.shown = Some(picture);
+        }
+        looks.shown.clone()
+    }
+
+    pub fn sound(&self, page: Page, slot: Slot) -> [Frame; PICTURE] {
+        cut(&self.of(page).tape, self.0.timing.begin(slot))
+    }
+
+    pub fn signal(&self, page: Page) -> Signal {
+        let looks = self.of(page).looks();
+        match (&looks.shown, looks.works) {
+            (None, _) => Signal::Off,
+            (Some(_), true) => Signal::Ok,
+            (Some(_), false) => Signal::Lost,
+        }
+    }
+
+    fn of(&self, page: Page) -> &Kept<P> {
+        match page {
+            Page::Pre => &self.0.pre,
+            Page::Post => &self.0.post,
+        }
+    }
+
+    fn work(&self, pre: bool, post: bool) {
+        self.0.pre.looks().works = pre;
+        self.0.post.looks().works = post;
+    }
+}
+
+impl<P> Kept<P> {
+    fn draw<E: Display>(&self, at_ns: i64, picture: Result<P, E>) {
+        let (at, looks) = (place(at_ns), &mut *self.looks());
+        let was_refused = std::mem::replace(&mut looks.is_refused, picture.is_err());
+        match picture {
+            Ok(picture) => {
+                // Those from after it are from before the clock was set back.
+                while looks.waiting.pop_back_if(|(later, _)| *later >= at).is_some() {}
+                if looks.waiting.len() == WAIT {
+                    looks.shown = looks.waiting.pop_front().map(|(_, picture)| picture);
+                }
+                looks.waiting.push_back((at, picture));
+            }
+            Err(e) if !was_refused => warn!("a picture of a page cannot be used: {e}"),
+            Err(_) => {}
+        }
+    }
+
+    fn looks(&self) -> MutexGuard<'_, Looks<P>> {
+        // It is whole after every step.
+        self.looks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIRST: Slot = Slot(53_956_800_000);
+    const MS: i64 = 1_000_000;
+
+    /// When the engine makes the picture of the slot that is `n` after the first one, in ns.
+    fn made(n: u64) -> i64 {
+        (FIRST.0 + n) as i64 * 100 * MS / 3 + 893 * MS
+    }
+
+    fn draws(pages: &Pages<u8>, page: Page, at_ns: i64, picture: u8) {
+        let message = Message::Picture { page, at_ns, planes: vec![picture] };
+        pages.hear(Some(message), |planes| Ok::<_, String>(planes[0]));
+    }
+
+    fn says(pages: &Pages<u8>, message: Option<Message>) {
+        pages.hear(message, |_| Err("not a picture"));
+    }
+
+    fn shown(pages: &Pages<u8>, page: Page, slots: impl Iterator<Item = u64>) -> Vec<Option<u8>> {
+        slots.map(|n| pages.picture(page, Slot(FIRST.0 + n))).collect()
+    }
+
+    #[test]
+    fn a_picture_goes_out_at_its_time_and_stays() {
+        let pages = Pages::new(893);
+        for (after_ms, picture) in [(-100 - 17, 1), (-100 + 16, 2), (-100 + 17, 3), (150, 4)] {
+            draws(&pages, Page::Post, made(1) + after_ms * MS, picture);
+        }
+        // The slots begin at 0, 33, 67, ... ms: the one that is nearest is shown.
+        let of_post = [None, Some(2), Some(3), Some(3), Some(3), Some(3), Some(3), Some(3), Some(4), Some(4)];
+        let first = shown(&pages, Page::Post, 0..1);
+        assert!(first == [None] || first == [Some(1)], "17 ms before it is between both");
+        assert_eq!(shown(&pages, Page::Post, 1..10), of_post[1..]);
+        assert_eq!(shown(&pages, Page::Pre, 0..10), [None; 10]);
+    }
+
+    #[test]
+    fn sound_goes_out_with_the_picture_of_the_same_time() {
+        let pages = Pages::new(893);
+        let begins = made(3) - 100 * MS;
+        let frames: Vec<Frame> = (0..2 * PICTURE).map(|n| [n as f32, 1.0]).collect();
+        for (n, packet) in frames.chunks(480).enumerate() {
+            let at_ns = begins + n as i64 * 10 * MS;
+            says(&pages, Some(Message::Sound { page: Page::Pre, at_ns, frames: packet.to_vec() }));
+        }
+        let sound = |page, n| pages.sound(page, Slot(FIRST.0 + n)).to_vec();
+        let silence = vec![[0.0; 2]; PICTURE];
+        assert_eq!([sound(Page::Pre, 2), sound(Page::Pre, 5)], [silence.clone(), silence.clone()]);
+        assert_eq!([sound(Page::Pre, 3), sound(Page::Pre, 4)].concat(), frames);
+        assert_eq!([sound(Page::Post, 3), sound(Page::Post, 4)], [silence.clone(), silence]);
+    }
+
+    #[test]
+    fn the_last_picture_stays_when_the_page_is_gone() {
+        let pages = Pages::new(893);
+        let signals = || [Page::Pre, Page::Post].map(|page| pages.signal(page));
+        let lives = |pre, post| Some(Message::Lives { works: [pre, post] });
+        says(&pages, lives(true, true));
+        assert_eq!(signals(), [Signal::Off; 2], "nothing was drawn yet");
+        draws(&pages, Page::Pre, 0, 7);
+        assert_eq!(shown(&pages, Page::Pre, 0..1), [Some(7)]);
+        assert_eq!(signals(), [Signal::Ok, Signal::Off]);
+        says(&pages, lives(false, true));
+        assert_eq!(signals(), [Signal::Lost, Signal::Off]);
+        says(&pages, lives(true, false));
+        assert_eq!(signals(), [Signal::Ok, Signal::Off]);
+        says(&pages, None);
+        assert_eq!(signals(), [Signal::Lost, Signal::Off]);
+        assert_eq!(shown(&pages, Page::Pre, 1..2), [Some(7)]);
+    }
+
+    #[test]
+    fn pictures_with_a_wrong_time_do_not_stop_the_page() {
+        let pages = Pages::new(893);
+        // Far in the future, and more than wait.
+        for n in 0..WAIT as u8 {
+            draws(&pages, Page::Pre, made(1000 + u64::from(n)), n);
+        }
+        assert_eq!(shown(&pages, Page::Pre, 0..1), [None]);
+        draws(&pages, Page::Pre, made(2000), 100);
+        assert_eq!(shown(&pages, Page::Pre, 1..2), [Some(0)]);
+        // The clock was set back: what was to come later is of no use.
+        draws(&pages, Page::Pre, made(1), 101);
+        draws(&pages, Page::Pre, made(1), 102);
+        assert_eq!(shown(&pages, Page::Pre, 2..1200).iter().filter(|it| **it != Some(102)).count(), 2);
+    }
+
+    #[test]
+    fn a_picture_that_cannot_be_used_is_left_out() {
+        let pages = Pages::new(893);
+        draws(&pages, Page::Pre, 0, 1);
+        says(&pages, Some(Message::Picture { page: Page::Pre, at_ns: 1, planes: Vec::new() }));
+        assert_eq!(shown(&pages, Page::Pre, 0..1), [Some(1)]);
+        draws(&pages, Page::Pre, 2, 3);
+        assert_eq!(shown(&pages, Page::Pre, 1..2), [Some(3)]);
+    }
+}

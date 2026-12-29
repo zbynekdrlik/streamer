@@ -13,10 +13,10 @@ use grid_source::{Arrived, Decoded, Grid, Ticks};
 use sd_notify::NotifyState;
 use st_card::card_compute::Choice;
 use st_card::card_share::ShareName;
-use st_card::{Both, Encoder, Offer, Shelf};
+use st_card::{Both, Encoder, Held, Offer, Shelf};
 use st_core::Setup;
 use st_desk::{Clock, Desk};
-use st_engine::{Dante, Engine, Line, Live, OnCard, Out, Strih, Timing, Way};
+use st_engine::{Dante, Engine, Line, Live, OnCard, Out, Pages, Strih, Timing, Way};
 use st_picture::{Picture, Size};
 use st_send::Queue;
 use tokio::runtime::Runtime;
@@ -47,6 +47,9 @@ struct Args {
     /// The unix socket where `streamer-out` takes a recording and writes it.
     #[arg(long)]
     out: PathBuf,
+    /// The unix socket where `streamer-pages` brings PRE and POST.
+    #[arg(long)]
+    pages: PathBuf,
     /// The name of this computer.
     #[arg(long = "box")]
     box_name: String,
@@ -111,7 +114,8 @@ fn main() -> anyhow::Result<()> {
     let size = Size::new(1920, 1080)?;
     let both = Both::open(&Choice::Best)?;
     let waiting = (u64::from(args.latency_ms) * u64::from(RATE)).div_ceil(1000) as usize;
-    let shelf = Shelf::new(both.card(), size, waiting + HELD)?;
+    let shelf = Shelf::new(both.card(), size, waiting + Pages::<Held>::HOLDS + HELD)?;
+    let page_shelf = shelf.clone();
     let line =
         Line { from: args.strih, listen: args.listen, hold_ms: args.hold_ms, latency_ms: args.latency_ms };
     let keep = move |arrived: &Arrived| {
@@ -129,7 +133,8 @@ fn main() -> anyhow::Result<()> {
         .network_rate(args.dante_rate)
         .product("streamer", "streamer");
     let dante = Dante::start(device, Place::Iface(args.dante), timing).context("the Dante device")?;
-    let live = Live::new(strih, dante, clock.now().wall_ms);
+    let pages = Pages::new(args.latency_ms);
+    let live = Live::new(strih, dante, pages.clone(), clock.now().wall_ms);
 
     let setup = Setup {
         version: env!("CARGO_PKG_VERSION").into(),
@@ -143,6 +148,13 @@ fn main() -> anyhow::Result<()> {
     let socket = wstack_state::bind(&args.link).context("the socket")?;
     runtime.spawn(wstack_state::serve_socket(socket, link));
     let reel_socket = wstack_state::bind(&args.out).context("the socket for a recording")?;
+    let page_socket = wstack_state::bind(&args.pages).context("the socket for the pages")?;
+    runtime.spawn(st_beside::pages::serve(page_socket, move |message| {
+        pages.hear(message, |planes| {
+            let picture = Picture::in_one(size, planes).map_err(|e| e.to_string())?;
+            page_shelf.keep(&picture).map_err(|e| e.to_string())
+        });
+    }));
     drop(inside);
 
     // Nobody is at the other end yet: the connection comes with the next version of restreamer (#4).

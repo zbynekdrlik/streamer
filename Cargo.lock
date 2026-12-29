@@ -1691,8 +1691,6 @@ dependencies = [
 name = "st-beside"
 version = "0.6.0"
 dependencies = [
- "serde",
- "serde_json",
  "st-send",
  "tempfile",
  "tokio",

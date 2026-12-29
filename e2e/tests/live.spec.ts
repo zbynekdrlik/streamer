@@ -54,17 +54,32 @@ test('each part is in its place, and only while somebody watches', async ({ page
 const played = (page: Page): Promise<number> => page.evaluate('window.__listen().played');
 
 test('the browser sounds with one of the two', async ({ page, press }) => {
+  // How much came of each, and which of them are open.
+  const came = { program: 0, preview: 0 };
+  const open = new Set<string>();
+  page.on('websocket', (socket) => {
+    const side = /\/listen\/(program|preview)$/.exec(socket.url())?.[1] as keyof typeof came | undefined;
+    if (!side) return;
+    open.add(side);
+    socket.on('framereceived', () => (came[side] += 1));
+    socket.on('close', () => open.delete(side));
+  });
   const key = (name: string) => page.getByRole('button', { name: `Počúvať: ${name}` });
   await press(key('Program'));
   await expect(key('Program')).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => played(page)).toBeGreaterThan(20);
+  expect(came.program).toBeGreaterThan(20);
+  expect(came.preview).toBe(0);
   await press(key('Náhľad'));
   await expect(key('Náhľad')).toHaveAttribute('aria-pressed', 'true');
   await expect(key('Program')).toHaveAttribute('aria-pressed', 'false');
   const before = await played(page);
   await expect.poll(() => played(page)).toBeGreaterThan(before + 20);
+  expect(came.preview).toBeGreaterThan(20);
+  expect([...open]).toEqual(['preview']);
   await press(key('Náhľad'));
   await expect(key('Náhľad')).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => open.size).toBe(0);
   await expect(page.locator('.ws-message')).not.toHaveClass(/ws-seen/);
 });
 
@@ -91,6 +106,17 @@ test('that listening broke off is said once, however often it is tried again', a
   });
   // At most that it is taken away.
   expect(said).toBeLessThanOrEqual(2);
+});
+
+test('why nothing can be heard is said each time somebody asks for it', async ({ page, press }) => {
+  await page.addInitScript(() => Reflect.deleteProperty(window, 'AudioDecoder'));
+  await page.reload();
+  const message = page.locator('.ws-message');
+  for (let n = 0; n < 2; n++) {
+    await press(page.getByRole('button', { name: 'Počúvať: Program' }));
+    await expect(message).toContainText('Tento prehliadač je na počúvanie starý');
+    await expect(message).toBeEmpty({ timeout: 10_000 });
+  }
 });
 
 test('a page that was hidden does not say at once that the picture takes long', async ({ page, streamer }) => {

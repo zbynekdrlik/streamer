@@ -13,7 +13,7 @@ fn a_refusal_says_what_to_do() {
     assert_eq!(of(ErrorCode::PeopleOnly), "Táto stránka nesmie meniť program.");
     assert_eq!(
         of(ErrorCode::Unavailable),
-        "streamer neodpovedal. Pozri, čo je v programe, a až potom to skús znova."
+        "streamer neodpovedal. Najprv sa pozri, či sa to nestalo, až potom to skús znova."
     );
     assert_eq!(of(ErrorCode::Unknown), "Nedá sa to urobiť: in English");
     assert_eq!(notice(Notice::Warned(&Warning::NoSignal)), "Do programu išlo niečo bez obrazu");

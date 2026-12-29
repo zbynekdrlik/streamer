@@ -94,6 +94,44 @@ test('a second press before the page shows the first one does not take it back',
   way.release();
 });
 
+for (const [name, change] of [['cut', cut], ['fade', fade]] as const) {
+  test(`a source that was chosen just before goes out with a ${name}`, async ({ page, press, streamer }) => {
+    const way = await Way.of(page);
+    await expect(key(page, 'POST')).toHaveAccessibleName('POST v náhľade');
+    // The page still shows the source before it in the preview.
+    way.hold();
+    await press(key(page, 'PRO'));
+    await press(change(page));
+    await expect.poll(async () => (await streamer.state()).program).toBe('pro');
+    way.release();
+    await expect(key(page, 'PRO')).toHaveAccessibleName('PRO v programe');
+  });
+}
+
+test('a double click is one press', async ({ page, press, streamer }) => {
+  await press(cut(page));
+  await expect(key(page, 'POST')).toHaveAccessibleName('POST v programe');
+  await press(cut(page));
+  await page.waitForTimeout(300);
+  expect(await streamer.state()).toMatchObject({ program: 'post', preview: 'pre' });
+  // Whoever chose something meanwhile means it.
+  await press(key(page, 'PRO'));
+  await press(cut(page));
+  await expect(key(page, 'PRO')).toHaveAccessibleName('PRO v programe');
+  await page.waitForTimeout(600);
+  await press(cut(page));
+  await expect(key(page, 'POST')).toHaveAccessibleName('POST v programe');
+});
+
+test('a cut that is meant for the fade does not come after it', async ({ page, press, streamer }) => {
+  await press(fade(page));
+  await expect(fade(page)).toBeDisabled();
+  await expect(fade(page)).toBeEnabled();
+  await press(cut(page));
+  await page.waitForTimeout(300);
+  expect(await streamer.state()).toMatchObject({ program: 'post', preview: 'pre' });
+});
+
 test('of two quick presses the last one is in the preview', async ({ page, press, streamer }) => {
   const way = await Way.of(page);
   await expect(key(page, 'POST')).toHaveAccessibleName('POST v náhľade');
@@ -167,35 +205,58 @@ test('without a connection the page says so, and it comes back by itself', async
     };
   });
   await streamer.command('broadcast', { on: true });
+  // The recording of PRO ends by itself half a minute after POST.
+  for (const source of ['pro', 'post']) await streamer.command('program', { source, kind: 'cut' });
   await page.reload();
   await expect(page.locator('.on-air')).toHaveText('NAŽIVO');
+  const lines = ['Vysielanie', 'Záznam'].map((name) => page.getByRole('group', { name }));
+  for (const line of lines) await expect(line.locator('time')).not.toBeEmpty();
   cutOff();
   await expect(page.getByRole('alert').first()).toHaveText('Bez spojenia so streamerom');
   // Nobody knows whether the viewers still see it.
   await expect(page.locator('.on-air')).toHaveCount(0);
-  await expect(page.getByRole('group', { name: 'Vysielanie' }).locator('time')).toBeEmpty();
+  for (const line of lines) {
+    await expect(line.locator('time')).toBeEmpty();
+    await expect(line.locator('span')).toBeEmpty();
+    await expect(line.locator('i')).toHaveClass('dot none');
+  }
   await press(cut(page));
-  await expect(page.locator('.ws-message')).toContainText('Pozri, čo je v programe');
+  await expect(page.locator('.ws-message')).toContainText('Najprv sa pozri');
   isCut = false;
   await expect(page.getByRole('alert').first()).toHaveText('Všetko ide');
   await expect(page.locator('.on-air')).toHaveText('NAŽIVO');
   // What was pressed meanwhile is not done later.
-  await expect(key(page, 'PRE')).toHaveAccessibleName('PRE v programe');
+  await expect(key(page, 'POST')).toHaveAccessibleName('POST v programe');
 });
 
+/** How much of the bar is there already, in seconds. */
+const gone = (page: Page) => page.locator('.runs').evaluate((bar) => -parseFloat(getComputedStyle(bar).animationDelay));
+
 test('the bar of a fade begins at its beginning', async ({ page, press }) => {
-  // How far the clocks are apart is known only to about half a second.
-  await page.addInitScript(() => {
-    const now = Date.now.bind(Date);
-    let behind = 0;
-    Date.now = () => now() + behind;
-    Object.assign(window, { goesWrong: () => (behind = 500) });
+  // The page learns the time of the server in whole seconds, so it can be wrong by half of one. Here it is just that.
+  await page.route('**/api/status', async (route) => {
+    const response = await route.fetch();
+    await new Promise((done) => setTimeout(done, 1000 - (Date.now() % 1000)));
+    const date = new Date().toUTCString();
+    await route.fulfill({ response, headers: { ...response.headers(), date } });
   });
   await page.reload();
+  await page.waitForResponse('**/api/status');
   await expect(key(page, 'PRE')).toHaveAccessibleName('PRE v programe');
-  await page.evaluate('goesWrong()');
   await page.waitForTimeout(300);
   await press(fade(page));
-  const delay = page.locator('.runs').evaluate((bar) => getComputedStyle(bar).animationDelay);
-  expect(parseFloat(await delay)).toBeCloseTo(0, 1);
+  expect(await gone(page)).toBeCloseTo(0, 1);
+});
+
+test('a page that comes during a fade shows the rest of it, also on a phone whose clock is wrong', async ({ page, streamer }) => {
+  await page.addInitScript(() => {
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + 60_000;
+  });
+  await streamer.command('take', { kind: 'fade', durationMs: 10_000 });
+  await page.waitForTimeout(3000);
+  await page.reload();
+  await expect(fade(page)).toBeDisabled();
+  await expect.poll(() => gone(page)).toBeLessThan(6);
+  expect(await gone(page)).toBeGreaterThan(2);
 });

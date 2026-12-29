@@ -16,7 +16,8 @@ use tracing::{error, info, warn};
 const PATIENCE_MS: u64 = 5_000;
 /// How soon a write that failed is tried again.
 const AGAIN: Duration = Duration::from_secs(1);
-/// How long the end of the program waits for what is not on the disk yet: there is no broadcast for so long.
+/// How long the end of the program waits for what is not on the disk yet, for each file: there is no broadcast for so
+/// long.
 const LAST: Duration = Duration::from_secs(2);
 
 /// What was on the disk at the start.

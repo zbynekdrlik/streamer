@@ -48,7 +48,7 @@ The exact description is made from the code and served by streamer itself: a pag
 - `signal` is `ok`, `lost` (the last picture stays), or `off` (none since the start).
 - **`broadcast`: `on` is what was asked for, `state` what is.** `on: false` is a wanted end, and `by` says who wanted it. `on: true` with a `state` other than `live` is no end: `connecting` was not live yet, `retrying` is an outage, and streamer connects again by itself.
 - `recording.state` is `off`, `starting` (nothing is in the file yet), `writing`, with the name of the `file`, or `failed` (streamer tries again by itself). `by` is missing when streamer began or ended it by its own rule. `endsAtMs` says when it ends by itself.
-- `alerts` are for the operator, in Slovak. Their codes: `no_picture` (of what is on the air or in the preview), `broadcast_down` (an outage, or 10 s without restreamer taking it), `recording_failed`, `forgotten` (streamer does not know what was on before its start; until a person does something, also over another start), `not_kept` (what is wanted, or a saved setting, does not get to the disk, so a restart would not go on with it), `settings_lost` (the settings on the disk cannot be read, the usual ones hold until somebody saves some).
+- `alerts` are for the operator, in Slovak. Their codes: `no_picture` (of what is on the air or in the preview), `broadcast_down` (an outage, or 10 s without restreamer taking it), `recording_failed`, `forgotten` (streamer does not know what was on before its start; until a person does something, also over another start), `not_kept` (what is wanted, or a saved setting, does not get to the disk, so a restart would not go on with it), `settings_lost` (the settings on the disk are damaged; the usual ones hold until somebody saves some, also over another start).
 
 ## Messages
 
@@ -112,6 +112,7 @@ A tool works with `test`. It gets `people_only` for everything else that would t
 
 - when it asks for PRO, and for any change of the program or the preview while PRO is on the air or fades away;
 - for any such change while anything is broadcast or recorded, its own test included;
+- for a change of the [settings](#status-and-settings-for-dcontroller) in both cases;
 - when it begins or ends a broadcast or a recording and TEST is not on the air, or PRO still fades away.
 
 Asking for what is so already is not refused, PRO excepted.
@@ -154,8 +155,8 @@ By hand it begins and ends at any time. Without a broadcast only a hand ends it.
 
 Beside the API streamer serves the contract of the rig's services, version 2 (`docs/rig-service-contract.md` in zbynekdrlik/dcontroller). Everybody may read it; whoever controls or shows streamer takes the API.
 
-- `GET /api/status`: `health` is `bad` when the broadcast or the recording that is wanted does not run, or streamer does not answer; `warn` for every other alert. `problems` are the texts of the alerts. `switchable` is `false`: one command of mediabox changes between OBS and streamer.
-- `GET /api/config`: the settings, with an `ETag`. `PUT /api/config` takes all of them with `If-Match`: 412 when somebody has changed them since, 400 with the field when one is wrong. `GET /api/schema` describes them.
+- `GET /api/status`: `health` is `bad` with the alerts `broadcast_down` and `recording_failed`, or when streamer does not answer; `warn` with every other alert, or when it is not known which computer it is. `problems` says each of them for people, in Slovak. `switchable` is `false`: one command of mediabox changes between OBS and streamer.
+- `GET /api/config`: the settings, with an `ETag`. `PUT /api/config` takes all of them with `If-Match`: 412 when somebody has changed them since, 400 with the field when one is wrong, 403 for a tool while PRO is on the air or anything is broadcast or recorded. `GET /api/schema` describes them.
 
 ```json config
 { "version": 1, "fadeMs": 2000 }

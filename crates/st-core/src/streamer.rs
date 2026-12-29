@@ -67,7 +67,7 @@ pub enum News {
     },
     /// Whether what is wanted gets to the disk.
     Kept(bool),
-    /// The settings on the disk cannot be read.
+    /// The settings on the disk cannot be used.
     SettingsLost,
 }
 
@@ -171,11 +171,13 @@ impl Streamer {
         Settings { fade_ms: self.setup.fade_ms }
     }
 
-    /// Takes all of them, or none.
-    pub fn change(&mut self, settings: &Settings, now: Now) -> Result<(), Refused> {
+    /// Takes all of them, or none. While people work, a tool changes nothing here either: the next press of the Stream
+    /// Deck would do something else.
+    pub fn change(&mut self, settings: &Settings, client: &str, now: Now) -> Result<(), Refused> {
         self.move_to(now);
-        if settings.fade_ms > MAX_FADE_MS {
-            return Err(Refused::TooLong(settings.fade_ms));
+        check(settings)?;
+        if *settings != self.settings() && self.is_held() && !self.is_person(client) {
+            return Err(Refused::PeopleOnly);
         }
         self.setup.fade_ms = settings.fade_ms;
         self.are_settings_lost = false;
@@ -265,10 +267,13 @@ impl Streamer {
         if !SourceId::ALL.contains(&source) {
             return Err(Refused::UnknownSource);
         }
-        let is_running = self.air.wanted.on || self.tape.wanted.on;
-        let is_held = self.is_seen(SourceId::Pro) || is_running;
-        let is_for_people = source == SourceId::Pro || is_change && is_held;
+        let is_for_people = source == SourceId::Pro || is_change && self.is_held();
         if is_for_people && !self.is_person(client) { Err(Refused::PeopleOnly) } else { Ok(()) }
+    }
+
+    /// Whether PRO is on the air or anything is broadcast or recorded.
+    fn is_held(&self) -> bool {
+        self.is_seen(SourceId::Pro) || self.air.wanted.on || self.tape.wanted.on
     }
 
     /// A tool begins and ends only the broadcast and the recording of a test.
@@ -355,6 +360,11 @@ fn show(
 }
 
 /// What is wrong and is not seen in the state itself.
+/// Whether the settings can be used.
+pub fn check(settings: &Settings) -> Result<(), Refused> {
+    if settings.fade_ms > MAX_FADE_MS { Err(Refused::TooLong(settings.fade_ms)) } else { Ok(()) }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 struct Faults {
     is_down: bool,
@@ -385,11 +395,12 @@ fn alerts(state: &State, faults: Faults) -> Vec<Alert> {
         alerts.push(Alert { code: AlertCode::RecordingFailed, source: None, text });
     }
     if faults.is_unkept {
-        let text = "Na disk sa nedá zapisovať, po reštarte by streamer nepokračoval tam, kde je".into();
+        let text =
+            "Na disk sa nedá zapisovať, po reštarte by streamer nepokračoval s tým, čo platí teraz".into();
         alerts.push(Alert { code: AlertCode::NotKept, source: None, text });
     }
     if faults.are_settings_lost {
-        let text = "Nastavenia sa nedajú prečítať, platia pôvodné. Skontroluj ich a ulož".into();
+        let text = "Nastavenia na disku sú poškodené, platia pôvodné. Skontroluj ich a ulož".into();
         alerts.push(Alert { code: AlertCode::SettingsLost, source: None, text });
     }
     alerts

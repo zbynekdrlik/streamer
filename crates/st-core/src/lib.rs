@@ -13,5 +13,5 @@ mod time;
 pub use broadcast::WantedBroadcast;
 pub use recording::WantedRecording;
 pub use refused::Refused;
-pub use streamer::{Done, News, Setup, Streamer, Wanted};
+pub use streamer::{Done, News, Setup, Streamer, Wanted, check};
 pub use time::Now;

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value};
 use st_api::{Ask, Changed, Command, Failed, Outcome, Settings, State, StreamerApi};
-use st_core::{News, Now, Setup, Streamer, Wanted};
+use st_core::{News, Now, Setup, Streamer, Wanted, check};
 use tokio::sync::broadcast;
 use tracing::warn;
 use wstack_state::{Change, Done, Request, Watch};
@@ -26,7 +26,8 @@ pub struct Desk {
 struct Kept {
     wanted: Memory<Wanted>,
     /// Gets only what somebody has saved. So what comes with streamer can be another value in a newer one.
-    settings: Memory<Settings>,
+    /// None stands there when they were damaged and nobody has saved any since.
+    settings: Memory<Option<Settings>>,
 }
 
 impl Desk {
@@ -44,12 +45,24 @@ impl Desk {
             Remembered::Nothing => Wanted::default(),
             Remembered::Lost => Wanted { is_forgotten: true, ..Wanted::default() },
         };
-        if let Remembered::Kept(settings) = &settings {
-            setup.fade_ms = settings.fade_ms;
-        }
+        let are_lost = match settings {
+            Remembered::Nothing => false,
+            Remembered::Kept(Some(settings)) => match check(&settings) {
+                Ok(()) => {
+                    setup.fade_ms = settings.fade_ms;
+                    false
+                }
+                Err(e) => {
+                    warn!("the settings on the disk cannot be used: {e}");
+                    true
+                }
+            },
+            Remembered::Kept(None) | Remembered::Lost => true,
+        };
         let mut streamer = Streamer::new(setup, wanted, now);
-        if settings == Remembered::Lost {
+        if let (true, Some(kept)) = (are_lost, &mut kept) {
             streamer.hear(News::SettingsLost, now);
+            kept.settings.keep(None, now);
         }
         let told = fields(streamer.state());
         Ok(Self { streamer, told, changes: broadcast::channel(CHANGES).0, kept })
@@ -96,8 +109,8 @@ impl Desk {
             }
             Request::Told { told, .. } => match told {},
             Request::Ask { ask: Ask::Settings, reply } => reply.send(&self.streamer.settings()),
-            Request::Ask { ask: Ask::Change { was, new }, reply } => {
-                reply.send(&self.change(&was, &new, now))
+            Request::Ask { ask: Ask::Change { was, new, client }, reply } => {
+                reply.send(&self.change(&was, new, client.as_deref().unwrap_or_default(), now));
             }
         }
     }
@@ -111,16 +124,16 @@ impl Desk {
         }
     }
 
-    fn change(&mut self, was: &Settings, new: &Settings, now: Now) -> Changed {
+    fn change(&mut self, was: &Settings, new: Settings, client: &str, now: Now) -> Changed {
         if *was != self.streamer.settings() {
             return Changed::Stale;
         }
-        if let Err(refused) = self.streamer.change(new, now) {
-            return Changed::Refused(refused.to_string());
+        if let Err(refused) = self.streamer.change(&new, client, now) {
+            return Changed::Refused { code: refused.code(), message: refused.to_string() };
         }
         self.tell();
         if let Some(kept) = &mut self.kept {
-            kept.settings.keep(new.clone(), now);
+            kept.settings.keep(Some(new), now);
         }
         Changed::Done
     }

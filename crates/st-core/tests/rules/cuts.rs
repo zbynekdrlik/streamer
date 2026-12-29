@@ -160,11 +160,11 @@ fn the_settings_say_how_long_the_next_fade_takes() {
     bench.deck(&fade_to(Post));
     let rev = bench.state().rev;
     let settings = Settings { fade_ms: 500 };
-    bench.streamer.change(&settings, bench.now).unwrap();
+    bench.streamer.change(&settings, DECK, bench.now).unwrap();
     assert_eq!((bench.state().fade_ms, bench.state().rev), (500, rev + 1));
     assert_eq!(bench.state().transition.duration_ms, 2000, "the one that runs stays as it is");
     let too_long = Settings { fade_ms: MAX_FADE_MS + 1 };
-    assert_eq!(bench.streamer.change(&too_long, bench.now), Err(Refused::TooLong(10_001)));
+    assert_eq!(bench.streamer.change(&too_long, DECK, bench.now), Err(Refused::TooLong(10_001)));
     assert_eq!(bench.streamer.settings(), settings);
     bench.wait(2000).deck(&fade_to(Pre));
     assert_eq!(bench.state().transition.duration_ms, 500);

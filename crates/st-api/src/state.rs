@@ -197,7 +197,7 @@ pub enum AlertCode {
     Forgotten,
     /// What is wanted now does not get to the disk, and a restart would not go on with it.
     NotKept,
-    /// The settings on the disk cannot be read. The usual ones hold until somebody saves some.
+    /// The settings on the disk are damaged. The usual ones hold until somebody saves some.
     SettingsLost,
     /// Something a newer streamer knows and this version of the types does not.
     #[serde(other)]

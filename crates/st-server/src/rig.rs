@@ -3,10 +3,10 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{fmt, fs};
 
-use axum::body::Bytes;
+use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::State as Shared;
 use axum::http::header::{CONTENT_TYPE, ETAG, IF_MATCH};
 use axum::http::{HeaderMap, StatusCode};
@@ -16,12 +16,16 @@ use axum::{Json, Router};
 use rig_service::{CONTRACT, Machine, PowerState, etag, if_match_allows, machine_from_json};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use st_api::{AlertCode, Ask, Changed, Failed, MAX_FADE_MS, Settings, State, StreamerApi};
+use st_api::{AlertCode, Ask, Changed, ErrorCode, Failed, MAX_FADE_MS, Settings, State, StreamerApi};
+use tokio::time::timeout;
 use tracing::{info, warn};
-use wstack_state::{Link, OneLine, Who};
+use wstack_state::{Code, Link, OneLine, Who};
 
 /// The version of what the settings mean. dcontroller keeps them with a scene, and puts them back only in the same one.
 const SHAPE: u32 = 1;
+/// How long the settings may take to come, and how many bytes they have at most.
+const PATIENCE: Duration = Duration::from_secs(3);
+const LONGEST: usize = 64 * 1024;
 
 /// How the server knows on which computer it runs.
 #[derive(Clone, Debug)]
@@ -196,11 +200,11 @@ async fn write(
     Shared(rig): Shared<App>,
     who: Who,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Result<Config, Refused> {
     // It goes on when the client leaves, so that every change is in the log.
     let work = tokio::spawn(async move {
-        let written = change(&rig.link, &headers, &body).await;
+        let written = change(&rig.link, who.name(), &headers, body).await;
         match &written {
             Ok((before, new)) => info!(client = %who, "the settings are {new}, before {before}"),
             Err(Refused(_, why)) => warn!(client = %who, "refused settings: {}", OneLine(why)),
@@ -211,14 +215,23 @@ async fn write(
     work.await.map_err(broken)?.map(|(_, new)| new)
 }
 
+async fn whole(body: Body) -> Result<Bytes, Refused> {
+    match timeout(PATIENCE, to_bytes(body, LONGEST)).await {
+        Ok(read) => read.map_err(|e| Refused::wrong(format!("the settings did not come: {e}"))),
+        Err(_) => Err(Refused::wrong("the rest of the settings did not come")),
+    }
+}
+
 /// Gives what was there before and what is there now.
 async fn change(
     link: &Link<StreamerApi>,
+    client: Option<&str>,
     headers: &HeaderMap,
-    body: &[u8],
+    body: Body,
 ) -> Result<(Config, Config), Refused> {
+    let body = whole(body).await?;
     // It says which field is wrong.
-    let from = &mut serde_json::Deserializer::from_slice(body);
+    let from = &mut serde_json::Deserializer::from_slice(&body);
     let config: Config = serde_path_to_error::deserialize(&mut *from).map_err(Refused::wrong)?;
     from.end().map_err(Refused::wrong)?;
     if config.version != SHAPE {
@@ -231,11 +244,17 @@ async fn change(
         return Err(Refused::stale());
     }
     let new = Settings { fade_ms: config.fade_ms };
-    match link.ask(Ask::Change { was, new }).await? {
+    match link.ask(Ask::Change { was, new, client: client.map(String::from) }).await? {
         Changed::Done => Ok((before, config)),
         // Somebody was faster.
         Changed::Stale => Err(Refused::stale()),
-        Changed::Refused(why) => Err(Refused::wrong(format!("fadeMs: {why}"))),
+        Changed::Refused { code: ErrorCode::BadRequest, message } => {
+            Err(Refused::wrong(format!("fadeMs: {message}")))
+        }
+        Changed::Refused { code, message } => {
+            let status = StatusCode::from_u16(code.status()).unwrap_or(StatusCode::BAD_REQUEST);
+            Err(Refused(status, message))
+        }
     }
 }
 

@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::ErrorCode;
+
 /// What holds until somebody changes it, over every start.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -13,8 +15,8 @@ pub struct Settings {
 pub enum Ask {
     /// The answer is [`Settings`].
     Settings,
-    /// `was` is what the client has read. The answer is [`Changed`].
-    Change { was: Settings, new: Settings },
+    /// `was` is what the client has read, and `client` how it calls itself. The answer is [`Changed`].
+    Change { was: Settings, new: Settings, client: Option<String> },
 }
 
 /// How a change of the settings ended.
@@ -23,6 +25,8 @@ pub enum Changed {
     Done,
     /// Somebody else was faster.
     Stale,
-    /// Why not.
-    Refused(String),
+    Refused {
+        code: ErrorCode,
+        message: String,
+    },
 }

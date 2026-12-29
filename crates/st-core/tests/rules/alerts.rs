@@ -96,6 +96,6 @@ fn settings_that_are_lost_are_told_until_some_are_saved() {
     bench.hear(News::SettingsLost).hear(News::Kept(true));
     assert_eq!(alerts(&bench), [(AlertCode::SettingsLost, None)]);
     let same = bench.streamer.settings();
-    bench.streamer.change(&same, bench.now).unwrap();
+    bench.streamer.change(&same, TOOL, bench.now).unwrap();
     assert_eq!(alerts(&bench), []);
 }

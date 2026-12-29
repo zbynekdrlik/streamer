@@ -1,6 +1,6 @@
 //! What the server gets from the owner of the rules.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use std::{fs, io};
@@ -183,12 +183,18 @@ fn a_new_start_goes_on_with_what_was_wanted() {
     assert_eq!((desk.state().program, has(desk.state(), AlertCode::Forgotten)), (SourceId::Post, false));
 }
 
-#[test]
-fn it_says_when_nothing_gets_to_the_disk() {
+#[tokio::test]
+async fn it_says_when_nothing_gets_to_the_disk() {
     let (_folder, state) = folder();
     fs::write(&state, "a file where the folder should be").unwrap();
     let mut desk = open(Some(state.clone())).unwrap();
     until(&mut desk, "told", |state| has(state, AlertCode::NotKept));
+    assert_eq!(save(&mut desk, 1000, 400).await, Changed::Done);
+    for _ in 0..100 {
+        desk.step(at(0));
+        assert!(has(desk.state(), AlertCode::NotKept), "the settings fail too, and that takes nothing back");
+        sleep(Duration::from_millis(5));
+    }
     fs::remove_file(&state).unwrap();
     until(&mut desk, "told again", |state| !has(state, AlertCode::NotKept));
 }
@@ -196,7 +202,7 @@ fn it_says_when_nothing_gets_to_the_disk() {
 /// Saves the settings as somebody who has read them.
 async fn save(desk: &mut Desk, was: u32, new: u32) -> Changed {
     let [was, new] = [was, new].map(|fade_ms| Settings { fade_ms });
-    question(desk, Ask::Change { was, new }).await
+    question(desk, Ask::Change { was, new, client: DECK.map(String::from) }).await
 }
 
 async fn question<T: DeserializeOwned + Send + 'static>(desk: &mut Desk, ask: Ask) -> T {
@@ -216,7 +222,9 @@ async fn the_settings_are_kept_and_nobody_overwrites_what_is_newer() {
     assert_eq!(save(&mut desk, 1000, 400).await, Changed::Done);
     assert_eq!(follow(&mut watch, &mut known), [["fadeMs"]]);
     assert_eq!(save(&mut desk, 1000, 700).await, Changed::Stale);
-    assert!(matches!(save(&mut desk, 400, 10_001).await, Changed::Refused(why) if why.contains("10001")));
+    assert!(
+        matches!(save(&mut desk, 400, 10_001).await, Changed::Refused { code: ErrorCode::BadRequest, message } if message.contains("10001"))
+    );
     assert_eq!(question::<Settings>(&mut desk, Ask::Settings).await, Settings { fade_ms: 400 });
     drop(desk);
     assert_eq!(open(Some(path)).unwrap().state().fade_ms, 400);
@@ -240,33 +248,48 @@ async fn damaged_settings_are_told_until_somebody_saves_some() {
     ask(&mut desk, program("post"), DECK, at(10));
     desk.step(at(10));
     drop(desk);
-    fs::write(path.join("settings.json"), "nonsense").unwrap();
-    for _ in 0..2 {
-        let mut desk = open(Some(path.clone())).unwrap();
+    let file = path.join("settings.json");
+    // The last one is a folder, which cannot get a second name and is moved away.
+    let damages: [fn(&Path); 4] = [
+        |file| fs::write(file, "nonsense").unwrap(),
+        |file| fs::write(file, r#"{"fadeMs": 60000}"#).unwrap(),
+        |file| fs::write(file, r#"{}"#).unwrap(),
+        |file| fs::create_dir(file).unwrap(),
+    ];
+    for damage in damages {
+        damage(&file);
+        damaged(&path).await;
+        fs::remove_file(&file).unwrap();
+    }
+}
+
+async fn damaged(path: &Path) {
+    for _ in 0..3 {
+        let mut desk = open(Some(path.into())).unwrap();
         desk.step(at(10));
         assert!(has(desk.state(), AlertCode::SettingsLost), "nobody has saved any");
         assert!(!has(desk.state(), AlertCode::Forgotten));
         assert_eq!((desk.state().fade_ms, desk.state().program), (1000, SourceId::Post));
     }
-    let mut desk = open(Some(path.clone())).unwrap();
+    let mut desk = open(Some(path.into())).unwrap();
     assert_eq!(save(&mut desk, 1000, 1000).await, Changed::Done);
     assert!(!has(desk.state(), AlertCode::SettingsLost));
     drop(desk);
-    assert!(!has(open(Some(path)).unwrap().state(), AlertCode::SettingsLost));
+    assert!(!has(open(Some(path.into())).unwrap().state(), AlertCode::SettingsLost));
 }
 
 #[tokio::test]
 async fn it_says_when_only_the_settings_do_not_get_to_the_disk() {
     let (_folder, path) = folder();
-    // A folder where the file should be.
-    fs::create_dir_all(path.join("settings.json/x")).unwrap();
-    let mut desk = open(Some(path.clone())).unwrap();
+    // It writes there first.
+    let new = path.join("settings.new");
+    fs::create_dir_all(&new).unwrap();
+    let mut desk = open(Some(path)).unwrap();
     desk.step(at(0));
     assert!(!has(desk.state(), AlertCode::NotKept));
-    fs::create_dir_all(path.join("settings.json/x")).unwrap();
     assert_eq!(save(&mut desk, 1000, 400).await, Changed::Done);
     until(&mut desk, "told", |state| has(state, AlertCode::NotKept));
-    fs::remove_dir_all(path.join("settings.json")).unwrap();
+    fs::remove_dir(new).unwrap();
     until(&mut desk, "told again", |state| !has(state, AlertCode::NotKept));
 }
 

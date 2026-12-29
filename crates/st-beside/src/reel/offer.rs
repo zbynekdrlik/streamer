@@ -2,13 +2,15 @@ use std::io::{Error, Result};
 use std::time::Duration;
 
 use st_send::Queue;
+use tokio::net::UnixListener;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 use tokio::time::{sleep, timeout};
 use tracing::{info, warn};
 
-use crate::message::{Answer, Message, hear, say};
+use super::{Answer, Message};
+use crate::wire::accept;
+use crate::{hear, say};
 
 /// `streamer-out` is there much sooner, also after a new start.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -30,10 +32,9 @@ pub async fn offer(
 ) {
     loop {
         let connection = tokio::select! {
-            connection = accept(&socket) => connection,
+            connection = accept(&socket, "streamer-out") => connection,
             () = missed(wanted.clone(), &mut tell) => return,
         };
-        info!("streamer-out is there");
         let (from, to) = connection.into_split();
         let ended = tokio::select! {
             ended = give(to, config, queue, &mut wanted) => ended,
@@ -43,18 +44,6 @@ pub async fn offer(
         match ended {
             Ok(()) => return,
             Err(e) => warn!("streamer-out is gone: {e}"),
-        }
-    }
-}
-
-async fn accept(socket: &UnixListener) -> UnixStream {
-    loop {
-        match socket.accept().await {
-            Ok((connection, _)) => return connection,
-            Err(e) => {
-                warn!("streamer-out cannot be let in: {e}");
-                sleep(Duration::from_millis(100)).await;
-            }
         }
     }
 }

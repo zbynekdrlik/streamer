@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use st_reel::{Answer, Message, hear, offer, say};
+use st_beside::reel::{Answer, Message, offer};
+use st_beside::{hear, say};
 use st_send::{Packet, Picture, Queue, Sound};
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;

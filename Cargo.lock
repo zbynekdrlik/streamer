@@ -1688,6 +1688,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "st-beside"
+version = "0.6.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "st-send",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "st-card"
 version = "0.6.0"
 dependencies = [
@@ -1741,11 +1753,11 @@ dependencies = [
  "sd-notify",
  "serde_json",
  "st-api",
+ "st-beside",
  "st-card",
  "st-core",
  "st-desk",
  "st-picture",
- "st-reel",
  "st-send",
  "st-sound",
  "symphonia-codec-aac",
@@ -1762,16 +1774,6 @@ name = "st-picture"
 version = "0.6.0"
 dependencies = [
  "thiserror",
-]
-
-[[package]]
-name = "st-reel"
-version = "0.6.0"
-dependencies = [
- "st-send",
- "tempfile",
- "tokio",
- "tracing",
 ]
 
 [[package]]

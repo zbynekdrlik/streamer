@@ -54,7 +54,7 @@ impl<T> Way<T> {
 pub struct Out {
     /// `st_send::broadcast` is at its other end, and says whether it goes out.
     pub air: Way<bool>,
-    /// `st_reel::offer` is at its other end, and names the file that is written.
+    /// `st_beside::reel::offer` is at its other end, and names the file that is written.
     pub reel: Way<Option<String>>,
 }
 

@@ -163,7 +163,7 @@ fn main() -> anyhow::Result<()> {
     runtime.spawn(async move {
         // The engine is gone when nobody hears it.
         let tell = |run, file| drop(reel_tell.send((run, file)));
-        st_reel::offer(reel_socket, &config, &reel_queue, reel_wanted, tell).await;
+        st_beside::reel::offer(reel_socket, &config, &reel_queue, reel_wanted, tell).await;
     });
     let mut systemd = Systemd::ready();
     info!("the engine runs");

@@ -14,7 +14,8 @@ use camera_box_jxs::jxs_send::{BppMode, JxsSender, LinkConfig, RawFrame, RawLayo
 use grid_source::{Grid, Ticks};
 use serde_json::{Value, json};
 use st_api::{Ask, Inputs, Signal, SourceId, StreamerApi};
-use st_reel::{Message, hear};
+use st_beside::hear;
+use st_beside::reel::Message;
 use st_send::{Packet, Picture};
 use tempfile::TempDir;
 use tokio::net::UnixStream;

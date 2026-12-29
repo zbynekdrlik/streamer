@@ -115,7 +115,8 @@ struct Bench {
     requests: mpsc::Sender<Request<StreamerApi>>,
     queue: Arc<Queue>,
     slot: u64,
-    run_ms: u64,
+    /// Slots since the start, also those that were missed.
+    passed: u64,
     /// What was made until now.
     pictures: Vec<st_send::Picture>,
     sound: Vec<st_send::Sound>,
@@ -139,14 +140,15 @@ impl Bench {
         let engine =
             Engine::new(desk, taken, rig.clone(), maker, 320_000, first, Arc::clone(&queue)).unwrap();
         queue.open();
-        Self { engine, rig, requests, queue, slot: FIRST, run_ms: 0, pictures: Vec::new(), sound: Vec::new() }
+        Self { engine, rig, requests, queue, slot: FIRST, passed: 0, pictures: Vec::new(), sound: Vec::new() }
     }
 
     /// The next slot, after `missed` others.
     fn beat(&mut self, missed: u64) {
         self.slot += missed;
-        self.run_ms += (missed + 1) * 100 / 3;
-        let now = Now { wall_ms: 1_000 + self.run_ms, run_ms: self.run_ms };
+        self.passed += missed + 1;
+        let run_ms = self.passed * 100 / 3;
+        let now = Now { wall_ms: 1_000 + run_ms, run_ms };
         self.engine.beat(Tick { slot: Slot(self.slot), missed }, now).unwrap();
         self.slot += 1;
         while let Some(packet) = self.queue.take().now_or_never() {
@@ -304,6 +306,42 @@ fn slots_that_were_missed_have_sound_but_no_picture() {
     let pro = bench.heard(SourceId::Pro);
     for (n, pro) in pro.into_iter().enumerate() {
         let share = ((n as f64 - 3.5) / 15.0).clamp(0.0, 1.0);
+        assert!((pro - share).abs() < 0.04, "{n}: {pro}, not {share}");
+    }
+}
+
+/// The computer stood still for longer than the rest of the fade.
+#[test]
+fn the_sound_has_no_leap_when_a_fade_ends_in_a_stall() {
+    let mut bench = Bench::new();
+    bench.beats(4);
+    let _pro = bench.ask("program", json!({"source": "pro", "kind": "fade"}));
+    bench.beats(5);
+    bench.beat(12);
+    bench.beats(5);
+    assert_eq!(bench.seen()[9..11], [(21, 180), (22, 180)]);
+    let pro = bench.heard(SourceId::Pro);
+    assert!(pro.len() >= 25);
+    for (n, pro) in pro.into_iter().enumerate() {
+        let share = ((n as f64 - 3.5) / 15.0).clamp(0.0, 1.0);
+        assert!((pro - share).abs() < 0.04, "{n}: {pro}, not {share}");
+    }
+}
+
+#[test]
+fn what_is_asked_for_in_a_stall_is_done_after_it() {
+    let mut bench = Bench::new();
+    bench.beats(4);
+    let _pro = bench.ask("program", json!({"source": "pro", "kind": "fade"}));
+    bench.beat(8);
+    bench.beats(3);
+    let expected = [(3, 60), (12, 60), (13, 68), (14, 76), (15, 84)];
+    let seen = bench.seen().split_off(3);
+    let is_right =
+        seen.iter().zip(expected).all(|(it, right)| it.0 == right.0 && (it.1 - right.1).abs() <= 1);
+    assert!(is_right && seen.len() == 5, "{seen:?}, not {expected:?}");
+    for (n, pro) in bench.heard(SourceId::Pro).into_iter().enumerate() {
+        let share = ((n as f64 - 11.5) / 15.0).max(0.0);
         assert!((pro - share).abs() < 0.04, "{n}: {pro}, not {share}");
     }
 }

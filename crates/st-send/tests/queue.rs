@@ -83,6 +83,33 @@ async fn whoever_is_too_slow_misses_the_pictures_up_to_the_next_key_picture() {
     assert_eq!(queue.left_out(), 4, "it is counted over all connections");
 }
 
+/// The next one that comes by itself can be two seconds away.
+#[tokio::test(start_paused = true)]
+async fn a_key_picture_is_wanted_as_soon_as_there_is_room_for_it() {
+    let queue = Queue::default();
+    queue.open();
+    assert!(queue.wants_key());
+    for n in 0..61 {
+        queue.put(picture(n, n == 0));
+    }
+    assert!(!queue.wants_key(), "it would find no room");
+    for n in 0..29 {
+        assert_eq!(queue.take().await, picture(n, n == 0));
+    }
+    queue.put(picture(61, false));
+    assert!(!queue.wants_key(), "and after it there would be none");
+    queue.take().await;
+    queue.put(picture(62, false));
+    assert!(queue.wants_key());
+    // It is still in the encoder.
+    queue.put(picture(63, false));
+    assert!(!queue.wants_key(), "once is enough");
+    queue.put(picture(64, true));
+    queue.put(picture(65, false));
+    assert_eq!(queue.left_out(), 4);
+    assert_eq!(all(&queue).await, (30..60).chain([64, 65]).collect::<Vec<_>>());
+}
+
 #[tokio::test(start_paused = true)]
 async fn sound_does_not_wait_without_end() {
     let queue = Queue::default();

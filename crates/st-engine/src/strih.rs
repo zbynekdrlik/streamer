@@ -105,21 +105,24 @@ mod tests {
     use super::*;
 
     fn line() -> Line {
-        Line { from: "strih-snv".into(), listen: ([127, 0, 0, 1], 1).into(), hold_ms: 893, latency_ms: 910 }
+        Line { from: "strih-snv".into(), listen: ([127, 0, 0, 1], 1).into(), hold_ms: 800, latency_ms: 893 }
     }
 
     #[test]
     fn a_picture_is_late_when_its_turn_is_over() {
-        let config = config(&line());
-        assert_eq!((config.hold_ms, config.late_ms), (893, 910.0));
-        assert_eq!(config.listen, line().listen);
+        let of = |hold_ms| config(&Line { hold_ms, ..line() });
+        assert_eq!((of(800).listen, of(800).hold_ms), (line().listen, 800));
+        // The receiver adds the hold and one slot to it by itself, when there is a hold.
+        let ends = |hold_ms: u32| of(hold_ms).late_ms + f64::from(hold_ms) + 1000.0 / 30.0;
+        assert!([800, 1].iter().all(|hold| (ends(*hold) - 893.0).abs() < 0.001));
+        assert_eq!(of(0).late_ms, 893.0);
     }
 
     #[test]
     fn each_count_has_its_name() {
         let counts = Counts { new: 1, repeated: 2, dropped: 30, surplus: 4, off_clock: 5 };
         let resends = grid_source::Resends {
-            resend_hold_ms: 893,
+            resend_hold_ms: 800,
             asked: 6,
             asked_slices: 7,
             recovered: 8,
@@ -140,8 +143,8 @@ mod tests {
         let expected = json!({
             "from": "strih-snv", "way": "jpeg-xs", "signal": "late",
             "received": 10, "damaged": 11, "lost": 12, "leftOut": 14, "hasSignal": true,
-            "shown": 1, "repeated": 2, "dropped": 130, "surplus": 4, "offClock": 5, "latencyMs": 910,
-            "resendHoldMs": 893, "asked": 6, "askedSlices": 7, "recovered": 8, "tooLate": 9,
+            "shown": 1, "repeated": 2, "dropped": 130, "surplus": 4, "offClock": 5, "latencyMs": 893,
+            "resendHoldMs": 800, "asked": 6, "askedSlices": 7, "recovered": 8, "tooLate": 9,
         });
         assert_eq!(input, expected);
     }

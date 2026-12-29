@@ -5,23 +5,26 @@ use st_sound::{Frame, PICTURE};
 
 use crate::dante::Dante;
 use crate::engine::Sources;
+use crate::marker::{Need, Twin};
 use crate::pages::Pages;
 use crate::strih::Strih;
 
-/// What a stream computer has on the rig. The program of the strih is PRO, and for tools TEST. PRE and POST are pages.
+/// What a stream computer has on the rig. The program of the strih is PRO, and with a marker TEST. PRE and POST are
+/// pages.
 pub struct Live<P> {
-    strih: Strih<P>,
+    strih: Strih<Twin<P>>,
+    need: Need,
     dante: Dante,
     pages: Pages<P>,
     since_ms: u64,
     /// What the strih had for the slot that was asked for last. It counts each question.
-    last: Option<(Slot, Option<P>)>,
+    last: Option<(Slot, Option<Twin<P>>)>,
 }
 
 impl<P: Clone + Send + 'static> Live<P> {
-    /// `since_ms` is when the strih and Dante began, for the counts.
-    pub fn new(strih: Strih<P>, dante: Dante, pages: Pages<P>, since_ms: u64) -> Self {
-        Self { strih, dante, pages, since_ms, last: None }
+    /// `need` is told when TEST is asked for. `since_ms` is when the strih and Dante began, for the counts.
+    pub fn new(strih: Strih<Twin<P>>, need: Need, dante: Dante, pages: Pages<P>, since_ms: u64) -> Self {
+        Self { strih, need, dante, pages, since_ms, last: None }
     }
 }
 
@@ -52,7 +55,13 @@ impl<P: Clone + Send + 'static> Sources for Live<P> {
                     // Whoever is on the air: before a service somebody can still do something about it.
                     self.dante.look(slot);
                 }
-                self.last.as_ref()?.1.clone()
+                let Twin { plain, marked } = self.last.as_ref()?.1.clone()?;
+                if source != SourceId::Test {
+                    return Some(plain);
+                }
+                self.need.tell(slot);
+                // Those that came before it was needed have none.
+                Some(marked.unwrap_or(plain))
             }
             Maker::Page(page) => self.pages.picture(page, slot),
             Maker::Nobody => None,
@@ -104,12 +113,12 @@ mod tests {
             hold_ms: 20,
             latency_ms: 893,
         };
-        let keep = |_: &Arrived| Ok::<_, Infallible>(());
+        let keep = |_: &Arrived| Ok::<_, Infallible>(Twin { plain: (), marked: None });
         let strih = Strih::start(line, Grid::new(NonZeroU32::new(30).unwrap()), keep).unwrap();
         let folder = tempfile::tempdir().unwrap();
         let config = Config::new("streamer-test", folder.path().join("dante.toml")).rx(["L", "R"]);
         let dante = Dante::start(config, Place::Iface("no-such-net".into()), TIMING).unwrap();
-        Live::new(strih, dante, Pages::new(TIMING.picture_ms), 5)
+        Live::new(strih, Need::default(), dante, Pages::new(TIMING.picture_ms), 5)
     }
 
     /// The sound of a slot that is `n` after the first one.

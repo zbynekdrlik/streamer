@@ -204,11 +204,16 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
     }
 
     fn picture(&mut self, shown: Shown<SourceId>, slot: Slot, now: Now) -> anyhow::Result<()> {
-        let pictures = Pictures(SourceId::ALL.map(|source| self.sources.picture(source, slot)));
+        let st_api::State { program, preview, .. } = *self.desk.state();
+        // TEST is work that nobody needs in a service, and a page shows its picture only then as well.
+        let is_there = |source| source != SourceId::Test || [program, preview].contains(&source);
+        let pictures = Pictures(
+            SourceId::ALL
+                .map(|source| is_there(source).then(|| self.sources.picture(source, slot)).flatten()),
+        );
         for source in SourceId::ALL {
             self.desk.hear(News::Signal(source, self.sources.signal(source)), now);
         }
-        let preview = self.desk.state().preview;
         // Both are asked, because each says it once.
         let is_wanted = self.out.air.queue.wants_key() | self.out.reel.queue.wants_key();
         let is_key = is_wanted || self.since_key >= KEY;

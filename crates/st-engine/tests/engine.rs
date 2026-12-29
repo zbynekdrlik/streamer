@@ -51,6 +51,13 @@ struct Rig {
     preview: Option<u8>,
 }
 
+impl Rig {
+    /// The slots for which this one was asked for its picture.
+    fn asked(&self, source: SourceId) -> Vec<u64> {
+        self.pictures.iter().filter(|(of, _)| *of == source).map(|it| it.1).collect()
+    }
+}
+
 #[derive(Clone, Default)]
 struct Shared(Arc<Mutex<Rig>>);
 
@@ -284,10 +291,32 @@ fn it_makes_a_picture_and_its_sound_for_each_slot() {
     let rig = bench.rig.0.lock().unwrap();
     let slots: Vec<_> = (FIRST..FIRST + 12).map(|slot| (SourceId::Pre, slot)).collect();
     assert_eq!(rig.sound, slots);
-    for source in SourceId::ALL {
-        let asked: Vec<_> = rig.pictures.iter().filter(|(of, _)| *of == source).map(|it| it.1).collect();
-        assert_eq!(asked, (FIRST..FIRST + 12).collect::<Vec<_>>(), "{source:?} is counted in every slot");
+    for source in [SourceId::Pre, SourceId::Pro, SourceId::Post] {
+        assert_eq!(
+            rig.asked(source),
+            (FIRST..FIRST + 12).collect::<Vec<_>>(),
+            "{source:?} is counted in every slot"
+        );
     }
+    assert!(rig.asked(SourceId::Test).is_empty(), "it is only looked at while it is somewhere");
+}
+
+#[test]
+fn test_is_made_only_while_it_is_somewhere() {
+    let mut bench = Bench::new();
+    bench.beats(2);
+    for (command, args) in [
+        ("preview", json!({"source": "test"})),
+        ("program", json!({"source": "test", "kind": "cut"})),
+        ("program", json!({"source": "pre", "kind": "cut"})),
+        ("preview", json!({"source": "pro"})),
+    ] {
+        let _answer = bench.ask(command, args);
+        bench.beats(3);
+    }
+    // It is in the preview, on the air, in the preview again, and gone.
+    let asked = bench.rig.0.lock().unwrap().asked(SourceId::Test);
+    assert_eq!(asked, (FIRST + 2..FIRST + 11).collect::<Vec<_>>());
 }
 
 /// The preview has its sound only for whoever listens, and nobody waits for a slow one.

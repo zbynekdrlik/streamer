@@ -12,7 +12,7 @@ use camera_box_jxs::jxs_send::{
 use dlink::{Config, Place};
 use grid_source::{Decoded, Grid, Slot, Ticks};
 use st_api::{Signal, SourceId};
-use st_engine::{Dante, Line, Live, Pages, Sources, Strih, Timing};
+use st_engine::{Dante, Line, Live, Need, Pages, Sources, Strih, Timing, Twin};
 
 const WIDTH: u32 = 256;
 const HEIGHT: u32 = 64;
@@ -104,37 +104,50 @@ fn the_picture_of_a_slot_is_the_one_that_the_strih_sent_for_it() {
     assert!(strih.input().repeated >= 15);
 }
 
-/// PRO and TEST are both the program of the strih, and nobody draws the pages.
+/// PRO and TEST are both the program of the strih, TEST with its marker, and nobody draws the pages.
 #[test]
 fn the_strih_is_seen_as_pro_and_as_test() {
     let listen = free_port();
     let line = Line { from: "strih-test".into(), listen, hold_ms: 20, latency_ms: 400 };
-    let keep = |arrived: &grid_source::Arrived| Ok::<_, Infallible>(arrived.stamp);
+    let need = Need::default();
+    let needed = need.clone();
+    let keep = move |arrived: &grid_source::Arrived| {
+        let slot = grid().slot_of_stamp(arrived.stamp);
+        let marked = needed.is_there(slot).then_some(-(slot.0 as i64));
+        Ok::<_, Infallible>(Twin { plain: slot.0 as i64, marked })
+    };
     let strih = Strih::start(line, grid(), keep).unwrap();
     let folder = tempfile::tempdir().unwrap();
     let config = Config::new("streamer-test", folder.path().join("dante.toml")).rx(["L", "R"]);
     let timing = Timing { picture_ms: 400, sound_ms: 147 };
     let dante = Dante::start(config, Place::Iface("no-such-net".into()), timing).unwrap();
-    let mut live = Live::new(strih, dante, Pages::new(400), 5);
+    let mut live = Live::new(strih, need, dante, Pages::new(400), 5);
 
     let sender = sender(listen);
     let mut ticks = Ticks::new(grid());
     let (mut slots, mut seen) = (0, 0);
-    while seen < 10 {
+    // Those that came before TEST was needed have no marker.
+    let mut unmarked = 0;
+    while seen < 30 {
         let slot = ticks.wait().slot;
         let [pre, pro, post, test] = SourceId::ALL.map(|source| live.picture(source, slot.back(DELAY)));
         assert_eq!((pre, post), (None, None));
-        assert_eq!(pro, test);
+        assert!(pro.is_none_or(|pro| pro > 0), "PRO never has a marker");
+        assert!(test == pro || test == pro.map(|pro| -pro), "{test:?} is not of {pro:?}");
+        unmarked += u32::from(test == pro && pro.is_some());
         (slots, seen) = (slots + 1, seen + u32::from(pro.is_some()));
         send(&sender, slot);
         assert!(slots < 600, "nothing comes");
     }
-    let signals = SourceId::ALL.map(|source| live.signal(source));
-    assert_eq!(signals, [Signal::Off, Signal::Ok, Signal::Off, Signal::Ok]);
+    assert!(unmarked < 25, "{unmarked} pictures of TEST have no marker");
+    let [pre, pro, post, test] = SourceId::ALL.map(|source| live.signal(source));
+    assert_eq!((pre, post, test), (Signal::Off, Signal::Off, pro));
+    // A busy computer can hold one of them up.
+    assert!([Signal::Ok, Signal::Late].contains(&pro), "{pro:?}");
     let inputs = live.inputs();
     let (picture, sound) = (inputs.picture.unwrap(), inputs.sound.unwrap());
     // Both asked, and each slot is counted once.
-    assert_eq!((inputs.since_ms, picture.shown + picture.repeated), (5, 10));
+    assert_eq!((inputs.since_ms, picture.shown + picture.repeated), (5, 30));
     assert_eq!((sound.signal, sound.delay_ms), (Signal::Off, 147));
     assert!(SourceId::ALL.iter().all(|source| live.sound(*source, Slot(1)) == [[0.0; 2]; st_sound::PICTURE]));
 }

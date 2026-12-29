@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use clap::Parser;
 use dlink::{Config, Place};
-use grid_source::{Arrived, Decoded, Grid, Ticks};
+use grid_source::{Grid, Ticks};
 use sd_notify::NotifyState;
 use st_beside::reel::Told;
 use st_beside::sound;
@@ -18,7 +18,7 @@ use st_card::card_share::ShareName;
 use st_card::{Both, Encoder, Held, Offer, Shelf};
 use st_core::Setup;
 use st_desk::{Clock, Desk};
-use st_engine::{Dante, Engine, Line, Live, OnCard, Out, Pages, Strih, Timing, Way, hours};
+use st_engine::{Dante, Engine, Keeper, Line, Live, Need, OnCard, Out, Pages, Strih, Timing, Way, hours};
 use st_picture::{Picture, Size};
 use st_send::Queue;
 use tokio::runtime::Runtime;
@@ -119,20 +119,13 @@ fn main() -> anyhow::Result<()> {
     let size = Size::new(1920, 1080)?;
     let both = Both::open(&Choice::Best)?;
     let waiting = (u64::from(args.latency_ms) * u64::from(RATE)).div_ceil(1000) as usize;
-    let shelf = Shelf::new(both.card(), size, waiting + HELD)?;
     // Of their own, so that no page takes a room of the strih.
     let page_shelf = Shelf::new(both.card(), size, Pages::<Held>::HOLDS + HELD)?;
     let line =
         Line { from: args.strih, listen: args.listen, hold_ms: args.hold_ms, latency_ms: args.latency_ms };
-    let keep = move |arrived: &Arrived| {
-        let Decoded::Whole(picture) = arrived.picture else {
-            return Err("only half of it was decoded".into());
-        };
-        let size = Size::new(arrived.size.width as usize, arrived.size.height as usize);
-        let picture = size.and_then(|size| Picture::new(size, picture.y, picture.u, picture.v));
-        shelf.keep(&picture.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
-    };
-    let strih = Strih::start(line, grid, keep)?;
+    let need = Need::default();
+    let mut keeper = Keeper::new(both.card(), size, waiting + HELD, grid, args.latency_ms, need.clone())?;
+    let strih = Strih::start(line, grid, move |arrived| keeper.keep(arrived))?;
     let timing = Timing { picture_ms: args.latency_ms, sound_ms: args.sound_ms };
     let device = Config::new(args.dante_name, args.keep.join("dante.toml"))
         .rx(["Program L", "Program R"])
@@ -140,7 +133,7 @@ fn main() -> anyhow::Result<()> {
         .product("streamer", "streamer");
     let dante = Dante::start(device, Place::Iface(args.dante), timing).context("the Dante device")?;
     let pages = Pages::new(args.latency_ms);
-    let live = Live::new(strih, dante, pages.clone(), clock.now().wall_ms);
+    let live = Live::new(strih, need, dante, pages.clone(), clock.now().wall_ms);
 
     let setup = Setup {
         version: env!("CARGO_PKG_VERSION").into(),

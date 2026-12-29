@@ -12,10 +12,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
+use burn_geom::code::Payload;
 use camera_box_jxs::jxs_send::{BppMode, JxsSender, LinkConfig, RawFrame, RawLayout, SenderOptions};
 use grid_source::{Grid, Ticks};
 use openh264::decoder::Decoder;
 use openh264::formats::YUVSource;
+use rqrr::PreparedImage;
 use serde_json::{Value, json};
 use st_api::{Ask, Inputs, PictureInput, Signal, SourceId, StreamerApi};
 use st_beside::pages::{self, Page};
@@ -350,6 +352,58 @@ async fn a_page_goes_out_at_its_time() {
     assert_eq!(timeout(SOON, tone_heard).await.expect("no tone").unwrap(), expected);
     let log = std::fs::read_to_string(log).unwrap();
     assert!(!log.contains("cannot be"), "{log}");
+}
+
+/// The number in the marker of a picture in 4K, if it has one.
+fn number(y: &[u8], stride: usize) -> Option<u32> {
+    const SIDE: usize = 720;
+    let at = |x: usize, y: usize| (2160 - SIDE + y) * stride + 3840 - SIDE + x;
+    let mut corner = PreparedImage::prepare_from_greyscale(SIDE, SIDE, |x, row| y[at(x, row)]);
+    let code = corner.detect_grids().first()?.decode().unwrap().1;
+    let Payload { run_id, frame_id, .. } = Payload::decode(&code).unwrap();
+    assert_eq!(run_id, 911_004);
+    Some(frame_id)
+}
+
+/// The rig test finds a picture that was lost by the numbers.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_has_a_number_in_each_picture_and_pro_has_none() {
+    let rig = Rig::new();
+    let log = rig.folder.path().join("log");
+    let _engine = Engine(rig.command().stdout(File::create(&log).unwrap()).spawn().unwrap());
+    let mut out = rig.connected("out.sock").await;
+    rig.done(json!({"name": "program", "args": {"source": "pro", "kind": "cut"}})).await;
+    rig.done(json!({"name": "preview", "args": {"source": "test"}})).await;
+    // For the first pictures of TEST that go out with it.
+    sleep(Duration::from_secs(3)).await;
+    rig.done(json!({"name": "program", "args": {"source": "test", "kind": "cut"}})).await;
+    rig.done(json!({"name": "recording", "args": {"on": true}})).await;
+    let begin = timeout(SOON, hear(&mut out)).await.expect("nothing to record").unwrap();
+    assert!(matches!(begin, Some(Message::Begin { .. })), "{begin:?}");
+
+    let mut packets = Vec::new();
+    for n in 0..90 {
+        if n == 60 {
+            rig.done(json!({"name": "program", "args": {"source": "pro", "kind": "cut"}})).await;
+        }
+        packets.push(next_picture(&mut out).await);
+    }
+    // To decode them takes longer than to make them.
+    let mut decoder = Decoder::new().unwrap();
+    let numbers = packets.iter().map(|packet| {
+        let picture = decoder.decode(&packet.data).unwrap().expect("a picture for each packet");
+        Some((packet.slot, i64::from(number(picture.y(), picture.strides().0)?)))
+    });
+    let numbers: Vec<_> = numbers.collect();
+    let marked: Vec<_> = numbers.iter().map_while(|it| *it).collect();
+    assert!((60..90).contains(&marked.len()), "{numbers:?}");
+    assert!(numbers[marked.len()..].iter().all(Option::is_none), "{numbers:?}");
+    // Both count the slots, from different ones. When the strih of this test is late, its last picture goes out again.
+    let apart = marked.iter().map(|(slot, number)| number - slot).max().unwrap();
+    let is_right = |two: &[(i64, i64)]| two[1].1 == two[1].0 + apart || two[1].1 == two[0].1;
+    assert!(marked.windows(2).all(is_right), "{numbers:?}");
+    let log = std::fs::read_to_string(log).unwrap();
+    assert!(!log.contains("no marker"), "{log}");
 }
 
 fn listener(config: &[u8]) -> AacDecoder {

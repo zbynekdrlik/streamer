@@ -11,6 +11,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+burn-geom = { workspace = true, features = ["code"] }
 card-encode.workspace = true
 clap.workspace = true
 dlink.workspace = true
@@ -43,6 +44,8 @@ test = false
 camera-box-jxs.workspace = true
 futures-util.workspace = true
 openh264 = "0.9"
+# It reads the marker of TEST.
+rqrr = "0.11"
 serde_json.workspace = true
 symphonia-codec-aac.workspace = true
 symphonia-core.workspace = true

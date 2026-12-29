@@ -19,6 +19,7 @@ st-picture = { path = "crates/st-picture" }
 st-send = { path = "crates/st-send" }
 st-server = { path = "crates/st-server" }
 st-sound = { path = "crates/st-sound" }
+burn-geom = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
 camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0", features = ["jxs"] }
 card-compute = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
 card-encode = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0", features = ["vulkan"] }

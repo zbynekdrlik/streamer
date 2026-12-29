@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>streamer: návrh stránky, v3</title>
+<link rel="icon" href="data:,">
+<!-- The arrangement is vswitcher's (preview and program side by side, tags in the pictures, the meter in the
+     picture, names of the keys), the colours, letters and rows are those of wstack-look (turquoise), as approved
+     for presenter on 28.12.2026. The photographs are free of any licence (CC0): rawpixel 3283045, StockSnap
+     L4MIQU9O0N and NT4A22IEHN. -->
+<style>
+@font-face { font-family: Inter; font-weight: 400 700; font-display: swap; src: url("https://raw.githack.com/zbynekdrlik/wstack/06f2d078feb77336f3f8358f5dafe114af3deda4/crates/wstack-look/fonts/inter-latin-400-700.woff2") format("woff2"); unicode-range: U+0000-00FF, U+2000-206F, U+2212; }
+@font-face { font-family: Inter; font-weight: 400 700; font-display: swap; src: url("https://raw.githack.com/zbynekdrlik/wstack/06f2d078feb77336f3f8358f5dafe114af3deda4/crates/wstack-look/fonts/inter-latin-ext-400-700.woff2") format("woff2"); unicode-range: U+0100-02FF, U+1E00-1EFF; }
+:root {
+  color-scheme: dark;
+  --bg: #090913; --bar: #0f0f19; --panel: #14131f; --hi: #1e1e2b; --line: #24242f; --text: #efeff5; --soft: #b5b6c7; --muted: #8e8ea3;
+  --accent: #4bcfc4; --on-accent: #001917; --chosen: #0c3634; --link: #85d5cd;
+  --preview: #36d67a; --live: #e31d2d; --off: #4c4c5f; --warn: #ddb049; --ok: #4cc38a; --red: #ff6b78;
+}
+*, ::before, ::after { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 400 14px/1.4 Inter, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+button { border: 0; margin: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: inherit; cursor: pointer; touch-action: manipulation; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.app { min-height: 100%; display: grid; grid-template-rows: 52px minmax(0, 1fr); }
+
+/* the bar */
+.bar { display: flex; align-items: center; gap: 20px; padding: 0 16px; background: var(--bar); }
+.pages { display: flex; gap: 22px; height: 100%; }
+.pages button { position: relative; height: 100%; font-size: 15px; font-weight: 500; color: var(--muted); }
+.pages button[aria-current] { color: var(--text); font-weight: 600; }
+.pages button[aria-current]::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--accent); }
+.pages svg { display: none; }
+.alert { display: flex; align-items: center; gap: 9px; min-width: 0; height: 34px; margin-left: auto; padding: 0 12px; border-radius: 8px; background: #33270c; color: var(--warn); font-weight: 500; }
+.alert span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.all-well { display: flex; align-items: center; gap: 9px; height: 36px; margin-left: auto; padding: 0 10px; border-radius: 8px; color: var(--soft); font-weight: 500; white-space: nowrap; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.dot.bad { background: var(--warn); } .dot.none { background: var(--off); }
+.on-air { display: flex; align-items: center; height: 30px; padding: 0 12px; border-radius: 7px; background: var(--hi); color: var(--muted); font-size: 13px; font-weight: 700; letter-spacing: .03em; white-space: nowrap; }
+.is-live .on-air { background: var(--live); color: #fff; }
+.box { color: var(--muted); font-weight: 500; white-space: nowrap; }
+.clock { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* the two pictures */
+.cut { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 8px; align-content: start; padding: 10px 16px 16px; }
+.film { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 6px; background: #000; container-type: inline-size; isolation: isolate; }
+.film::after { content: ""; position: absolute; z-index: 5; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit; box-shadow: inset 0 0 0 3px var(--mark); pointer-events: none; }
+.of-preview { --mark: var(--preview); --on-mark: #04160b; }
+.of-program { --mark: var(--off); --on-mark: #fff; }
+.is-live .of-program { --mark: var(--live); }
+.tag { position: absolute; z-index: 6; top: 0; left: 0; padding: 5px 12px 5px 11px; border-radius: 6px 0 6px 0; background: var(--mark); color: var(--on-mark); font-size: 13px; font-weight: 700; letter-spacing: .02em; }
+.tag b { font-weight: 500; opacity: .85; margin-left: 5px; letter-spacing: 0; }
+.scene { position: absolute; top: 0; right: 0; bottom: 0; left: 0; visibility: hidden; }
+.scene.on, .scene.held { visibility: visible; }
+.scene.on { z-index: 2; } .scene.held { z-index: 1; }
+.scene.comes { animation: comes 2s linear; }
+@keyframes comes { from { opacity: 0; } }
+.scene img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.scene.pro img { animation: camera 26s ease-in-out infinite alternate; }
+@keyframes camera { from { transform: scale(1.01); } to { transform: scale(1.09) translate(-1.6%, -1.2%); } }
+.scene.pre::after, .scene.post::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: linear-gradient(180deg, rgba(8, 10, 20, .12), rgba(8, 10, 20, .5)); }
+.words { position: absolute; z-index: 1; left: 0; right: 0; top: 50%; transform: translateY(-50%); color: #fff; text-align: center; line-height: 1.12; text-shadow: 0 .2cqw 1.6cqw rgba(0, 0, 0, .35); }
+.words small { display: block; font-size: 3.1cqw; font-weight: 500; opacity: .92; }
+.words strong { display: block; font-size: 12.5cqw; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.post .words strong { font-size: 6.4cqw; letter-spacing: -.015em; } .post .words small { margin-top: 1cqw; }
+.gone { position: absolute; z-index: 4; left: 50%; bottom: 6%; transform: translateX(-50%); max-width: 78%; padding: 5px 12px; border-radius: 6px; background: rgba(0, 0, 0, .72); color: var(--warn); font-weight: 600; text-align: center; display: none; }
+.has-fault .shows-pro .gone { display: block; }
+.has-fault .scene.pro img { animation-play-state: paused; }
+
+/* the meter, in the picture as in vswitcher: 0 to -60 dB, yellow from -18, red from -3 */
+.meter { position: absolute; z-index: 4; right: 3px; bottom: 3px; top: 3px; width: 62px; padding: 12px 8px 8px; display: grid; grid-template: minmax(0, 1fr) auto / 1fr 9px 9px; gap: 6px 3px; background: rgba(7, 7, 12, .72); }
+.scale { position: relative; font-size: 10px; line-height: 1; color: #b9b9cb; font-variant-numeric: tabular-nums; }
+.scale i { position: absolute; right: 3px; transform: translateY(-50%); font-style: normal; }
+.level { position: relative; border-radius: 1px; background: linear-gradient(#5b1a18 0 5%, #5a4d1c 5% 30%, #164a2b 30%); }
+.level::before { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: linear-gradient(#ff3b30 0 5%, #f0cf43 5% 30%, var(--preview) 30%); clip-path: inset(var(--from, 40%) 0 0 0); }
+.level::after { content: ""; position: absolute; left: 0; right: 0; top: var(--held, 34%); height: 2px; background: #f0cf43; }
+.lufs { grid-column: 1 / -1; text-align: center; font-size: 15px; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.lufs small { display: block; margin-top: 2px; font-size: 9.5px; font-weight: 500; color: #b9b9cb; letter-spacing: .04em; }
+
+/* what can be chosen */
+.sources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.source { position: relative; display: block; overflow: hidden; border-radius: 6px; background: var(--hi); }
+.source .film { border-radius: 0; } .source .film::after { display: none; }
+.foot { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 11px; font-weight: 650; }
+.foot em { margin-left: auto; font-style: normal; font-weight: 500; font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.source::after { content: ""; position: absolute; z-index: 5; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit; box-shadow: inset 0 0 0 3px var(--mark, transparent); pointer-events: none; }
+.source.in-preview { --mark: var(--preview); --on-mark: #04160b; } .source.in-program { --mark: var(--off); --on-mark: #fff; } .is-live .source.in-program { --mark: var(--live); }
+.source.in-preview .foot, .source.in-program .foot { background: var(--mark); color: var(--on-mark); } .source.in-preview em, .source.in-program em { color: inherit; opacity: .85; }
+
+/* the cut, and under it what runs */
+.takes { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 8px; }
+.take { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: 10px; height: 64px; border-radius: 9px; background: var(--hi); font-size: 18px; font-weight: 650; }
+.take small { font-size: 13.5px; font-weight: 500; opacity: .72; }
+.take.main { background: var(--accent); color: var(--on-accent); }
+.take.main::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 0; background: rgba(0, 25, 23, .22); }
+.take.main.runs::before { animation: runs 2s linear; }
+@keyframes runs { to { width: 100%; } }
+.take:disabled { cursor: default; } .take:disabled:not(.runs) { opacity: .4; }
+.lines { margin-top: 8px; }
+.line { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 4px; }
+.line + .line { border-top: 1px solid var(--line); }
+.line b { flex: none; width: 82px; font-weight: 600; }
+.line span { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.line time { font-weight: 600; font-variant-numeric: tabular-nums; }
+.key { display: inline-flex; align-items: center; justify-content: center; height: 34px; min-width: 88px; padding: 0 13px; border-radius: 9px; background: var(--hi); color: var(--soft); font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+.key.main { background: var(--accent); color: var(--on-accent); } .key.end { background: var(--live); color: #fff; }
+
+/* the other two pages */
+.plain { max-width: 720px; width: 100%; margin: 0 auto; padding: 18px 20px 40px; }
+.plain h2 { margin: 22px 0 4px; font-size: 12.5px; font-weight: 600; color: var(--muted); } .plain h2:first-child { margin-top: 0; }
+.plain .line b { width: auto; flex: 1; font-weight: 500; } .plain .line span { flex: none; max-width: 60%; font-variant-numeric: tabular-nums; }
+.field { width: 320px; max-width: 58%; height: 34px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--hi); color: var(--text); font: inherit; }
+
+dialog { width: min(420px, 100vw - 32px); padding: 22px; border: 0; border-radius: 14px; background: var(--panel); color: var(--text); box-shadow: 0 16px 48px rgba(0, 0, 0, .5); }
+dialog::backdrop { background: rgba(2, 6, 16, .66); }
+dialog h3 { margin: 0 0 6px; font-size: 18px; font-weight: 650; } dialog p { margin: 0 0 20px; color: var(--soft); }
+dialog div { display: flex; justify-content: flex-end; gap: 8px; }
+.note { padding: 0 20px 16px; color: var(--muted); font-size: 13px; } .note button { color: var(--link); }
+
+@media (hover: hover) {
+  .pages button:hover, .all-well:hover, .key:not(.main):not(.end):hover { color: var(--text); } .all-well:hover, .key:not(.main):not(.end):hover { background: var(--line); }
+  .take:not(:disabled):hover, .key.main:hover, .key.end:hover { filter: brightness(1.1); }
+  .source:not(.in-program):not(.in-preview):hover { --mark: var(--muted); }
+}
+@media (min-width: 1700px) { .take { height: 76px; font-size: 21px; } .line { min-height: 54px; font-size: 16px; } .line b { width: 100px; } }
+@media (max-width: 760px) {
+  body { font-size: 15px; }
+  .app { display: block; padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
+  .bar { height: 48px; padding: 0 12px; gap: 10px; } .box, .clock { display: none; } .on-air { order: -1; } .alert { font-size: 13.5px; }
+  .pages { position: fixed; z-index: 10; left: 0; right: 0; bottom: 0; height: calc(56px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); gap: 0; background: var(--bar); }
+  .pages button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 11.5px; } .pages button[aria-current] { color: var(--accent); } .pages button[aria-current]::after { display: none; } .pages svg { display: block; width: 21px; height: 21px; }
+  .cut { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0 0 12px; } .cut > .film { border-radius: 0; } .cut > .film .tag { border-radius: 0 0 6px 0; }
+  .cut > .of-program { order: 1; } .cut > .of-preview { order: 2; } .left { order: 3; } .right { order: 4; } .left, .right { padding: 0 10px; }
+  .source .film { display: none; } .foot { height: 46px; flex-direction: column; justify-content: center; gap: 0; font-size: 16px; line-height: 1.2; } .foot em { margin: 0; font-size: 12px; }
+  .take { height: 58px; } .key { height: 44px; } .line { min-height: 54px; } .right .line b { width: auto; flex: 1; } .right .line span { display: none; }
+  .meter { width: 54px; padding: 10px 6px 6px; } .field { height: 44px; font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) { .scene.pro img, .scene.comes { animation: none; } }
+</style>
+</head>
+<body class="is-live">
+<div class="app">
+  <div class="bar">
+    <nav class="pages">
+      <button data-page="cut" aria-current="page"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="8" height="14" rx="1.5"/><rect x="13" y="5" width="8" height="14" rx="1.5"/></svg>Ovládanie</button>
+      <button data-page="state"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>Stav</button>
+      <button data-page="settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>Nastavenia</button>
+    </nav>
+    <button class="all-well" id="well"><i class="dot"></i>Všetko ide</button>
+    <div class="alert" id="alert" role="alert" hidden><i class="dot bad"></i><span>Obraz zo strihu neprichádza 4 s</span></div>
+    <span class="on-air" id="on-air">NAŽIVO</span>
+    <span class="box">Spišská</span>
+    <span class="clock" id="clock">10:23:45</span>
+  </div>
+
+  <main class="cut" data-of="cut">
+    <div class="film of-preview" id="preview" role="img" aria-label="Náhľad"><p class="tag" style="margin:0">NÁHĽAD<b></b></p></div>
+    <div class="film of-program" id="program" role="img" aria-label="Program"><p class="tag" style="margin:0">PROGRAM<b></b></p></div>
+    <div class="left"><div class="sources" id="sources"></div></div>
+    <div class="right">
+      <div class="takes">
+        <button class="take main" id="fade">Prelínačka <small>2 s</small></button>
+        <button class="take" id="hard">Strih</button>
+      </div>
+      <div class="lines">
+        <div class="line"><i class="dot" id="live-dot"></i><b>Vysielanie</b><span id="live-text">YouTube, Facebook · 19 Mbit/s</span><time id="live-time">1:23:45</time><button class="key" id="live-key">Ukončiť</button></div>
+        <div class="line"><i class="dot" id="tape-dot"></i><b>Záznam</b><span id="tape-text">miesto ešte na 26 hodín</span><time id="tape-time">0:58:10</time><button class="key" id="tape-key">Zastaviť</button></div>
+      </div>
+    </div>
+  </main>
+
+  <main class="plain" data-of="state" hidden>
+    <h2>Čo prichádza</h2>
+    <div class="line"><i class="dot" id="in-dot"></i><b>Obraz zo strihu</b><span id="in-text">ide, 0 stratených</span></div>
+    <div class="line"><i class="dot"></i><b>Zvuk zo smixera</b><span>ide, 0 stratených</span></div>
+    <div class="line"><i class="dot"></i><b>Stránka PRE</b><span>pripravená</span></div>
+    <div class="line"><i class="dot"></i><b>Stránka POST</b><span>pripravená</span></div>
+    <h2>Čo odchádza</h2>
+    <div class="line"><i class="dot"></i><b>Restreamer</b><span>prijíma, 19 Mbit/s</span></div>
+    <div class="line"><i class="dot"></i><b>NDI STREAM-SNV (stream)</b><span>berú ho 3</span></div>
+    <div class="line"><i class="dot"></i><b>Obraz načas</b><span>108 000 z 108 000</span></div>
+    <h2>Počítač</h2>
+    <div class="line"><i class="dot"></i><b>Procesor a karta</b><span>18 % a 24 %</span></div>
+    <div class="line"><i class="dot"></i><b>Verzia</b><span>v1.0.0</span></div>
+  </main>
+
+  <main class="plain" data-of="settings" hidden>
+    <h2>Obrazy</h2>
+    <label class="line"><b>Adresa PRE</b><input class="field" value="presenter.lan/stream/pre"></label>
+    <label class="line"><b>Adresa POST</b><input class="field" value="presenter.lan/stream/post"></label>
+    <label class="line"><b>Prelínačka (s)</b><input class="field" value="2"></label>
+    <h2>Zvuk a obraz</h2>
+    <label class="line"><b>Zvuk čaká na obraz (ms)</b><input class="field" value="147"></label>
+    <h2>Záznam</h2>
+    <label class="line"><b>Skončí po POST (s)</b><input class="field" value="30"></label>
+  </main>
+  <p class="note">Návrh, nie hotový program. Všetko sa dá skúsiť. <button id="fault">Ukázať výpadok obrazu</button></p>
+</div>
+
+<dialog id="ask"><h3>Ukončiť vysielanie?</h3><p>Ľudia na YouTube a Facebooku prestanú vidieť obraz.</p><div><button class="key" id="keep">Vysielať ďalej</button><button class="key end" id="end">Ukončiť</button></div></dialog>
+
+<script>
+const by = id => document.getElementById(id), all = (q, of = document) => [...of.querySelectorAll(q)];
+const NAME = { pre: 'PRE', pro: 'PRO', post: 'POST' }, ABOUT = { pre: 'pred začiatkom', pro: 'strih', post: 'po skončení' };
+const INSIDE = {
+  pre: '<img src="pictures/pre.jpg" alt=""><div class="words"><small>Začíname o</small><strong class="left-time">04:12</strong></div>',
+  pro: '<img src="pictures/program.jpg" alt="">',
+  post: '<img src="pictures/post.jpg" alt=""><div class="words"><strong>Ďakujeme</strong><small>že ste boli s nami</small></div>',
+};
+const METER = '<div class="meter"><div class="scale">' + [0, 10, 20, 30, 40, 50, 60].map(d => `<i style="top:${d / .6}%">${d}</i>`).join('') + '</div><i class="level"></i><i class="level"></i><div class="lufs"><span></span><small>LUFS</small></div></div>';
+for (const id of ['preview', 'program']) by(id).insertAdjacentHTML('beforeend', Object.keys(NAME).map(of => `<div class="scene ${of}">${INSIDE[of]}</div>`).join('') + '<p class="gone" style="margin:0"></p>' + METER);
+by('sources').innerHTML = Object.keys(NAME).map(of => `<button class="source" data-to="${of}"><div class="film"><div class="scene ${of} on">${INSIDE[of]}</div></div><div class="foot">${NAME[of]}<em></em></div></button>`).join('');
+
+let preview = 'post', program = 'pro', live = true, tape = true, fades = false, fault = false;
+const seconds = { live: 5025, tape: 3490, left: 252 };
+const hms = s => `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+
+function show() {
+  document.body.classList.toggle('is-live', live);
+  document.body.classList.toggle('has-fault', fault);
+  for (const [id, of] of [['preview', preview], ['program', program]]) {
+    const film = by(id);
+    all('.scene', film).forEach(s => s.classList.toggle('on', s.classList.contains(of)));
+    film.classList.toggle('shows-pro', of === 'pro');
+    film.querySelector('.tag b').textContent = NAME[of];
+  }
+  by('preview').querySelector('.gone').textContent = 'Obraz zo strihu neprichádza';
+  by('program').querySelector('.gone').textContent = 'Stojí posledný obraz, zvuk ide ďalej';
+  all('.source').forEach(key => {
+    const of = key.dataset.to;
+    key.classList.toggle('in-preview', of === preview && of !== program);
+    key.classList.toggle('in-program', of === program);
+    key.querySelector('em').textContent = of === program ? 'v programe' : of === preview ? 'v náhľade' : ABOUT[of];
+  });
+  by('on-air').textContent = live ? 'NAŽIVO' : 'NEVYSIELA SA';
+  by('live-dot').className = live ? 'dot' : 'dot none';
+  by('live-text').textContent = live ? 'YouTube, Facebook · 19 Mbit/s' : 'nevysiela sa';
+  by('live-time').textContent = live ? hms(seconds.live) : '';
+  by('live-key').textContent = live ? 'Ukončiť' : 'Začať';
+  by('live-key').classList.toggle('main', !live);
+  by('tape-dot').className = tape ? 'dot' : 'dot none';
+  by('tape-time').textContent = tape ? hms(seconds.tape) : '';
+  by('tape-key').textContent = tape ? 'Zastaviť' : 'Nahrávať';
+  by('well').hidden = fault; by('alert').hidden = !fault;
+  by('in-dot').className = fault ? 'dot bad' : 'dot'; by('in-text').textContent = fault ? 'neprichádza 4 s' : 'ide, 0 stratených';
+  by('fault').textContent = fault ? 'Ukázať bez výpadku' : 'Ukázať výpadok obrazu';
+  by('fade').disabled = by('hard').disabled = fades;
+  by('fade').classList.toggle('runs', fades);
+}
+// A key puts its picture in the preview only. What is in the program stays until somebody cuts.
+all('.source').forEach(key => key.onclick = () => { if (!fades && key.dataset.to !== program) { preview = key.dataset.to; show(); } });
+function take(slowly) {
+  if (fades) return;
+  const film = by('program'), old = film.querySelector('.scene.' + program), next = film.querySelector('.scene.' + preview);
+  [preview, program] = [program, preview];
+  fades = slowly;
+  show();
+  if (!slowly) return;
+  old.classList.add('held'); next.classList.add('comes');
+  setTimeout(() => { old.classList.remove('held'); next.classList.remove('comes'); fades = false; show(); }, 2000);
+}
+by('fade').onclick = () => take(true);
+by('hard').onclick = () => take(false);
+by('live-key').onclick = () => { if (live) by('ask').showModal(); else { live = true; seconds.live = 0; show(); } };
+by('keep').onclick = () => by('ask').close();
+by('end').onclick = () => { by('ask').close(); live = false; tape = false; show(); };
+by('tape-key').onclick = () => { tape = !tape; if (tape) seconds.tape = 0; show(); };
+by('fault').onclick = () => { fault = !fault; show(); };
+const open = page => { all('[data-of]').forEach(m => m.hidden = m.dataset.of !== page); all('.pages button').forEach(b => b.dataset.page === page ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')); };
+all('.pages button').forEach(b => b.onclick = () => open(b.dataset.page));
+by('well').onclick = () => open('state');
+setInterval(() => {
+  seconds.live++; seconds.tape++; if (seconds.left > 0) seconds.left--;
+  all('.left-time').forEach(t => t.textContent = `0${Math.floor(seconds.left / 60)}:${String(seconds.left % 60).padStart(2, '0')}`);
+  by('clock').textContent = new Date().toLocaleTimeString('sk-SK', { hour12: false });
+  if (live) by('live-time').textContent = hms(seconds.live);
+  if (tape) by('tape-time').textContent = hms(seconds.tape);
+}, 1000);
+// A sound that looks like speech and music: louder in the program than in the pages.
+const sound = { pre: -15, pro: -12, post: -14 }, now = {};
+setInterval(() => {
+  for (const [id, of] of [['preview', preview], ['program', program]]) {
+    const was = now[id] ??= { level: -20, held: -12, lufs: sound[of] - 7 };
+    const wave = 5 * Math.sin(Date.now() / 310) + 3 * Math.sin(Date.now() / 97);
+    was.level = Math.max(was.level - 1.6, Math.min(-4, sound[of] + wave + Math.random() * 3));
+    was.held = Math.max(was.held - .12, was.level); was.lufs += (sound[of] - 7.2 - was.lufs) * .04;
+    all('.level', by(id)).forEach((bar, n) => { bar.style.setProperty('--from', -(was.level - n * .8) / .6 + '%'); bar.style.setProperty('--held', -(was.held - n * .5) / .6 + '%'); });
+    by(id).querySelector('.lufs span').textContent = '−' + (-was.lufs).toFixed(1).replace('.', ',');
+  }
+}, 60);
+show();
+</script>
+</body>
+</html>

@@ -170,6 +170,10 @@ async fn a_test_makes_things_happen() {
 
     pretend(address, "/sim/restreamer", json!({"works": true})).await;
     pretend(address, "/sim/disk", json!({"works": true})).await;
+    client.until("much fits", |s| s.recording.fits_hours == Some(40)).await;
+    assert_eq!(pretend(address, "/sim/disk/room", json!({"hours": 7})).await, 204);
+    let state = client.until("little fits", |s| s.recording.fits_hours == Some(7)).await;
+    assert!(state.alerts.iter().any(|alert| alert.code == AlertCode::DiskLow), "{:?}", state.alerts);
     client.until("live", |s| s.broadcast.state == OnAir::Live && s.recording.state == Writing::Writing).await;
 
     // What it does not know is refused, not passed over.
@@ -177,6 +181,7 @@ async fn a_test_makes_things_happen() {
         ("/sim/sources/music/signal", json!({"signal": "ok"})),
         ("/sim/sources/post/signal", json!({"signal": "weak"})),
         ("/sim/disk", json!({"works": "maybe"})),
+        ("/sim/disk/room", json!({"hours": -1})),
     ] {
         let status = pretend(address, path, body).await;
         assert!((400..500).contains(&status), "{path}: {status}");

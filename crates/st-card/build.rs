@@ -1,4 +1,4 @@
-//! Compiles the shader to SPIR-V. It needs no outside tool, and a broken shader fails the build.
+//! Compiles the shaders to SPIR-V. It needs no outside tool, and a broken shader fails the build.
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -7,11 +7,14 @@ use std::{env, fs};
 use naga::back::spv;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 
-const SHADER: &str = "src/program.wgsl";
-
 fn main() -> Result<(), Box<dyn Error>> {
-    println!("cargo::rerun-if-changed={SHADER}");
-    let source = fs::read_to_string(SHADER)?;
+    ["program", "page"].into_iter().try_for_each(compile)
+}
+
+fn compile(name: &str) -> Result<(), Box<dyn Error>> {
+    let shader = format!("src/{name}.wgsl");
+    println!("cargo::rerun-if-changed={shader}");
+    let source = fs::read_to_string(shader)?;
     let module = naga::front::wgsl::parse_str(&source).map_err(|e| e.emit_to_string(&source))?;
     let info = Validator::new(ValidationFlags::all(), Capabilities::IMMEDIATES)
         .validate(&module)
@@ -25,6 +28,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let words = spv::write_vec(&module, &info, &options, None)?;
     let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
-    fs::write(PathBuf::from(env::var("OUT_DIR")?).join("program.spv"), bytes)?;
+    fs::write(PathBuf::from(env::var("OUT_DIR")?).join(format!("{name}.spv")), bytes)?;
     Ok(())
 }

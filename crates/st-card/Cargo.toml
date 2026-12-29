@@ -16,9 +16,14 @@ tracing.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 
-# Needs a card that encodes, and fails without one. CI has none, so nobody runs it who does not name it.
+# These two need a card that encodes and shares its memory, and fail without one. CI has none, so nobody runs them who
+# does not name them.
 [[test]]
 name = "encoder"
+test = false
+
+[[test]]
+name = "offer"
 test = false
 
 [build-dependencies]

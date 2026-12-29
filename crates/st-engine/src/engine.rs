@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use grid_source::{Slot, Tick};
 use st_api::{Inputs, Signal, SourceId, StreamerApi};
-use st_core::{News, Now};
+use st_core::{News, Now, Wanted};
 use st_desk::Desk;
 use st_send::{Packet, Queue, Sound};
 use st_sound::{Aac, Frame, PICTURE, fade};
@@ -15,10 +15,14 @@ use crate::shown::{Shown, Watcher};
 /// A key picture comes at least every two seconds.
 const KEY: u64 = 60;
 
+/// So many requests are answered in a slot at most. The others wait for the next one, so that a flood of them does not
+/// hold up the broadcast.
+const REQUESTS: usize = 16;
+
 /// Where the pictures and the sound come from.
 pub trait Sources {
     /// A picture as it waits for its turn.
-    type Picture;
+    type Picture: Clone;
 
     /// The picture for a slot, or the last one again. None as long as none has come. It is asked for every slot that gets
     /// a picture, also of a source that nobody sees.
@@ -34,21 +38,54 @@ pub trait Sources {
     fn inputs(&self) -> Inputs;
 }
 
-/// The way of the broadcast out. `st_send::broadcast` is at its other end.
-pub struct Air {
+/// A way of what is encoded out of the engine.
+pub struct Way<T> {
     /// What is encoded.
     pub queue: Arc<Queue>,
-    /// The number of the broadcast that is wanted, or none.
+    /// The number of the broadcast or of the recording that is wanted, or none.
     pub wanted: watch::Sender<Option<u64>>,
-    /// The number of a broadcast, and whether it goes out.
-    pub told: mpsc::UnboundedReceiver<(u64, bool)>,
+    /// Such a number, and how it stands with it. Only the last word counts, however many there are.
+    pub told: watch::Receiver<Option<(u64, T)>>,
 }
 
-/// Makes the picture of the broadcast and encodes it. What is encoded goes into the queue by itself.
+impl<T: Clone> Way<T> {
+    /// What was told since the last time.
+    fn news(&mut self) -> Option<(u64, T)> {
+        let told = self.told.borrow_and_update();
+        told.has_changed().then(|| told.clone()).flatten()
+    }
+
+    fn want(&self, run: Option<u64>) {
+        self.wanted.send_if_modified(|last| std::mem::replace(last, run) != run);
+    }
+}
+
+/// Where the broadcast and the recording go, which are the same bits.
+pub struct Out {
+    /// `st_send::broadcast` is at its other end, and says whether it goes out.
+    pub air: Way<bool>,
+    /// `st_beside::reel::offer` is at its other end, and names the file that is written.
+    pub reel: Way<Option<String>>,
+}
+
+impl Out {
+    /// For whoever encodes: each packet goes to both.
+    pub fn queues(&self) -> [Arc<Queue>; 2] {
+        [Arc::clone(&self.air.queue), Arc::clone(&self.reel.queue)]
+    }
+}
+
+/// Makes the picture of the broadcast and encodes it. What is encoded goes into the queues by itself.
 pub trait Maker<P> {
-    /// `number` is that of the picture in the broadcast. A source without a picture is black. After an error it is of
-    /// no use any more.
-    fn make(&mut self, number: i64, shown: Shown<Option<P>>, is_key: bool) -> anyhow::Result<()>;
+    /// `number` is that of the picture in the broadcast. The preview is only for who works here. A source without a
+    /// picture is black. After an error it is of no use any more.
+    fn make(
+        &mut self,
+        number: i64,
+        shown: Shown<Option<P>>,
+        preview: Option<P>,
+        is_key: bool,
+    ) -> anyhow::Result<()>;
 }
 
 pub struct Engine<S, M> {
@@ -57,7 +94,7 @@ pub struct Engine<S, M> {
     sources: S,
     maker: M,
     aac: Aac,
-    air: Air,
+    out: Out,
     watcher: Watcher,
     /// The number of the first picture, and when it was made.
     first: i64,
@@ -77,7 +114,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         maker: M,
         bits: u32,
         first: i64,
-        air: Air,
+        out: Out,
     ) -> anyhow::Result<Self> {
         let aac = Aac::new(bits, first * PICTURE as i64)?;
         let watcher = Watcher::default();
@@ -87,7 +124,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
             sources,
             maker,
             aac,
-            air,
+            out,
             watcher,
             first,
             began_ms: None,
@@ -114,16 +151,20 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         // that it missed, because only the next tick tells of them.
         let began_ms = *self.began_ms.get_or_insert(now.run_ms);
         let now = Now { run_ms: began_ms + self.passed * 100 / 3, ..now };
-        while let Ok(request) = self.requests.try_recv() {
+        for _ in 0..REQUESTS {
+            let Ok(request) = self.requests.try_recv() else { break };
             self.desk.serve(request, now, || self.sources.inputs());
         }
-        while let Ok((run, is_connected)) = self.air.told.try_recv() {
+        if let Some((run, is_connected)) = self.out.air.news() {
             self.desk.hear(News::Connected { run, is_connected }, now);
         }
+        if let Some((run, file)) = self.out.reel.news() {
+            self.desk.hear(News::Recorded { run, file }, now);
+        }
         self.desk.step(now);
-        let broadcast = self.desk.wanted().broadcast;
-        let wanted = broadcast.on.then_some(broadcast.run);
-        self.air.wanted.send_if_modified(|last| std::mem::replace(last, wanted) != wanted);
+        let Wanted { broadcast, recording, .. } = self.desk.wanted();
+        self.out.air.want(broadcast.on.then_some(broadcast.run));
+        self.out.reel.want(recording.on.then_some(recording.run));
         let shown = self.watcher.next(self.desk.state());
         self.picture(shown, tick.slot, now)?;
         self.sound(shown, tick.slot);
@@ -132,18 +173,20 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
     }
 
     fn picture(&mut self, shown: Shown<SourceId>, slot: Slot, now: Now) -> anyhow::Result<()> {
-        let mut pictures = SourceId::ALL.map(|source| (source, self.sources.picture(source, slot)));
+        let pictures = SourceId::ALL.map(|source| (source, self.sources.picture(source, slot)));
         for source in SourceId::ALL {
             self.desk.hear(News::Signal(source, self.sources.signal(source)), now);
         }
-        // The two sources of a fade are never the same.
-        let shown = shown.map(|wanted| {
-            let found = pictures.iter_mut().find(|(source, _)| *source == wanted);
-            found.and_then(|(_, picture)| picture.take())
-        });
-        let is_key = self.air.queue.wants_key() || self.since_key >= KEY;
+        let picture = |wanted| {
+            let found = pictures.iter().find(|(source, _)| *source == wanted);
+            found.and_then(|(_, picture)| picture.clone())
+        };
+        let preview = picture(self.desk.state().preview);
+        // Both are asked, because each says it once.
+        let is_wanted = self.out.air.queue.wants_key() | self.out.reel.queue.wants_key();
+        let is_key = is_wanted || self.since_key >= KEY;
         self.since_key = if is_key { 1 } else { self.since_key + 1 };
-        self.maker.make(self.first + self.passed as i64, shown, is_key)
+        self.maker.make(self.first + self.passed as i64, shown.map(picture), preview, is_key)
     }
 
     fn sound(&mut self, shown: Shown<SourceId>, slot: Slot) {
@@ -154,7 +197,10 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         };
         for packet in self.aac.write(&sound) {
             match packet {
-                Ok(st_sound::Packet { at, data }) => self.air.queue.put(Packet::Sound(Sound { at, data })),
+                Ok(st_sound::Packet { at, data }) => {
+                    let packet = Packet::Sound(Sound { at, data });
+                    self.out.queues().iter().for_each(|queue| queue.put(packet.clone()));
+                }
                 Err(e) => error!("a piece of the sound is missing: {e}"),
             }
         }

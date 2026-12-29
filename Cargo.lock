@@ -273,8 +273,8 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "camera-box-jxs"
-version = "2.8.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.8.0#849b5f9265b2154b1eb28195a62363840fdf46ab"
+version = "2.9.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.9.0#a01bb0a4ddbc5b2687e0c7a820e97c8224e57bea"
 dependencies = [
  "libc",
  "rig-core",
@@ -284,8 +284,8 @@ dependencies = [
 
 [[package]]
 name = "card-compute"
-version = "2.8.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.8.0#849b5f9265b2154b1eb28195a62363840fdf46ab"
+version = "2.9.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.9.0#a01bb0a4ddbc5b2687e0c7a820e97c8224e57bea"
 dependencies = [
  "ash",
  "tracing",
@@ -293,11 +293,23 @@ dependencies = [
 
 [[package]]
 name = "card-encode"
-version = "2.8.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.8.0#849b5f9265b2154b1eb28195a62363840fdf46ab"
+version = "2.3.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.3.0#c9606f676bb5c740248b2e831ce3f5f77fb8e922"
 dependencies = [
- "card-share",
- "pixelforge",
+ "card-share 2.3.0",
+ "pixelforge 0.16.0 (git+https://github.com/zbynekdrlik/vstack?tag=v2.3.0)",
+ "pixelforge-ash",
+ "rustix",
+ "tracing",
+]
+
+[[package]]
+name = "card-encode"
+version = "2.9.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.9.0#a01bb0a4ddbc5b2687e0c7a820e97c8224e57bea"
+dependencies = [
+ "card-share 2.9.0",
+ "pixelforge 0.16.0 (git+https://github.com/zbynekdrlik/vstack?tag=v2.9.0)",
  "pixelforge-ash",
  "rustix",
  "tracing",
@@ -305,8 +317,19 @@ dependencies = [
 
 [[package]]
 name = "card-share"
-version = "2.8.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.8.0#849b5f9265b2154b1eb28195a62363840fdf46ab"
+version = "2.3.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.3.0#c9606f676bb5c740248b2e831ce3f5f77fb8e922"
+dependencies = [
+ "ash",
+ "libc",
+ "rustix",
+ "tracing",
+]
+
+[[package]]
+name = "card-share"
+version = "2.9.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.9.0#a01bb0a4ddbc5b2687e0c7a820e97c8224e57bea"
 dependencies = [
  "ash",
  "libc",
@@ -689,8 +712,8 @@ dependencies = [
 
 [[package]]
 name = "grid-source"
-version = "2.8.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.8.0#849b5f9265b2154b1eb28195a62363840fdf46ab"
+version = "2.9.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.9.0#a01bb0a4ddbc5b2687e0c7a820e97c8224e57bea"
 dependencies = [
  "anyhow",
  "camera-box-jxs",
@@ -850,9 +873,9 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "jiff"
-version = "0.2.46"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
+checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
 dependencies = [
  "jiff-core",
  "jiff-static",
@@ -866,36 +889,36 @@ dependencies = [
 
 [[package]]
 name = "jiff-core"
-version = "0.1.8"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e599b80292e597019b8b3e392de3f4bea2959ddfb8c7dff60e035e9e311a2c1b"
+checksum = "b1f918f02a7e79250969f68b51dd20caaf737427f9d48d66067690338cbce62c"
 dependencies = [
  "log",
 ]
 
 [[package]]
 name = "jiff-static"
-version = "0.2.46"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7b1af7547d47354bc438d797e3854601bde8f8d185780c5ba4ab27afa54f1ba"
+checksum = "b59343d353d716f83000dd6cb7aad197cdb44001e4ada78d71f93d4e57bb851b"
 dependencies = [
  "jiff-core",
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.12",
 ]
 
 [[package]]
 name = "jiff-tzdb"
-version = "0.1.10"
+version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0980fca2cc272465bd60e82397607ba9f33add9e48defd77923301bbd03808f2"
+checksum = "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc"
 
 [[package]]
 name = "jiff-tzdb-platform"
-version = "0.1.3"
+version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "875a5a69ac2bab1a891711cf5eccbec1ce0341ea805560dcd90b7a2e925132e8"
+checksum = "dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e"
 dependencies = [
  "jiff-tzdb",
 ]
@@ -1172,6 +1195,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxideav-mkv"
+version = "0.0.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d7c21cdb02af1dbb49d28f31fa5b386c0e03e0d6db4856d337d1b69efdf7ae47"
+dependencies = [
+ "oxideav-core",
+]
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1186,7 +1218,19 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 [[package]]
 name = "pixelforge"
 version = "0.16.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.8.0#849b5f9265b2154b1eb28195a62363840fdf46ab"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.3.0#c9606f676bb5c740248b2e831ce3f5f77fb8e922"
+dependencies = [
+ "futures-channel",
+ "futures-core",
+ "pixelforge-ash",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
+name = "pixelforge"
+version = "0.16.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.9.0#a01bb0a4ddbc5b2687e0c7a820e97c8224e57bea"
 dependencies = [
  "futures-channel",
  "futures-core",
@@ -1288,6 +1332,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "recording-file"
+version = "2.9.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.9.0#a01bb0a4ddbc5b2687e0c7a820e97c8224e57bea"
+dependencies = [
+ "jiff",
+ "oxideav-core",
+ "oxideav-mkv",
+ "rustix",
+ "tracing",
+]
+
+[[package]]
 name = "ref-cast"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1332,8 +1388,8 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rig-core"
-version = "2.8.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.8.0#849b5f9265b2154b1eb28195a62363840fdf46ab"
+version = "2.9.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.9.0#a01bb0a4ddbc5b2687e0c7a820e97c8224e57bea"
 dependencies = [
  "libc",
  "tracing",
@@ -1341,8 +1397,8 @@ dependencies = [
 
 [[package]]
 name = "rig-service"
-version = "2.8.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.8.0#849b5f9265b2154b1eb28195a62363840fdf46ab"
+version = "2.9.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.9.0#a01bb0a4ddbc5b2687e0c7a820e97c8224e57bea"
 dependencies = [
  "serde",
  "serde_json",
@@ -1644,7 +1700,7 @@ dependencies = [
 
 [[package]]
 name = "st-api"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "schemars",
  "serde",
@@ -1653,12 +1709,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "st-beside"
+version = "0.7.0"
+dependencies = [
+ "st-send",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "st-card"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "card-compute",
- "card-encode",
- "card-share",
+ "card-encode 2.9.0",
+ "card-share 2.9.0",
  "naga",
  "st-picture",
  "tempfile",
@@ -1668,7 +1735,7 @@ dependencies = [
 
 [[package]]
 name = "st-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1678,7 +1745,7 @@ dependencies = [
 
 [[package]]
 name = "st-desk"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1693,11 +1760,11 @@ dependencies = [
 
 [[package]]
 name = "st-engine"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "camera-box-jxs",
- "card-encode",
+ "card-encode 2.9.0",
  "clap",
  "dlink",
  "futures-util",
@@ -1706,6 +1773,7 @@ dependencies = [
  "sd-notify",
  "serde_json",
  "st-api",
+ "st-beside",
  "st-card",
  "st-core",
  "st-desk",
@@ -1722,15 +1790,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "st-out"
+version = "0.7.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "openh264",
+ "recording-file",
+ "st-beside",
+ "st-send",
+ "st-sound",
+ "symphonia-core",
+ "symphonia-format-mkv",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "st-picture"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "st-send"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "tokio",
  "tracing",
@@ -1738,7 +1826,7 @@ dependencies = [
 
 [[package]]
 name = "st-server"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aide",
  "anyhow",
@@ -1761,7 +1849,7 @@ dependencies = [
 
 [[package]]
 name = "st-sim"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1784,12 +1872,27 @@ dependencies = [
 
 [[package]]
 name = "st-sound"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "oxideav-aac",
  "symphonia-codec-aac",
  "symphonia-core",
  "thiserror",
+]
+
+[[package]]
+name = "st-view"
+version = "0.7.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "openh264",
+ "st-card",
+ "st-engine",
+ "st-picture",
+ "tempfile",
+ "tracing-subscriber",
+ "wstack-view",
 ]
 
 [[package]]
@@ -1800,8 +1903,8 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "svt-jpegxs-sys"
-version = "2.8.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.8.0#849b5f9265b2154b1eb28195a62363840fdf46ab"
+version = "2.9.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.9.0#a01bb0a4ddbc5b2687e0c7a820e97c8224e57bea"
 dependencies = [
  "cmake",
  "libc",
@@ -1842,6 +1945,18 @@ dependencies = [
  "log",
  "num-complex",
  "smallvec",
+]
+
+[[package]]
+name = "symphonia-format-mkv"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d015c5c0558864665894b3f4cbd95e10abb01b9c868e751c72670f326a56360e"
+dependencies = [
+ "lazy_static",
+ "log",
+ "symphonia-common",
+ "symphonia-core",
 ]
 
 [[package]]
@@ -2369,8 +2484,8 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wstack-state"
-version = "0.20.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.20.0#78c89f93c0559a18125b9f78af621f43be72f313"
+version = "0.21.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.21.0#b63c5436e237fa9ff1065a55237069d168f2fcb2"
 dependencies = [
  "aide",
  "axum",
@@ -2378,6 +2493,17 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "wstack-view"
+version = "0.21.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.21.0#b63c5436e237fa9ff1065a55237069d168f2fcb2"
+dependencies = [
+ "card-encode 2.3.0",
+ "card-share 2.3.0",
+ "sd-notify",
  "tracing",
 ]
 

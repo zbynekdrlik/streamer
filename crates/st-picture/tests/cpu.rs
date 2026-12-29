@@ -1,51 +1,14 @@
 //! The picture of the processor against the filter's formula, and against what everybody can see.
 
+mod common;
+
 use std::f64::consts::PI;
 
-use st_picture::{Error, Picture, Plan, Program, Share, Size, cpu};
+use common::Frame;
+use st_picture::{Error, Plan, Program, Share, cpu};
 
 /// How far a sample may be from the formula. Half of one is the rounding, the rest are the weights.
 const NEAR: f64 = 0.65;
-
-/// A picture with planes of its own.
-struct Frame {
-    size: Size,
-    y: Vec<u8>,
-    u: Vec<u8>,
-    v: Vec<u8>,
-}
-
-impl Frame {
-    /// Each sample from its plane, column and row.
-    fn new(width: usize, height: usize, sample: impl Fn(usize, usize, usize) -> u8) -> Self {
-        let plane = |plane, width| (0..width * height).map(|n| sample(plane, n % width, n / width)).collect();
-        let (y, u, v) = (plane(0, width), plane(1, width / 2), plane(2, width / 2));
-        Self { size: Size::new(width, height).unwrap(), y, u, v }
-    }
-
-    /// Samples without any order, always the same ones for a `seed`.
-    fn noise(width: usize, height: usize, seed: usize) -> Self {
-        Self::new(width, height, |plane, x, y| {
-            let mut n = (seed * 31 + plane * 7919 + x * 104_729 + y * 1_299_709 + 1) as u32;
-            for _ in 0..3 {
-                n = (n ^ (n >> 15)).wrapping_mul(0x2c1b_3c6d);
-            }
-            (n >> 24) as u8
-        })
-    }
-
-    /// The same in 4:2:0, with the first half of the rows of colour.
-    fn halved(mut self) -> Self {
-        let half = self.u.len() / 2;
-        self.u.truncate(half);
-        self.v.truncate(half);
-        self
-    }
-
-    fn picture(&self) -> Picture<'_> {
-        Picture::new(self.size, &self.y, &self.u, &self.v).unwrap()
-    }
-}
 
 fn drawn(first: &Frame, fade: Option<(&Frame, Share)>) -> Program {
     let mut program = Program::of(first.size);

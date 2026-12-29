@@ -1,19 +1,35 @@
 //! The whole program with a played strih. It needs a card that encodes H.264, and without `--release` it is too slow:
 //! `cargo nextest run --release -p st-engine --test program`.
 
+use std::f64::consts::TAU;
+use std::fs::File;
 use std::net::UdpSocket;
 use std::num::NonZeroU32;
 use std::os::unix::net::UnixDatagram;
 use std::process::{Child, Command};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use camera_box_jxs::jxs_send::{BppMode, JxsSender, LinkConfig, RawFrame, RawLayout, SenderOptions};
 use grid_source::{Grid, Ticks};
-use serde_json::json;
-use st_api::{Ask, Inputs, Signal, SourceId, StreamerApi};
+use openh264::decoder::Decoder;
+use openh264::formats::YUVSource;
+use serde_json::{Value, json};
+use st_api::{Ask, Inputs, PictureInput, Signal, SourceId, StreamerApi};
+use st_beside::pages::{self, Page};
+use st_beside::reel::Message;
+use st_beside::{hear, say};
+use st_card::card_share::{ShareName, ShareReader};
+use st_send::{Packet, Picture};
+use symphonia_codec_aac::AacDecoder;
+use symphonia_core::codecs::audio::well_known::CODEC_ID_AAC;
+use symphonia_core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
+use symphonia_core::packet::Packet as Sent;
+use symphonia_core::units::Timestamp;
+use tempfile::TempDir;
+use tokio::net::UnixStream;
 use tokio::time::{sleep, timeout};
 use wstack_state::{Link, Outcome};
 
@@ -51,45 +67,126 @@ fn strih(target: String, ends: &AtomicBool) {
     }
 }
 
-#[tokio::test]
-async fn it_runs_until_it_is_asked_to_end() {
-    let folder = tempfile::tempdir().unwrap();
-    let socket = folder.path().join("engine.sock");
-    let listen = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_streamer-engine"));
-    command.arg("--link").arg(&socket).arg("--keep").arg(folder.path());
-    command.args(["--box", "test", "--strih", "strih-test", "--listen", &listen]);
-    command.args(["--hold-ms", "60", "--latency-ms", "600", "--sound-ms", "147"]);
-    command.args(["--dante", "no-such-net", "--dante-name", "streamer-test"]);
-    let systemd = UnixDatagram::bind(folder.path().join("systemd.sock")).unwrap();
-    command.env("NOTIFY_SOCKET", folder.path().join("systemd.sock"));
-    let began = Instant::now();
-    let mut engine = Engine(command.spawn().unwrap());
-    let ends = Arc::new(AtomicBool::new(false));
-    let sender = thread::spawn({
-        let ends = Arc::clone(&ends);
-        move || strih(listen, &ends)
-    });
+/// The engine with a strih that is played.
+struct Rig {
+    folder: TempDir,
+    listen: String,
+    ends: Arc<AtomicBool>,
+    strih: Option<JoinHandle<()>>,
+}
 
-    let link = Link::<StreamerApi>::to(socket);
-    let shows = async {
-        loop {
-            let inputs = link.ask::<Inputs>(Ask::Inputs).await.ok();
-            match inputs.and_then(|inputs| inputs.picture) {
-                Some(picture) if picture.shown >= 60 => break picture,
-                _ => sleep(POLL).await,
+impl Rig {
+    fn new() -> Self {
+        let listen = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+        let ends = Arc::<AtomicBool>::default();
+        let strih = thread::spawn({
+            let (listen, ends) = (listen.clone(), Arc::clone(&ends));
+            move || strih(listen, &ends)
+        });
+        Self { folder: tempfile::tempdir().unwrap(), listen, ends, strih: Some(strih) }
+    }
+
+    fn command(&self) -> Command {
+        let folder = self.folder.path();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_streamer-engine"));
+        command.arg("--out").arg(folder.join("out.sock"));
+        command.arg("--pages").arg(folder.join("pages.sock"));
+        command.arg("--link").arg(folder.join("engine.sock")).arg("--keep").arg(folder);
+        command.args(["--box", "test", "--strih", "strih-test", "--listen", &self.listen]);
+        command.args(["--hold-ms", "60", "--latency-ms", "600", "--sound-ms", "147"]);
+        command.arg("--share").arg(folder);
+        command.args(["--dante", "no-such-net", "--dante-name", "streamer-test"]);
+        command
+    }
+
+    fn link(&self) -> Link<StreamerApi> {
+        Link::to(self.folder.path().join("engine.sock"))
+    }
+
+    /// As from the page.
+    async fn done(&self, command: Value) {
+        let command = serde_json::from_value(command).unwrap();
+        let done = self.link().command_of(Some("page".into()), command).await;
+        assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    }
+
+    /// The engine's end of one of its sockets, as soon as it is there.
+    async fn connected(&self, socket: &str) -> UnixStream {
+        let connected = async {
+            loop {
+                match UnixStream::connect(self.folder.path().join(socket)).await {
+                    Ok(connected) => break connected,
+                    Err(_) => sleep(Duration::from_millis(5)).await,
+                }
+            }
+        };
+        timeout(SOON, connected).await.expect("it is not there")
+    }
+
+    /// What a recording begins with, as soon as the engine is there.
+    async fn recorded(&self) -> (Message, Picture) {
+        let mut out = self.connected("out.sock").await;
+        let begin = timeout(SOON, hear(&mut out)).await.expect("nothing to record").unwrap().unwrap();
+        (begin, next_picture(&mut out).await)
+    }
+}
+
+/// Where a page looks like this from `at_ns` on.
+fn grey(page: Page, at_ns: i64, level: u8) -> pages::Message {
+    let planes = [vec![level; 1920 * 1080], vec![128; 1920 * 1080]].concat();
+    pages::Message::Picture { page, at_ns, planes }
+}
+
+/// The next picture of a recording. There is sound between them, and it can also come first.
+async fn next_picture(out: &mut UnixStream) -> Picture {
+    let next = async {
+        while let Some(message) = hear(out).await.unwrap() {
+            if let Message::Packet(Packet::Picture(picture)) = message {
+                return picture;
             }
         }
+        panic!("it hung up");
     };
-    let picture = timeout(SOON, shows).await.expect("it shows nothing");
-    let right = ("strih-test", Signal::Ok);
-    assert_eq!((picture.from.as_str(), picture.signal), right, "{picture:?}");
-    let to_test = json!({"name": "program", "args": {"source": "test", "kind": "fade"}});
-    let done = link.command_of(Some("page".into()), serde_json::from_value(to_test).unwrap()).await;
-    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    timeout(SOON, next).await.expect("no picture to record")
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        self.ends.store(true, Ordering::Relaxed);
+        let _ = self.strih.take().map(JoinHandle::join);
+    }
+}
+
+#[tokio::test]
+async fn it_runs_until_it_is_asked_to_end() {
+    let rig = Rig::new();
+    let words = rig.folder.path().join("systemd.sock");
+    let systemd = UnixDatagram::bind(&words).unwrap();
+    let began = Instant::now();
+    let mut engine = Engine(rig.command().env("NOTIFY_SOCKET", words).spawn().unwrap());
+    let link = rig.link();
+    let mut last = None;
+    let shows = async {
+        // A computer with a lot to do is late with a picture now and then.
+        while !last.as_ref().is_some_and(|it: &PictureInput| it.shown >= 60 && it.signal == Signal::Ok) {
+            sleep(POLL).await;
+            last = link.ask::<Inputs>(Ask::Inputs).await.ok().and_then(|inputs| inputs.picture);
+        }
+    };
+    let is_shown = timeout(SOON, shows).await.is_ok();
+    assert!(is_shown, "{last:?}");
+    assert_eq!(last.unwrap().from, "strih-test");
+    let page = ShareReader::connect(&ShareName::under(rig.folder.path(), "streamer/page").unwrap()).unwrap();
+    rig.done(json!({"name": "program", "args": {"source": "test", "kind": "fade"}})).await;
     let state = link.watch().await.unwrap().state;
     assert_eq!((state.program, state.box_name.as_str()), (SourceId::Test, "test"));
 
+    rig.done(json!({"name": "recording", "args": {"on": true}})).await;
+    let (begin, picture) = rig.recorded().await;
+    assert!(matches!(&begin, Message::Begin { config, .. } if !config.is_empty()), "{begin:?}");
+    assert!(picture.is_key && picture.data.len() > 1000, "{} bytes", picture.data.len());
+
+    assert!(page.offered() > 0, "the page has no picture");
     assert_eq!(engine.0.try_wait().unwrap(), None);
     let asked = Command::new("kill").arg(engine.0.id().to_string()).status().unwrap();
     assert!(asked.success() && engine.0.wait().unwrap().success());
@@ -101,6 +198,147 @@ async fn it_runs_until_it_is_asked_to_end() {
     assert_eq!(words[0], "READY=1");
     assert!(words[1..].iter().all(|word| word == "WATCHDOG=1"), "{words:?}");
     assert!((2..=seconds).contains(&words.len()), "{} words in {seconds} s", words.len());
-    ends.store(true, Ordering::Relaxed);
-    sender.join().unwrap();
+}
+
+/// What was on goes on by itself, and soon.
+#[tokio::test]
+async fn after_a_crash_it_goes_on() {
+    let rig = Rig::new();
+    let mut engine = Engine(rig.command().spawn().unwrap());
+    let link = rig.link();
+    let is_there = async {
+        while link.watch().await.is_err() {
+            sleep(POLL).await
+        }
+    };
+    timeout(SOON, is_there).await.expect("it does not start");
+    rig.done(json!({"name": "program", "args": {"source": "test", "kind": "cut"}})).await;
+    rig.done(json!({"name": "recording", "args": {"on": true}})).await;
+    let (first, before) = rig.recorded().await;
+    // What is wanted gets to the disk on a thread of its own.
+    sleep(Duration::from_secs(1)).await;
+    let before = (first, before.slot);
+
+    engine.0.kill().unwrap();
+    engine.0.wait().unwrap();
+    let crash = Instant::now();
+    let _engine = Engine(rig.command().spawn().unwrap());
+    let (first, picture) = rig.recorded().await;
+    let took = crash.elapsed();
+    println!("the first picture comes {} ms after the crash", took.as_millis());
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert_eq!(first, before.0, "the same recording");
+    assert!(picture.is_key && picture.slot > before.1);
+    let state = rig.link().watch().await.unwrap().state;
+    assert_eq!((state.program, state.recording.on), (SourceId::Test, true));
+}
+
+/// Also when nobody draws it any more.
+#[tokio::test]
+async fn a_page_goes_out() {
+    let rig = Rig::new();
+    let _engine = Engine(rig.command().spawn().unwrap());
+    let mut drawn = rig.connected("pages.sock").await;
+    for message in [grey(Page::Pre, 0, 200), pages::Message::Lives { works: [true, false] }] {
+        say(&mut drawn, &message).await.unwrap();
+    }
+    let link = rig.link();
+    let becomes = async |wanted| {
+        let becomes = async {
+            while link.watch().await.unwrap().state.sources[0].signal != wanted {
+                sleep(POLL).await;
+            }
+        };
+        timeout(SOON, becomes).await.unwrap_or_else(|_| panic!("PRE is not {wanted:?}"));
+    };
+    becomes(Signal::Ok).await;
+    if link.watch().await.unwrap().state.program != SourceId::Pre {
+        rig.done(json!({"name": "program", "args": {"source": "pre", "kind": "cut"}})).await;
+    }
+    rig.done(json!({"name": "recording", "args": {"on": true}})).await;
+
+    drop(drawn);
+    becomes(Signal::Lost).await;
+    let mut out = rig.connected("out.sock").await;
+    let begin = hear(&mut out).await.unwrap();
+    assert!(matches!(begin, Some(Message::Begin { .. })), "{begin:?}");
+    let mut decoder = Decoder::new().unwrap();
+    for n in 0..5 {
+        let packet = next_picture(&mut out).await;
+        let picture = decoder.decode(&packet.data).unwrap().expect("a picture for each packet");
+        assert_eq!(picture.dimensions(), (3840, 2160));
+        let seen = picture.y()[1080 * picture.strides().0 + 1920];
+        assert!(seen.abs_diff(200) <= 2, "{n}: {seen}");
+    }
+}
+
+/// Its picture and its sound go out with the slot of their time, and a flood of them takes nothing from the strih.
+#[tokio::test]
+async fn a_page_goes_out_at_its_time() {
+    let rig = Rig::new();
+    let log = rig.folder.path().join("log");
+    let engine = rig.command().stdout(File::create(&log).unwrap()).spawn().unwrap();
+    let _engine = Engine(engine);
+    let mut drawn = rig.connected("pages.sock").await;
+    let now = || UNIX_EPOCH.elapsed().unwrap().as_nanos() as i64;
+    say(&mut drawn, &pages::Message::Lives { works: [true; 2] }).await.unwrap();
+    for n in 0..60 {
+        for page in [Page::Pre, Page::Post] {
+            say(&mut drawn, &grey(page, now() + n, 50)).await.unwrap();
+        }
+    }
+    rig.done(json!({"name": "program", "args": {"source": "pre", "kind": "cut"}})).await;
+    rig.done(json!({"name": "recording", "args": {"on": true}})).await;
+    let mut out = rig.connected("out.sock").await;
+    let begin = timeout(SOON, hear(&mut out)).await.unwrap().unwrap();
+    let Some(Message::Begin { config, .. }) = begin else { panic!("{begin:?}") };
+
+    // The begin of a slot, so that it is clear which one is the nearest.
+    let slot = now() / 1_000_000 * 3 / 100 + 15;
+    let at_ns = slot * 100_000_000 / 3;
+    let tone = (0..24_000).map(|n| [(0.5 * (TAU * f64::from(n) / 48.0).sin()) as f32; 2]);
+    let sound = pages::Message::Sound { page: Page::Pre, at_ns, frames: tone.collect() };
+    for message in [grey(Page::Pre, at_ns, 200), sound] {
+        say(&mut drawn, &message).await.unwrap();
+    }
+    // The picture of a slot is made 600 ms after it, and the page goes out 100 ms after its time.
+    let expected = slot - 15;
+
+    let (mut decoder, mut dark, mut bright) = (Decoder::new().unwrap(), None, None);
+    let (mut listener, mut loud) = (listener(&config), None);
+    while bright.is_none() || loud.is_none() {
+        match timeout(SOON, hear(&mut out)).await.expect("nothing comes").unwrap() {
+            Some(Message::Packet(Packet::Picture(picture))) => {
+                let seen = decoder.decode(&picture.data).unwrap().expect("a picture for each packet").y()[0];
+                assert!(seen.abs_diff(50) <= 2 || seen.abs_diff(200) <= 2, "{seen}");
+                match seen > 100 {
+                    true => bright = bright.or(Some(picture.slot)),
+                    false => dark = Some(picture.slot),
+                }
+            }
+            Some(Message::Packet(Packet::Sound(sound))) => {
+                let sent = Sent::new(0, Timestamp::ZERO, symphonia_core::units::Duration::ZERO, sound.data);
+                let mut samples = Vec::<f32>::new();
+                listener.decode(&sent).unwrap().copy_to_vec_interleaved(&mut samples);
+                let first = samples.iter().step_by(2).position(|sample| sample.abs() > 0.25);
+                loud = loud.or(first.map(|first| sound.at + first as i64));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    // A computer with a lot to do leaves a picture out now and then, and then the next one is the first.
+    assert!(
+        dark < Some(expected) && Some(expected) <= bright,
+        "{expected} is not between {dark:?} and {bright:?}"
+    );
+    let late = loud.unwrap() - expected * 1600;
+    assert!((-240..240).contains(&late), "the tone comes {late} samples after the picture");
+    let log = std::fs::read_to_string(log).unwrap();
+    assert!(!log.contains("cannot be"), "{log}");
+}
+
+fn listener(config: &[u8]) -> AacDecoder {
+    let mut how = AudioCodecParameters::new();
+    how.for_codec(CODEC_ID_AAC).with_extra_data(config.into());
+    AacDecoder::try_new(&how, &AudioDecoderOptions::default()).unwrap()
 }

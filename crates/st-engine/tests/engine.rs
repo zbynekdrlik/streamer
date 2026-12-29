@@ -10,10 +10,10 @@ use openh264::decoder::Decoder;
 use openh264::encoder::{Encoder, EncoderConfig, RateControlMode};
 use openh264::formats::{YUVSlices, YUVSource};
 use serde_json::{Value, json};
-use st_api::{Inputs, OnAir, Outcome, Signal, SourceId, State, StreamerApi};
+use st_api::{Inputs, OnAir, Outcome, Signal, SourceId, State, StreamerApi, Writing};
 use st_core::{Now, Setup};
 use st_desk::Desk;
-use st_engine::{Air, Engine, Maker, Shown, Sources};
+use st_engine::{Engine, Maker, Out, Shown, Sources, Way};
 use st_picture::{Picture, Plan, Program, Share, Size, cpu};
 use st_send::{Packet, Queue};
 use st_sound::{Frame, PICTURE};
@@ -46,6 +46,8 @@ struct Rig {
     dark: Vec<SourceId>,
     pictures: Vec<(SourceId, u64)>,
     sound: Vec<(SourceId, u64)>,
+    /// The last one that was given as the preview.
+    preview: Option<u8>,
 }
 
 #[derive(Clone, Default)]
@@ -77,11 +79,19 @@ impl Sources for Shared {
 /// As the card does it, but on the processor and small.
 struct Small {
     encoder: Encoder,
-    queue: Arc<Queue>,
+    queues: [Arc<Queue>; 2],
+    rig: Shared,
 }
 
 impl Maker<u8> for Small {
-    fn make(&mut self, number: i64, shown: Shown<Option<u8>>, is_key: bool) -> anyhow::Result<()> {
+    fn make(
+        &mut self,
+        number: i64,
+        shown: Shown<Option<u8>>,
+        preview: Option<u8>,
+        is_key: bool,
+    ) -> anyhow::Result<()> {
+        self.rig.0.lock().unwrap().preview = preview;
         let size = Size::new(WIDTH, HEIGHT)?;
         let share = shown.fade.map(|fade| Share::of(fade.passed, fade.all));
         let greys = [Some(shown.first), shown.fade.map(|fade| fade.to)];
@@ -104,7 +114,8 @@ impl Maker<u8> for Small {
             self.encoder.force_intra_frame();
         }
         let data = self.encoder.encode(&yuv)?.to_vec();
-        self.queue.put(Packet::Picture(st_send::Picture { slot: number, is_key, data }));
+        let packet = Packet::Picture(st_send::Picture { slot: number, is_key, data });
+        self.queues.iter().for_each(|queue| queue.put(packet.clone()));
         Ok(())
     }
 }
@@ -116,7 +127,11 @@ struct Bench {
     queue: Arc<Queue>,
     /// The broadcast that is wanted, and what is said about it.
     wanted: watch::Receiver<Option<u64>>,
-    tell: mpsc::UnboundedSender<(u64, bool)>,
+    tell: watch::Sender<Option<(u64, bool)>>,
+    /// The same of the recording.
+    reel: Arc<Queue>,
+    to_record: watch::Receiver<Option<u64>>,
+    tell_file: watch::Sender<Option<(u64, Option<String>)>>,
     slot: u64,
     /// Slots since the start, also those that were missed.
     passed: u64,
@@ -136,15 +151,16 @@ impl Bench {
             people: vec!["companion".into()],
         };
         let desk = Desk::open(setup, None, Now { wall_ms: 1_000, run_ms: 0 }).unwrap();
-        let (requests, taken) = mpsc::channel(8);
-        let (rig, queue) = (Shared::default(), Arc::new(Queue::default()));
+        let (requests, taken) = mpsc::channel(64);
+        let (rig, queue, reel) = (Shared::default(), Arc::<Queue>::default(), Arc::<Queue>::default());
         let config = EncoderConfig::new().rate_control_mode(RateControlMode::Off).skip_frames(false);
         let encoder = Encoder::with_api_config(OpenH264API::from_source(), config).unwrap();
-        let maker = Small { encoder, queue: Arc::clone(&queue) };
-        let first = FIRST as i64;
-        let ((want, wanted), (tell, told)) = (watch::channel(None), mpsc::unbounded_channel());
-        let air = Air { queue: Arc::clone(&queue), wanted: want, told };
-        let engine = Engine::new(desk, taken, rig.clone(), maker, 320_000, first, air).unwrap();
+        let ((want, wanted), (tell, told)) = (watch::channel(None), watch::channel(None));
+        let air = Way { queue: Arc::clone(&queue), wanted: want, told };
+        let ((want, to_record), (tell_file, told)) = (watch::channel(None), watch::channel(None));
+        let out = Out { air, reel: Way { queue: Arc::clone(&reel), wanted: want, told } };
+        let maker = Small { encoder, queues: out.queues(), rig: rig.clone() };
+        let engine = Engine::new(desk, taken, rig.clone(), maker, 320_000, FIRST as i64, out).unwrap();
         queue.open();
         Self {
             engine,
@@ -153,6 +169,9 @@ impl Bench {
             queue,
             wanted,
             tell,
+            reel,
+            to_record,
+            tell_file,
             slot: FIRST,
             passed: 0,
             late_ms: 0,
@@ -261,6 +280,44 @@ fn it_makes_a_picture_and_its_sound_for_each_slot() {
     }
 }
 
+/// Each of them says once that it needs a key picture.
+#[test]
+fn one_key_picture_is_enough_for_both() {
+    let mut bench = Bench::new();
+    bench.beats(10);
+    bench.queue.open();
+    bench.reel.open();
+    bench.beats(5);
+    let is_key: Vec<_> = bench.pictures[10..].iter().map(|picture| picture.is_key).collect();
+    assert_eq!(is_key, [true, false, false, false, false]);
+}
+
+/// However much comes at once, the slot has its time: the rest is done with the next ones.
+#[test]
+fn a_flood_does_not_hold_up_a_slot() {
+    let mut bench = Bench::new();
+    let _answer = bench.ask("recording", json!({"on": true}));
+    let before = bench.beats(3).state().rev;
+    for n in 0..1000 {
+        bench.tell_file.send(Some((1, Some(format!("{n}.mkv"))))).unwrap();
+    }
+    let now = bench.beats(1).state();
+    assert_eq!(now.recording.file.as_deref(), Some("999.mkv"));
+    assert!(now.rev - before <= 2, "{} changes in one slot", now.rev - before);
+
+    let mut answers: Vec<_> = (0..64).map(|_| bench.ask("preview", json!({"source": "post"}))).collect();
+    let mut answered = || {
+        let before = answers.len();
+        answers.retain_mut(|answer| answer.try_recv().is_err());
+        before - answers.len()
+    };
+    let in_a_slot = [(); 5].map(|()| {
+        bench.beat(0);
+        answered()
+    });
+    assert_eq!(in_a_slot, [16, 16, 16, 16, 0]);
+}
+
 #[test]
 fn picture_and_sound_fade_together() {
     let mut bench = Bench::new();
@@ -289,6 +346,24 @@ fn picture_and_sound_fade_together() {
             "{n}: {pre} {pro}, not {share}"
         );
     }
+}
+
+/// Of a fade the preview shows the picture that goes, and that one goes out as well.
+#[test]
+fn the_preview_is_what_the_state_says() {
+    let mut bench = Bench::new();
+    let below = |bench: &Bench| bench.rig.0.lock().unwrap().preview;
+    let _post = bench.ask("preview", json!({"source": "post"}));
+    bench.beats(1);
+    assert_eq!(below(&bench), Some(120));
+    let _take = bench.ask("take", json!({"kind": "fade"}));
+    bench.beats(5);
+    assert_eq!(below(&bench), Some(60));
+    assert!((bench.seen()[5].1 - 76).abs() <= 1, "{:?}", bench.seen());
+    bench.rig.0.lock().unwrap().dark = vec![SourceId::Pre];
+    bench.beats(20);
+    assert_eq!(below(&bench), None, "it has no picture");
+    assert!((bench.seen()[25].1 - 120).abs() <= 1, "{:?}", bench.seen());
 }
 
 #[test]
@@ -459,11 +534,47 @@ fn a_broadcast_is_wanted_and_its_connection_said() {
     assert_eq!(bench.state().broadcast.state, OnAir::Connecting);
     assert!(!bench.wanted.has_changed().unwrap(), "it is said once");
     for (is_connected, state) in [(true, OnAir::Live), (false, OnAir::Retrying)] {
-        bench.tell.send((run, is_connected)).unwrap();
+        bench.tell.send(Some((run, is_connected))).unwrap();
         bench.beat(0);
         assert_eq!(bench.state().broadcast.state, state);
     }
     let _answer = bench.ask("broadcast", json!({"on": false}));
     bench.beat(0);
     assert_eq!(*bench.wanted.borrow_and_update(), None);
+}
+
+/// The same bits as the broadcast, and each of the two begins with a key picture when it wants to.
+#[test]
+fn a_recording_is_wanted_and_its_file_said() {
+    let mut bench = Bench::new();
+    bench.beats(10);
+    assert!(!bench.to_record.has_changed().unwrap(), "nobody asked for one");
+    let _answer = bench.ask("recording", json!({"on": true}));
+    bench.beat(0);
+    let run = bench.to_record.borrow_and_update().expect("it is wanted");
+    assert_eq!((bench.state().recording.state, *bench.wanted.borrow()), (Writing::Starting, None));
+    bench.reel.open();
+    let (pictures, sounds) = (bench.pictures.len(), bench.sound.len());
+    bench.beats(5);
+    let mut recorded = (Vec::new(), Vec::new());
+    while let Some(packet) = bench.reel.take().now_or_never() {
+        match packet {
+            Packet::Picture(picture) => recorded.0.push(picture),
+            Packet::Sound(sound) => recorded.1.push(sound),
+        }
+    }
+    assert_eq!(recorded, (bench.pictures[pictures..].to_vec(), bench.sound[sounds..].to_vec()));
+    let keys: Vec<_> =
+        bench.pictures.iter().filter(|it| it.is_key).map(|it| it.slot as u64 - FIRST).collect();
+    assert_eq!(keys, [0, pictures as u64]);
+
+    for (file, state) in [(Some("a.mkv"), Writing::Writing), (None, Writing::Failed)] {
+        bench.tell_file.send(Some((run, file.map(Into::into)))).unwrap();
+        bench.beat(0);
+        let recording = bench.state().recording;
+        assert_eq!((recording.file.as_deref(), recording.state), (file, state));
+    }
+    let _answer = bench.ask("recording", json!({"on": false}));
+    bench.beat(0);
+    assert_eq!(*bench.to_record.borrow_and_update(), None);
 }

@@ -1,0 +1,135 @@
+use st_send::{Packet, Picture, Sound};
+
+use crate::Said;
+
+/// What the engine says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Message {
+    /// The recording with this number begins, with the next key picture. `config` is what a decoder of the sound has to
+    /// know first.
+    Begin {
+        run: u64,
+        config: Vec<u8>,
+    },
+    Packet(Packet),
+    /// It ends here.
+    End,
+}
+
+/// What `streamer-out` says about the recording with this number: the name of the file that it writes, or none when it
+/// cannot write one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    pub run: u64,
+    pub file: Option<String>,
+}
+
+/// In bytes. A disk takes no longer name.
+const LONGEST_NAME: usize = 255;
+
+const BEGIN: u8 = 1;
+const PICTURE: u8 = 2;
+const KEY_PICTURE: u8 = 3;
+const SOUND: u8 = 4;
+const END: u8 = 5;
+const WRITES: u8 = 6;
+const FAILS: u8 = 7;
+
+fn bytes(kind: u8, number: [u8; 8], data: &[u8]) -> Vec<u8> {
+    [&[kind], &number[..], data].concat()
+}
+
+impl Said for Message {
+    fn to_bytes(&self) -> Vec<u8> {
+        match self {
+            Self::Begin { run, config } => bytes(BEGIN, run.to_be_bytes(), config),
+            Self::Packet(Packet::Picture(Picture { slot, is_key, data })) => {
+                bytes(if *is_key { KEY_PICTURE } else { PICTURE }, slot.to_be_bytes(), data)
+            }
+            Self::Packet(Packet::Sound(Sound { at, data })) => bytes(SOUND, at.to_be_bytes(), data),
+            Self::End => vec![END],
+        }
+    }
+
+    fn from_bytes(kind: u8, rest: &[u8]) -> Option<Self> {
+        if kind == END {
+            return Some(Self::End);
+        }
+        let (number, data) = rest.split_first_chunk()?;
+        let (number, data) = (*number, data.to_vec());
+        Some(match kind {
+            BEGIN => Self::Begin { run: u64::from_be_bytes(number), config: data },
+            PICTURE | KEY_PICTURE => {
+                let (slot, is_key) = (i64::from_be_bytes(number), kind == KEY_PICTURE);
+                Self::Packet(Packet::Picture(Picture { slot, is_key, data }))
+            }
+            SOUND => Self::Packet(Packet::Sound(Sound { at: i64::from_be_bytes(number), data })),
+            _ => return None,
+        })
+    }
+}
+
+impl Said for Answer {
+    fn to_bytes(&self) -> Vec<u8> {
+        let kind = if self.file.is_some() { WRITES } else { FAILS };
+        bytes(kind, self.run.to_be_bytes(), self.file.as_deref().unwrap_or_default().as_bytes())
+    }
+
+    fn from_bytes(kind: u8, rest: &[u8]) -> Option<Self> {
+        let (run, name) = rest.split_first_chunk()?;
+        let file = match kind {
+            WRITES if name.len() <= LONGEST_NAME => Some(String::from_utf8(name.to_vec()).ok()?),
+            FAILS => None,
+            _ => return None,
+        };
+        Some(Self { run: u64::from_be_bytes(*run), file })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn heard<T: Said>(bytes: &[u8]) -> Option<T> {
+        T::from_bytes(bytes[0], &bytes[1..])
+    }
+
+    #[test]
+    fn everything_is_heard_as_it_was_said() {
+        let picture = |slot, is_key| {
+            Message::Packet(Packet::Picture(Picture { slot, is_key, data: vec![0, 0, 1, 0x65] }))
+        };
+        for message in [
+            Message::Begin { run: u64::MAX, config: vec![0x11, 0x90] },
+            Message::Begin { run: 1, config: Vec::new() },
+            picture(53_956_800_000, true),
+            picture(-1, false),
+            Message::Packet(Packet::Sound(Sound { at: -1024, data: vec![7; 300] })),
+            Message::End,
+        ] {
+            assert_eq!(heard(&message.to_bytes()), Some(message));
+        }
+        for file in [Some("2026-12-31 17-00-05.mkv".to_owned()), None] {
+            let answer = Answer { run: 3, file };
+            assert_eq!(heard(&answer.to_bytes()), Some(answer));
+        }
+    }
+
+    #[test]
+    fn what_is_no_message_is_refused() {
+        for wrong in [
+            &[99][..],
+            &[99, 0, 0, 0, 0, 0, 0, 0, 1],
+            &[PICTURE, 0, 0, 0, 0, 0, 0, 1],
+            &[WRITES, 0, 0, 0, 0, 0, 0, 0, 1],
+        ] {
+            assert_eq!(heard::<Message>(wrong), None, "{wrong:?}");
+        }
+        let long = |length: usize| [&[WRITES, 0, 0, 0, 0, 0, 0, 0, 1][..], &vec![b'a'; length]].concat();
+        assert!(heard::<Answer>(&long(255)).is_some(), "the longest name of a file");
+        assert_eq!(heard::<Answer>(&long(256)), None);
+        let no_text = [WRITES, 0, 0, 0, 0, 0, 0, 0, 1, 0xff];
+        let of_the_engine = [PICTURE, 0, 0, 0, 0, 0, 0, 0, 1];
+        assert_eq!([heard::<Answer>(&no_text), heard(&of_the_engine)], [None, None]);
+    }
+}

@@ -54,8 +54,9 @@ jobs:
         run: |
           cargo clippy --locked --workspace --all-targets -- -D warnings
           # Nobody runs them here, for want of a card that encodes, so `--all-targets` leaves them out.
-          cargo clippy --locked -p st-card --test encoder -- -D warnings
+          cargo clippy --locked -p st-card --test encoder --test offer -- -D warnings
           cargo clippy --locked -p st-engine --test card --test program -- -D warnings
+          cargo clippy --locked -p st-view --test card -- -D warnings
       - name: Tests
         run: cargo nextest run --locked --workspace
       - name: The card's work under Vulkan's validation layer
@@ -80,9 +81,9 @@ jobs:
           tool: cargo-llvm-cov,cargo-nextest
       - name: Coverage
         run: |
-          # Only a card that encodes can test these three, see .cargo/mutants.toml.
+          # Only a real card can test these, see .cargo/mutants.toml.
           cargo llvm-cov nextest --locked --workspace --fail-under-lines 97 \
-            --ignore-filename-regex 'st-card/src/encoder\.rs|st-engine/src/(card|main)\.rs'
+            --ignore-filename-regex 'st-card/src/(encoder|offer)\.rs|st-engine/src/(card|main)\.rs'
 
   deny:
     name: cargo deny
@@ -103,6 +104,12 @@ jobs:
     needs: [test]
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      # All that survive are wanted at once.
+      fail-fast: false
+      matrix:
+        # One of them does some 100 in ten minutes.
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -119,4 +126,5 @@ jobs:
         run: |
           set -euo pipefail
           git diff "origin/${{ github.base_ref }}...HEAD" > pr.diff
-          cargo mutants --in-diff pr.diff --baseline=skip --timeout 60 --test-tool=nextest --jobs 2 -- --all-targets
+          cargo mutants --in-diff pr.diff --shard ${{ matrix.shard }}/4 --baseline=skip --timeout 60 \
+            --test-tool=nextest --jobs 2 -- --all-targets

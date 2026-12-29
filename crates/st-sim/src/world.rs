@@ -127,7 +127,7 @@ impl World {
     /// After a fault of the disk the recording goes on in a new file, so its name is the time when it begins.
     fn file(&self, now_ms: u64) -> String {
         let time = i64::try_from(now_ms).ok().and_then(|ms| Timestamp::from_millisecond(ms).ok());
-        let time = time.unwrap_or_default().to_zoned(self.zone.clone());
+        let time = time.unwrap_or_default().to_zoned_datetime(self.zone.clone());
         time.strftime("%Y-%m-%d %H-%M-%S.mkv").to_string()
     }
 }

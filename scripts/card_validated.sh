@@ -2,8 +2,9 @@
 # st-card's tests under Vulkan's validation layer. The Vulkan on the processor forgives a missing barrier and a wrong
 # layout; the layer names them, but only prints it.
 #
-# What is said behind the name goes to nextest: `--test encoder`, by hand, is about a real card. It takes a layer newer
-# than Ubuntu 24.04's (VK_LAYER_PATH, LD_LIBRARY_PATH), because that one does not see that two queues wait for each other.
+# What is said behind the name goes to nextest: `--test encoder` and `--test offer`, by hand, are about a real card. They
+# take a layer newer than Ubuntu 24.04's (VK_LAYER_PATH, LD_LIBRARY_PATH), because that one does not see that two queues
+# wait for each other.
 #
 # The newer one also names VUID-StandaloneSpirv-None-10684, a known fault of the shader's compiler (gfx-rs/wgpu#11034)
 # that no driver minds. It is left out here.

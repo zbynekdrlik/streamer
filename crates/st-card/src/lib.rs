@@ -6,9 +6,14 @@
 
 mod drawer;
 mod encoder;
+mod offer;
+mod pager;
 mod shelf;
 
 pub use card_compute;
+pub use card_share;
 pub use drawer::{Drawer, Shown};
 pub use encoder::{Both, Broken, Encoded, Encoder};
+pub use offer::{NoPage, Offer};
+pub use pager::Pager;
 pub use shelf::{Full, Held, Shelf};

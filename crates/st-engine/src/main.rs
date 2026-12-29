@@ -12,15 +12,16 @@ use dlink::{Config, Place};
 use grid_source::{Arrived, Decoded, Grid, Ticks};
 use sd_notify::NotifyState;
 use st_card::card_compute::Choice;
-use st_card::{Both, Encoder, Shelf};
+use st_card::card_share::ShareName;
+use st_card::{Both, Encoder, Held, Offer, Shelf};
 use st_core::Setup;
 use st_desk::{Clock, Desk};
-use st_engine::{Air, Dante, Engine, Line, Live, OnCard, Strih, Timing};
+use st_engine::{Dante, Engine, Line, Live, OnCard, Out, Pages, Strih, Timing, Way};
 use st_picture::{Picture, Size};
 use st_send::Queue;
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 use wstack_state::Link;
@@ -28,8 +29,12 @@ use wstack_state::Link;
 /// Slots of the grid in a second.
 const RATE: u32 = 30;
 
-/// Besides those that wait for their turn: what the encoder holds, what is shown, and what comes just now.
-const HELD: usize = Encoder::HOLDS + 4;
+/// In each shelf, besides those that wait for their turn: what the encoder and the small picture hold, what is shown, and what comes
+/// just now.
+const HELD: usize = Encoder::HOLDS + Offer::HOLDS + 4;
+
+/// The name of the small picture, where `streamer-view` finds it.
+const PAGE: &str = "streamer/page";
 
 /// The engine of streamer: takes the program of the strih, and makes and encodes the picture and the sound of the
 /// broadcast.
@@ -39,6 +44,12 @@ struct Args {
     /// The unix socket where `streamer-server` finds it.
     #[arg(long)]
     link: PathBuf,
+    /// The unix socket where `streamer-out` takes a recording and writes it.
+    #[arg(long)]
+    out: PathBuf,
+    /// The unix socket where `streamer-pages` brings PRE and POST.
+    #[arg(long)]
+    pages: PathBuf,
     /// The name of this computer.
     #[arg(long = "box")]
     box_name: String,
@@ -75,6 +86,9 @@ struct Args {
     /// The rate of the Dante network.
     #[arg(long, default_value_t = 96_000)]
     dante_rate: u32,
+    /// The folder where programs offer their pictures on the card. Without it the page has no picture.
+    #[arg(long)]
+    share: Option<PathBuf>,
     /// Bits a second of the picture.
     #[arg(long, default_value_t = 19_000_000)]
     picture_bits: u32,
@@ -101,6 +115,8 @@ fn main() -> anyhow::Result<()> {
     let both = Both::open(&Choice::Best)?;
     let waiting = (u64::from(args.latency_ms) * u64::from(RATE)).div_ceil(1000) as usize;
     let shelf = Shelf::new(both.card(), size, waiting + HELD)?;
+    // Of their own, so that no page takes a room of the strih.
+    let page_shelf = Shelf::new(both.card(), size, Pages::<Held>::HOLDS + HELD)?;
     let line =
         Line { from: args.strih, listen: args.listen, hold_ms: args.hold_ms, latency_ms: args.latency_ms };
     let keep = move |arrived: &Arrived| {
@@ -118,7 +134,8 @@ fn main() -> anyhow::Result<()> {
         .network_rate(args.dante_rate)
         .product("streamer", "streamer");
     let dante = Dante::start(device, Place::Iface(args.dante), timing).context("the Dante device")?;
-    let live = Live::new(strih, dante, clock.now().wall_ms);
+    let pages = Pages::new(args.latency_ms);
+    let live = Live::new(strih, dante, pages.clone(), clock.now().wall_ms);
 
     let setup = Setup {
         version: env!("CARGO_PKG_VERSION").into(),
@@ -131,15 +148,36 @@ fn main() -> anyhow::Result<()> {
     let inside = runtime.enter();
     let socket = wstack_state::bind(&args.link).context("the socket")?;
     runtime.spawn(wstack_state::serve_socket(socket, link));
+    let reel_socket = wstack_state::bind(&args.out).context("the socket for a recording")?;
+    let page_socket = wstack_state::bind(&args.pages).context("the socket for the pages")?;
+    runtime.spawn(st_beside::pages::serve(page_socket, move |message| {
+        pages.hear(message, |planes| {
+            let picture = Picture::in_one(size, planes).map_err(|e| e.to_string())?;
+            page_shelf.keep(&picture).map_err(|e| e.to_string())
+        });
+    }));
     drop(inside);
 
     // Nobody is at the other end yet: the connection comes with the next version of restreamer (#4).
-    let (queue, wanted) = (Arc::new(Queue::default()), watch::channel(None).0);
-    let air = Air { queue: Arc::clone(&queue), wanted, told: mpsc::unbounded_channel().1 };
-    let maker = OnCard::new(&both, size, args.picture_bits, queue)?;
+    let air = way().0;
+    let (reel, (reel_wanted, reel_tell)) = way();
+    let out = Out { air, reel };
+    let reel_queue = Arc::clone(&out.reel.queue);
+    let page = args.share.and_then(|folder| {
+        let offer = ShareName::under(folder, PAGE).map_err(anyhow::Error::from);
+        let offer = offer.and_then(|name| Ok(both.offer(size, &name, None)?));
+        offer.inspect_err(|e| error!("the page has no picture: {e:#}")).ok()
+    });
+    let maker = OnCard::new(&both, size, args.picture_bits, out.queues(), page)?;
     let mut ticks = Ticks::delayed(grid, Duration::from_millis(args.latency_ms.into()));
     let mut tick = ticks.wait();
-    let mut engine = Engine::new(desk, requests, live, maker, args.sound_bits, tick.slot.0 as i64, air)?;
+    let mut engine = Engine::new(desk, requests, live, maker, args.sound_bits, tick.slot.0 as i64, out)?;
+    let config = engine.config().to_vec();
+    runtime.spawn(async move {
+        // The engine is gone when nobody hears it.
+        let tell = |run, file| drop(reel_tell.send(Some((run, file))));
+        st_beside::reel::offer(reel_socket, &config, &reel_queue, reel_wanted, tell).await;
+    });
     let mut systemd = Systemd::ready();
     info!("the engine runs");
     while !ends.load(Ordering::Relaxed) {
@@ -155,6 +193,14 @@ fn main() -> anyhow::Result<()> {
         tick = ticks.wait();
     }
     Ok(())
+}
+
+/// What is at the other end of a [`Way`]: what is wanted, and where it is said how it stands.
+type Beyond<T> = (watch::Receiver<Option<u64>>, watch::Sender<Option<(u64, T)>>);
+
+fn way<T>() -> (Way<T>, Beyond<T>) {
+    let ((wanted, wants), (tell, told)) = (watch::channel(None), watch::channel(None));
+    (Way { queue: Arc::new(Queue::default()), wanted, told }, (wants, tell))
 }
 
 /// Who started the program and ends it when it hangs. Nobody hears this when that was not systemd.

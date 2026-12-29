@@ -8,10 +8,11 @@ use card_encode::vulkan::{
     CardEncoder, EncodeDevice, EncodeError, OwnPicture, Packet, Packets, Requirements,
 };
 use card_encode::{FrameRate, PixelFormat, Profile, Settings, Use};
-use card_share::vulkan::Plane;
+use card_share::ShareName;
+use card_share::vulkan::{CardDevice, CardError, Plane, REQUIRED_EXTENSIONS};
 use st_picture::Size;
 
-use crate::{Drawer, Shown};
+use crate::{Drawer, NoPage, Offer, Shown};
 
 /// The program is drawn on this lane.
 const PROGRAM: usize = 0;
@@ -30,12 +31,16 @@ pub enum Broken {
     Drawing(#[from] card_compute::Error),
     #[error("the card does not encode: {0}")]
     Encoding(#[from] EncodeError),
+    #[error("the card does not share its pictures: {0}")]
+    Sharing(#[from] CardError),
 }
 
 /// A card that draws on a queue of its own and encodes beside it.
 pub struct Both {
     /// All encoders have this one: it keeps them out of each other's way on the queues.
     device: EncodeDevice,
+    /// For pictures that other programs take from the card.
+    sharing: CardDevice,
     // It goes last, everything here is of it.
     card: Arc<Card>,
     /// The family that takes the pictures over for the encoder.
@@ -61,7 +66,7 @@ impl Both {
             let full = vk::PhysicalDeviceYcbcr2Plane444FormatsFeaturesEXT::default();
             Some(Wants {
                 others: vec![(needs.encode_family, 1), (needs.copy_family, 1)],
-                extensions: needs.extensions,
+                extensions: needs.extensions.into_iter().chain(REQUIRED_EXTENSIONS).collect(),
                 features: Features {
                     vulkan11: vk::PhysicalDeviceVulkan11Features::default().sampler_ycbcr_conversion(true),
                     more: vec![Box::new(full.ycbcr2plane444_formats(true))],
@@ -79,11 +84,25 @@ impl Both {
         // SAFETY: the card was opened with what `Requirements` says. Nobody else has queue 0 of these two families, and
         // each encoder gets a clone of this one. Whoever has something made with it has the card too, which goes last.
         let device = unsafe { EncodeDevice::new(card.instance(), card.physical(), card.device(), 0)? };
-        Ok(Self { device, card, copies })
+        // SAFETY: the card was opened with the extensions that this needs and with Vulkan 1.3, whose semaphores count.
+        // For the rest it is the same as above.
+        let sharing = unsafe { CardDevice::new(card.instance(), card.physical(), card.device()) };
+        let sharing = sharing?;
+        Ok(Self { device, sharing, card, copies })
     }
 
     pub fn card(&self) -> &Arc<Card> {
         &self.card
+    }
+
+    pub fn sharing(&self) -> &CardDevice {
+        &self.sharing
+    }
+
+    /// Offers the small picture for the page under this name, to the programs of this user and of the group with this
+    /// number.
+    pub fn offer(&self, sources: Size, name: &ShareName, group: Option<u32>) -> Result<Offer, NoPage> {
+        Offer::new(&self.card, &self.sharing, PROGRAM, sources, name, group)
     }
 
     /// An encoder for a broadcast with so many bits a second, from sources of this size. What it makes comes out of the

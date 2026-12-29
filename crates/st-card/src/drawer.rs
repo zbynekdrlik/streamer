@@ -8,6 +8,7 @@ use st_picture::{Share, Size};
 use crate::shelf::{Held, longest};
 
 /// What is to be drawn: a picture, or a fade between two.
+#[derive(Clone)]
 pub struct Shown {
     pub first: Held,
     pub fade: Option<(Held, Share)>,

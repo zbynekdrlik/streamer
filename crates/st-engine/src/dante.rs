@@ -71,7 +71,7 @@ impl Dante {
     }
 }
 
-fn cut(tape: &Tape, begin: u64) -> [Frame; PICTURE] {
+pub(crate) fn cut(tape: &Tape, begin: u64) -> [Frame; PICTURE] {
     let mut sound = [[0.0; 2]; PICTURE];
     sound.copy_from_slice(&tape.read(begin, PICTURE));
     sound

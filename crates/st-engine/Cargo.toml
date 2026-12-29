@@ -17,6 +17,7 @@ dlink.workspace = true
 grid-source.workspace = true
 sd-notify.workspace = true
 st-api.workspace = true
+st-beside.workspace = true
 st-card.workspace = true
 st-core.workspace = true
 st-desk.workspace = true

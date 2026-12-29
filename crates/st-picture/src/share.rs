@@ -27,6 +27,12 @@ impl Share {
         let sum = u32::from(first) * (Self::WHOLE - self.0) + u32::from(second) * self.0;
         ((sum + Self::WHOLE / 2) / Self::WHOLE) as u8
     }
+
+    /// The same with nine times the samples, rounded once.
+    pub(crate) fn mix_ninefold(self, first: u32, second: u32) -> u8 {
+        let sum = first * (Self::WHOLE - self.0) + second * self.0;
+        ((sum + 9 * Self::WHOLE / 2) / (9 * Self::WHOLE)) as u8
+    }
 }
 
 #[cfg(test)]

@@ -38,7 +38,7 @@ pub(crate) struct Watcher {
 
 #[derive(Debug)]
 struct Running {
-    /// Which one it is. No two begin in the same ms, because the second one is refused.
+    /// Which one it is. When another one begins in the same ms, nothing of the first one has been seen yet.
     began_ms: Option<u64>,
     passed: u64,
 }

@@ -4,8 +4,8 @@ const PARAMETERS_OF_STREAM: u8 = 7;
 const PARAMETERS_OF_PICTURE: u8 = 8;
 const DELIMITER: u8 = 9;
 
-/// The profiles whose record says how the colour is stored: High and those above it.
-const HIGH: [u8; 4] = [100, 110, 122, 144];
+/// The profile whose record says how the colour is stored. Those above it are not used for a broadcast.
+const HIGH: u8 = 100;
 
 /// The units of a picture with start codes, without these codes.
 fn units(data: &[u8]) -> impl Iterator<Item = &[u8]> {
@@ -35,7 +35,7 @@ pub fn record(data: &[u8]) -> Option<Vec<u8>> {
     record.push(1);
     record.extend(u16::try_from(picture.len()).ok()?.to_be_bytes());
     record.extend(picture);
-    if HIGH.contains(&profile) {
+    if profile == HIGH {
         // 4:2:0, eight bits for the brightness and the colour, and no further sets.
         record.extend([0xfd, 0xf8, 0xf8, 0]);
     }

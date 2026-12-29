@@ -7,8 +7,8 @@ use crate::{Packet, Picture, Sound, h264};
 const SAMPLES: i64 = 1600;
 const MS: i64 = 48;
 
-/// So much sound waits for the first picture: some two seconds, one more than there is between two key pictures at
-/// most. What is older can only be from before it.
+/// So much sound waits for the first picture: a little more than there is in the two seconds between two key pictures.
+/// What is older can only be from before it.
 const WAITING: usize = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

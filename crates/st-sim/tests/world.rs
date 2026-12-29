@@ -156,7 +156,7 @@ fn the_pictures_of_the_strih_are_counted() {
         (p.signal, p.received, p.shown, p.repeated, p.dropped, p.lost)
     };
     assert_eq!(bench.picture().from, "strih-snv");
-    assert_eq!(bench.picture().resends, Some(Resends { resend_hold_ms: 893, ..Resends::default() }));
+    assert_eq!(bench.picture().resends, Some(Resends { resend_hold_ms: 800, ..Resends::default() }));
     assert_eq!(counts(&bench), (Signal::Ok, 0, 0, 0, 0, Some(0)));
     bench.wait(2_000);
     assert_eq!(counts(&bench), (Signal::Ok, 60, 60, 0, 0, Some(0)));

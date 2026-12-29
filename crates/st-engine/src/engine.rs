@@ -20,8 +20,8 @@ pub trait Sources {
     /// A picture as it waits for its turn.
     type Picture;
 
-    /// The picture for a slot, or the last one again. None as long as none has come. It is asked for every slot, also of
-    /// a source that nobody sees.
+    /// The picture for a slot, or the last one again. None as long as none has come. It is asked for every slot that gets
+    /// a picture, also of a source that nobody sees.
     fn picture(&mut self, source: SourceId, slot: Slot) -> Option<Self::Picture>;
 
     /// How its pictures come.
@@ -78,16 +78,17 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
 
     /// Makes one slot of the broadcast. Those that were missed before it get their sound, but no picture.
     pub fn beat(&mut self, tick: Tick, now: Now) -> anyhow::Result<()> {
-        while let Ok(request) = self.requests.try_recv() {
-            self.desk.serve(request, now, || self.sources.inputs());
-        }
-        self.desk.step(now);
+        // They are over, so neither the time nor a command from after them changes anything in them.
         for missed in (1..=tick.missed).rev() {
             let shown = self.watcher.next(self.desk.state());
             self.sound(shown, tick.slot.back(missed));
             self.next += 1;
             self.since_key += 1;
         }
+        while let Ok(request) = self.requests.try_recv() {
+            self.desk.serve(request, now, || self.sources.inputs());
+        }
+        self.desk.step(now);
         let shown = self.watcher.next(self.desk.state());
         self.picture(shown, tick.slot, now)?;
         self.sound(shown, tick.slot);

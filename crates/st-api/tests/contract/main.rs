@@ -51,7 +51,7 @@ fn the_messages_are_as_the_document_shows_them() {
 fn the_inputs_are_as_the_document_shows_them() {
     let shown = example("inputs");
     let inputs: Inputs = serde_json::from_value(shown.clone()).unwrap();
-    assert_eq!(inputs.picture.as_ref().unwrap().resends.unwrap().resend_hold_ms, 893);
+    assert_eq!(inputs.picture.as_ref().unwrap().resends.unwrap().resend_hold_ms, 800);
     assert_eq!(serde_json::to_value(&inputs).unwrap(), shown);
     // What nobody knows is left out.
     let nothing = json!({"sinceMs": 7});

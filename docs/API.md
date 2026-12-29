@@ -60,8 +60,8 @@ The exact description is made from the code and served by streamer itself: a pag
   "picture": {
     "from": "strih-snv", "way": "jpeg-xs", "signal": "ok",
     "received": 90000, "damaged": 0, "lost": 0,
-    "shown": 90000, "repeated": 0, "dropped": 0, "offClock": 0, "latencyMs": 910,
-    "resendHoldMs": 893, "asked": 12, "askedSlices": 30, "recovered": 12, "tooLate": 0
+    "shown": 90000, "repeated": 0, "dropped": 0, "offClock": 0, "latencyMs": 893,
+    "resendHoldMs": 800, "asked": 12, "askedSlices": 30, "recovered": 12, "tooLate": 0
   },
   "sound": { "signal": "ok", "delayMs": 147, "packets": 9000000, "lost": 0, "gaps": 0, "underruns": 0 }
 }

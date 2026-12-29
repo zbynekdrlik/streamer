@@ -10,7 +10,7 @@ mod tags;
 pub use queue::Queue;
 pub use tags::{Kind, Tag, Tags};
 
-/// Something encoded, with its place on the grid.
+/// Something encoded, with its place in the broadcast.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Packet {
     Picture(Picture),
@@ -20,7 +20,7 @@ pub enum Packet {
 /// One picture of the stream in H.264.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
-    /// Its number on the grid, 30 for a second.
+    /// Its number in the broadcast, 30 for a second. It goes on evenly, also when the clock of the rig is set.
     pub slot: i64,
     /// Whether a decoder can begin with it. Then its data has the parameter sets too.
     pub is_key: bool,

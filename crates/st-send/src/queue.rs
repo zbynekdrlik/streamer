@@ -10,6 +10,9 @@ use crate::Packet;
 const PICTURES: usize = 60;
 const PACKETS: usize = 200;
 
+/// With no more pictures than this in it, there is room for a key picture and for those after it.
+const ROOM: usize = PICTURES / 2;
+
 /// Between the encoders and the connection. Putting something in never waits.
 #[derive(Default)]
 pub struct Queue {
@@ -36,6 +39,8 @@ enum State {
     Goes,
     /// A picture was left out, so those up to the next key picture would only be damaged.
     Broken,
+    /// The same, and a key picture is wanted. The encoder needs a moment for it.
+    Mends,
 }
 
 impl Line {
@@ -47,7 +52,10 @@ impl Line {
             self.state = State::Goes;
             self.pictures += 1;
         } else if self.state != State::Begins {
-            self.state = State::Broken;
+            if self.state != State::Mends {
+                self.is_key_wanted = self.pictures <= ROOM;
+                self.state = if self.is_key_wanted { State::Mends } else { State::Broken };
+            }
             self.left_out += 1;
         }
         is_taken

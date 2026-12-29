@@ -126,8 +126,8 @@ impl Arrivals {
             dropped: self.dropped,
             surplus: None,
             off_clock: 0,
-            latency_ms: Some(910),
-            resends: Some(Resends { resend_hold_ms: 893, ..Resends::default() }),
+            latency_ms: Some(893),
+            resends: Some(Resends { resend_hold_ms: 800, ..Resends::default() }),
         };
         let sound = SoundInput {
             signal: self.sound,

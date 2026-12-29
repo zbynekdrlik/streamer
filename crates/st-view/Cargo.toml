@@ -16,5 +16,16 @@ clap.workspace = true
 tracing-subscriber.workspace = true
 wstack-view = { workspace = true, features = ["card"] }
 
+[dev-dependencies]
+openh264 = "0.9"
+st-card.workspace = true
+st-picture.workspace = true
+tempfile.workspace = true
+
+# It needs a card that encodes, and fails without one. CI has none, so nobody runs it who does not name it.
+[[test]]
+name = "card"
+test = false
+
 [lints]
 workspace = true

@@ -1,0 +1,85 @@
+//! From the engine's picture on the card to what a browser gets, with this test in the place of the engine and of the
+//! server. It needs a card that encodes H.264: `cargo nextest run -p st-view --test card`.
+
+use std::io::{ErrorKind, Read};
+use std::os::unix::net::UnixStream;
+use std::process::{Child, Command};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use openh264::decoder::Decoder;
+use openh264::formats::YUVSource;
+use st_card::card_compute::Choice;
+use st_card::card_share::ShareName;
+use st_card::{Both, Held, Shelf, Shown};
+use st_picture::{Picture, Size};
+use wstack_view::message::Message;
+
+const SOON: Duration = Duration::from_secs(20);
+
+struct Program(Child);
+
+/// So that nothing is left of a test that fails.
+impl Drop for Program {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The next message, as soon as all of it is there.
+fn message(socket: &mut UnixStream, rest: &mut Vec<u8>) -> Option<Vec<u8>> {
+    let mut some = [0; 65_536];
+    match socket.read(&mut some) {
+        Ok(0) => panic!("the program let go"),
+        Ok(n) => rest.extend(&some[..n]),
+        Err(e) => assert_eq!(e.kind(), ErrorKind::WouldBlock),
+    }
+    let end = 4 + u32::from_le_bytes(rest.get(..4)?.try_into().unwrap()) as usize;
+    (rest.len() >= end).then(|| rest.drain(..end).skip(4).collect())
+}
+
+#[test]
+fn a_page_gets_what_goes_out_and_the_preview() {
+    let folder = tempfile::tempdir().unwrap();
+    let name = ShareName::under(folder.path(), "streamer/page").unwrap();
+    let size = Size::new(1920, 1080).unwrap();
+    let both = Both::open(&Choice::Best).expect("a card that computes and encodes H.264");
+    let mut offer = both.offer(size, &name, None).unwrap();
+    let shelf = Shelf::new(both.card(), size, 2).unwrap();
+    let flat = |grey: u8| -> Held {
+        let (y, c) = (vec![grey; 1920 * 1080], vec![128; 960 * 1080]);
+        shelf.keep(&Picture::new(size, &y, &c, &c).unwrap()).unwrap()
+    };
+    let (first, preview) = (flat(60), flat(180));
+
+    let socket = folder.path().join("page.sock");
+    let mut program = Command::new(env!("CARGO_BIN_EXE_streamer-view"));
+    let _program = Program(program.arg(&socket).arg("--share").arg(folder.path()).spawn().unwrap());
+    let end = Instant::now() + SOON;
+    let mut server = loop {
+        match UnixStream::connect(&socket) {
+            Ok(server) => break server,
+            Err(e) => assert!(Instant::now() < end, "nobody listens: {e}"),
+        }
+        sleep(Duration::from_millis(20));
+    };
+    server.set_nonblocking(true).unwrap();
+
+    let (mut rest, mut decoder, mut seen) = (Vec::new(), Decoder::new().unwrap(), 0);
+    while seen < 30 {
+        assert!(Instant::now() < end, "only {seen} pictures");
+        let shown = Shown { first: first.clone(), fade: None };
+        offer.show(shown, preview.clone(), wstack_view::unix_ns()).unwrap();
+        while let Some(message) = message(&mut server, &mut rest) {
+            let Message::Picture(head, stream) = Message::decode(&message).unwrap() else { continue };
+            assert_eq!((head.width, head.height, head.key), (1280, 1440, seen == 0));
+            assert!((0..1_000_000_000).contains(&(head.encoded_ns - head.grid_ns)), "{head:?}");
+            let picture = decoder.decode(stream).unwrap().expect("a picture for each message");
+            let grey = |row: usize| picture.y()[row * picture.strides().0 + 640];
+            assert!(grey(360).abs_diff(60) <= 2 && grey(1080).abs_diff(180) <= 2, "{seen}: {}", grey(360));
+            seen += 1;
+        }
+        sleep(Duration::from_millis(33));
+    }
+}

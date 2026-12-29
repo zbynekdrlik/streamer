@@ -1833,6 +1833,10 @@ version = "0.6.0"
 dependencies = [
  "anyhow",
  "clap",
+ "openh264",
+ "st-card",
+ "st-picture",
+ "tempfile",
  "tracing-subscriber",
  "wstack-view",
 ]

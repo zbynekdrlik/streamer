@@ -22,6 +22,8 @@ pub struct WantedBroadcast {
 pub(crate) struct Air {
     pub wanted: WantedBroadcast,
     connection: Connection,
+    /// The address of restreamer. None while nobody has said it.
+    pub to: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -37,14 +39,14 @@ enum Connection {
 
 impl Air {
     pub fn new(wanted: WantedBroadcast, now: Now) -> Self {
-        Self { wanted, connection: Connection::Awaited { since_ms: now.run_ms, is_late: false } }
+        Self { wanted, connection: Connection::Awaited { since_ms: now.run_ms, is_late: false }, to: None }
     }
 
     /// Begins or ends it.
     pub fn ask(&mut self, on: bool, by: &str, now: Now) {
         let run = self.wanted.run + u64::from(on);
         let wanted = WantedBroadcast { on, by: Some(by.into()), since_ms: Some(now.wall_ms), run };
-        *self = Self::new(wanted, now);
+        *self = Self { to: self.to.take(), ..Self::new(wanted, now) };
     }
 
     pub fn set_connected(&mut self, run: u64, is_connected: bool) {
@@ -77,6 +79,7 @@ impl Air {
             Connection::Live => OnAir::Live,
             Connection::Lost => OnAir::Retrying,
         };
-        Broadcast { on: self.wanted.on, by: self.wanted.by.clone(), since_ms: self.wanted.since_ms, state }
+        let WantedBroadcast { on, by, since_ms, .. } = self.wanted.clone();
+        Broadcast { on, by, since_ms, state, to: self.to.clone() }
     }
 }

@@ -27,6 +27,8 @@ pub enum Told {
     File(u64, Option<String>),
     /// So many bytes can still be recorded. None while nobody is there who knows.
     Room(Option<u64>),
+    /// The file at this path is complete.
+    Finished(String),
 }
 
 /// Gives what comes out of the queue to `streamer-out` for as long as a recording is wanted.
@@ -41,9 +43,9 @@ pub async fn offer(
     tell: impl Fn(Told),
 ) {
     let (note, news) = mpsc::channel(8);
-    let (room, file) = (|left| tell(Told::Room(left)), |run, name| tell(Told::File(run, name)));
+    let file = |run, name| tell(Told::File(run, name));
     tokio::select! {
-        () = serve(socket, config, queue, wanted.clone(), note, room) => {}
+        () = serve(socket, config, queue, wanted.clone(), note, &tell) => {}
         never = judge(wanted, news, file) => match never {},
     }
 }
@@ -55,7 +57,7 @@ async fn serve(
     queue: &Queue,
     mut wanted: watch::Receiver<Option<u64>>,
     note: mpsc::Sender<News>,
-    room: impl Fn(Option<u64>),
+    tell: impl Fn(Told),
 ) {
     let mut end = wanted.clone();
     loop {
@@ -66,10 +68,10 @@ async fn serve(
         let (from, to) = connection.into_split();
         let ended = tokio::select! {
             ended = give(to, config, queue, &mut wanted) => ended,
-            ended = listen(from, &note, &room) => ended,
+            ended = listen(from, &note, &tell) => ended,
         };
         queue.close();
-        room(None);
+        tell(Told::Room(None));
         match ended {
             Ok(()) => return,
             Err(e) => warn!("streamer-out is gone: {e}"),
@@ -123,15 +125,12 @@ async fn put(to: &mut OwnedWriteHalf, message: &Message) -> Result<()> {
 }
 
 /// Until it hangs up.
-async fn listen(
-    mut from: OwnedReadHalf,
-    note: &mpsc::Sender<News>,
-    room: impl Fn(Option<u64>),
-) -> Result<()> {
+async fn listen(mut from: OwnedReadHalf, note: &mpsc::Sender<News>, tell: impl Fn(Told)) -> Result<()> {
     while let Some(answer) = hear(&mut from).await? {
         match answer {
             Answer::File { run, name } => drop(note.send(News::Said(run, name)).await),
-            Answer::Room(left) => room(Some(left)),
+            Answer::Room(left) => tell(Told::Room(Some(left))),
+            Answer::Finished(path) => tell(Told::Finished(path)),
         }
     }
     Err(Error::other("it hung up"))

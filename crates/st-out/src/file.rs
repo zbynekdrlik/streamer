@@ -68,8 +68,8 @@ impl File {
         Ok(())
     }
 
-    /// Writes the index. A thread of its own waits for the disk.
-    pub fn end(self) -> io::Result<JoinHandle<()>> {
+    /// Writes the index. A thread of its own waits for the disk, and gives `tell` the name when the file is complete.
+    pub fn end(self, tell: impl FnOnce(&str) + Send + 'static) -> io::Result<JoinHandle<()>> {
         let Self { begins, name, film, writing, .. } = self;
         thread::Builder::new().name("end".into()).spawn(move || {
             // Also after an error: what is there is worth to be on the disk.
@@ -82,7 +82,10 @@ impl File {
                 (None, Err(_)) => return,
             };
             match ended {
-                Ok(()) => info!("{name} is complete"),
+                Ok(()) => {
+                    info!("{name} is complete");
+                    tell(&name);
+                }
                 Err(e) => error!("{name} is not complete: {e}"),
             }
         })

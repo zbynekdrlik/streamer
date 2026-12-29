@@ -29,6 +29,8 @@ pub(crate) struct Tape {
     written: Written,
     /// So many whole hours still fit on the disk. None while nobody knows it.
     pub fits_hours: Option<u32>,
+    /// The path of the last file that is complete.
+    pub finished: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -43,7 +45,7 @@ impl Tape {
     pub fn new(wanted: WantedRecording, now: Now) -> Self {
         let left = |end: u64| end.saturating_sub(now.wall_ms).min(TAIL_MS);
         let ends_at_run_ms = wanted.ends_at_ms.filter(|_| wanted.on).map(|end| now.run_ms + left(end));
-        Self { wanted, ends_at_run_ms, written: Written::NotYet, fits_hours: None }
+        Self { wanted, ends_at_run_ms, written: Written::NotYet, fits_hours: None, finished: None }
     }
 
     /// `by` is none when streamer does it by its own rule. One that runs already goes on, without an end.
@@ -105,6 +107,7 @@ impl Tape {
             state,
             file,
             fits_hours: self.fits_hours,
+            finished: self.finished.clone(),
         }
     }
 }

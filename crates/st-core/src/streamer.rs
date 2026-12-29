@@ -65,6 +65,10 @@ pub enum News {
         run: u64,
         file: Option<String>,
     },
+    /// The address and the port to which every broadcast goes.
+    GoesTo(String),
+    /// This file is complete. The path is a whole one.
+    Finished(String),
     /// So many whole hours of a recording still fit on the disk. None while nobody knows it.
     Room(Option<u32>),
     /// Whether what is wanted gets to the disk.
@@ -163,6 +167,8 @@ impl Streamer {
             }
             News::Connected { run, is_connected } => self.air.set_connected(run, is_connected),
             News::Recorded { run, file } => self.tape.set_file(run, file),
+            News::GoesTo(address) => self.air.to = Some(address),
+            News::Finished(path) => self.tape.finished = Some(path),
             News::Room(hours) => self.tape.fits_hours = hours,
             News::Kept(is_kept) => self.is_kept = is_kept,
             News::SettingsLost => self.are_settings_lost = true,

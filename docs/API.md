@@ -36,8 +36,8 @@ The exact description is made from the code and served by streamer itself: a pag
     { "id": "post", "name": "POST", "signal": "ok" },
     { "id": "test", "name": "TEST", "signal": "off" }
   ],
-  "broadcast": { "on": true, "by": "companion", "sinceMs": 1797931800000, "state": "retrying" },
-  "recording": { "on": true, "sinceMs": 1797932100000, "endsAtMs": 1797932542033, "state": "writing", "file": "2026-12-22 10-00-00.mkv", "fitsHours": 61 },
+  "broadcast": { "on": true, "by": "companion", "sinceMs": 1797931800000, "state": "retrying", "to": "127.0.0.1:1234" },
+  "recording": { "on": true, "sinceMs": 1797932100000, "endsAtMs": 1797932542033, "state": "writing", "file": "2026-12-22 10-00-00.mkv", "fitsHours": 61, "finished": "/recordings/2026-12-21 09-31-07.mkv" },
   "alerts": [ { "code": "broadcast_down", "text": "Vysielanie nejde von, streamer sa pripája znova" } ]
 }
 ```
@@ -46,8 +46,8 @@ The exact description is made from the code and served by streamer itself: a pag
 - `rev` grows by one with each change and begins at 0 when streamer starts anew. A client that connects takes the state it gets, whatever its number.
 - `program` goes out, `preview` goes out next. They are never the same. During a fade `program` is the new source from the first picture on, and `transition.from` the one that fades away.
 - `signal` is `ok`, `late` (pictures come, but too late for their place), `lost` (they stopped), or `off` (none since the start). With `late` and `lost` the last picture stays.
-- **`broadcast`: `on` is what was asked for, `state` what is.** `on: false` is a wanted end, and `by` says who wanted it. `on: true` with a `state` other than `live` is no end: `connecting` was not live yet, `retrying` is an outage, and streamer connects again by itself.
-- `recording.state` is `off`, `starting` (nothing is in the file yet), `writing`, with the name of the `file`, or `failed` (streamer tries again by itself). `by` is missing when streamer began or ended it by its own rule. `sinceMs` says since when it is on, `endsAtMs` when it ends by itself. `fitsHours` is how many whole hours the disk still takes, also while nothing is recorded; it is missing while nobody knows it.
+- **`broadcast`: `on` is what was asked for, `state` what is.** `on: false` is a wanted end, and `by` says who wanted it. `on: true` with a `state` other than `live` is no end: `connecting` was not live yet, `retrying` is an outage, and streamer connects again by itself. `to` is the address and the port of the restreamer that gets every broadcast, never its key. With `127.0.0.1` it is the one on this computer.
+- `recording.state` is `off`, `starting` (nothing is in the file yet), `writing`, with the name of the `file`, or `failed` (streamer tries again by itself). `by` is missing when streamer began or ended it by its own rule. `sinceMs` says since when it is on, `endsAtMs` when it ends by itself. `fitsHours` is how many whole hours the disk still takes, also while nothing is recorded; it is missing while nobody knows it. `finished` is the whole path of the last file that is complete, on the disk of this computer. It comes a moment after the end of the recording, stays until the next file is complete, and is missing after a new start of streamer.
 - `alerts` are for the operator, in Slovak. Their codes: `no_picture` (of what is on the air or in the preview), `broadcast_down` (an outage, or 10 s without restreamer taking it), `recording_failed`, `disk_low` (less than 8 hours of a recording fit on the disk), `forgotten` (streamer does not know what was on before its start; until a person does something, also over another start), `not_kept` (what is wanted, or a saved setting, does not get to the disk, so a restart would not go on with it), `settings_lost` (the settings on the disk are damaged; the usual ones hold until somebody saves some, also over another start).
 
 ## What comes from the strih
@@ -165,7 +165,7 @@ A tool works with `test`. It gets `people_only` for everything else that would t
 
 Asking for what is so already is not refused, PRO excepted.
 
-So a test of the rig goes: TEST on the air, two seconds of [waiting for its marker](#test), broadcast and recording on, both off, then the former picture back.
+So a test of the rig goes: TEST on the air, two seconds of [waiting for its marker](#test), broadcast and recording on, both off, then the former picture back. Before the broadcast it looks at `broadcast.to`. While it records it takes the name in `recording.file`, and the file is complete when `recording.finished` ends with that name.
 
 It may take PRO out of the preview when nothing is broadcast or recorded: after a service POST is on the air and PRO in the preview, and the rig is tested then.
 

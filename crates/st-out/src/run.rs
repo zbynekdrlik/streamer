@@ -22,6 +22,8 @@ const ROOM: Duration = Duration::from_secs(10);
 /// begins with the next engine.
 pub async fn run<D: Disk>(socket: &Path, mut writer: Writer<D>, ends: impl Future<Output = ()>) {
     let mut ends = pin!(ends);
+    // One that is complete when no engine is there is told to the next one.
+    let mut finished = writer.finished();
     loop {
         let engine = tokio::select! {
             engine = connected(socket) => engine,
@@ -33,7 +35,7 @@ pub async fn run<D: Disk>(socket: &Path, mut writer: Writer<D>, ends: impl Futur
         let room = writer.room();
         let why = tokio::select! {
             why = listen(from, &mut writer, &note) => why,
-            why = tell(to, notes) => why,
+            why = tell(to, notes, &mut finished) => why,
             never = look(room, &note) => match never {},
             () = &mut ends => break,
         };
@@ -63,13 +65,21 @@ async fn listen(
 }
 
 /// The same.
-async fn tell(mut to: OwnedWriteHalf, mut notes: UnboundedReceiver<Answer>) -> String {
-    while let Some(answer) = notes.recv().await {
+async fn tell(
+    mut to: OwnedWriteHalf,
+    mut notes: UnboundedReceiver<Answer>,
+    finished: &mut UnboundedReceiver<Answer>,
+) -> String {
+    loop {
+        let answer = tokio::select! {
+            Some(answer) = notes.recv() => answer,
+            Some(answer) = finished.recv() => answer,
+            else => return "nobody has anything to say".into(),
+        };
         if let Err(e) = say(&mut to, &answer).await {
             return e.to_string();
         }
     }
-    "nobody has anything to say".into()
 }
 
 /// Asks again and again how much room is left. Nobody waits for the disk but this.

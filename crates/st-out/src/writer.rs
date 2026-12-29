@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use st_beside::reel::{Answer, Message};
 use st_send::Packet;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::{error, warn};
 
 use crate::Error;
@@ -25,6 +26,8 @@ pub struct Writer<D> {
     recording: Option<Recording>,
     /// Files that are not on the disk yet as a whole.
     ending: Vec<JoinHandle<()>>,
+    /// Who wants to know of each file that is complete.
+    finished: Option<UnboundedSender<Answer>>,
 }
 
 struct Recording {
@@ -41,7 +44,20 @@ struct Recording {
 impl<D: Disk> Writer<D> {
     /// So many bytes stay free on the disk.
     pub fn new(disk: D, kept: u64, size: (u32, u32)) -> Self {
-        Self { space: Arc::new(Space::new(disk, kept)), size, recording: None, ending: Vec::new() }
+        Self {
+            space: Arc::new(Space::new(disk, kept)),
+            size,
+            recording: None,
+            ending: Vec::new(),
+            finished: None,
+        }
+    }
+
+    /// What is said from now on of each file that is complete. It comes from the threads that wait for the disk.
+    pub fn finished(&mut self) -> UnboundedReceiver<Answer> {
+        let (tell, told) = unbounded_channel();
+        self.finished = Some(tell);
+        told
     }
 
     /// How much can still be recorded, by a question that may wait for the disk.
@@ -109,7 +125,13 @@ impl<D: Disk> Writer<D> {
 
     fn finish(&mut self, file: File) {
         self.ending.retain(|ending| !ending.is_finished());
-        match file.end() {
+        let (space, finished) = (Arc::clone(&self.space), self.finished.clone());
+        let tell = move |name: &str| match (space.path(name), finished) {
+            (Ok(path), Some(finished)) => drop(finished.send(Answer::Finished(path))),
+            (Err(e), _) => error!("nobody knows where {name} is: {e}"),
+            (_, None) => {}
+        };
+        match file.end(tell) {
             Ok(ending) => self.ending.push(ending),
             Err(e) => error!("nobody ends the file: {e}"),
         }

@@ -129,15 +129,20 @@ fn a_new_broadcast_is_not_taken_for_the_old_one() {
 #[test]
 fn a_recording_has_the_time_of_its_beginning_for_a_name() {
     let mut bench = Bench::new();
+    let finished = |bench: &Bench| bench.state().recording.finished.clone();
     assert_eq!(bench.record(true).tape(), (Writing::Writing, Some("2026-12-29 17-00-00.mkv")));
+    assert_eq!(finished(&bench), None);
     let rev = bench.state().rev;
     assert_eq!(bench.wait(5_000).state().rev, rev, "it is told once");
     bench.pretend(Pretended::Disk(false));
     assert_eq!((bench.tape(), bench.state().alerts.len()), ((Writing::Failed, None), 1));
     bench.wait(5_000).pretend(Pretended::Disk(true));
     assert_eq!(bench.tape(), (Writing::Writing, Some("2026-12-29 17-00-10.mkv")));
-    bench.record(false).wait(2_000).record(true);
+    let first = Some("/recordings/2026-12-29 17-00-10.mkv".into());
+    assert_eq!(finished(bench.record(false).wait(2_000)), first);
+    bench.record(true);
     assert_eq!(bench.tape(), (Writing::Writing, Some("2026-12-29 17-00-12.mkv")));
+    assert_eq!(finished(&bench), first, "the next one is not complete yet");
     // Off and on again before the world looks.
     bench.now = Now { wall_ms: bench.now.wall_ms + 1_000, run_ms: bench.now.run_ms + 1_000 };
     for on in [false, true] {
@@ -145,6 +150,10 @@ fn a_recording_has_the_time_of_its_beginning_for_a_name() {
         bench.streamer.apply(&command, "deck", bench.now).unwrap();
     }
     assert_eq!(bench.wait(0).tape(), (Writing::Writing, Some("2026-12-29 17-00-13.mkv")));
+    assert_eq!(finished(&bench).unwrap(), "/recordings/2026-12-29 17-00-12.mkv");
+    // One that could not be written leaves nothing.
+    bench.pretend(Pretended::Disk(false)).record(false);
+    assert_eq!(finished(&bench).unwrap(), "/recordings/2026-12-29 17-00-12.mkv");
 }
 
 #[test]

@@ -58,3 +58,13 @@ fn the_connection_of_an_ended_broadcast_does_not_count() {
     bench.connected(true).hear(late(false));
     assert_eq!(bench.state().broadcast.state, OnAir::Live);
 }
+
+#[test]
+fn it_says_where_every_broadcast_goes() {
+    let mut bench = Bench::new();
+    assert_eq!(bench.state().broadcast.to, None, "nobody has said it");
+    bench.hear(News::GoesTo("127.0.0.1:1234".into()));
+    for on in [true, false, true] {
+        assert_eq!(bench.deck(&broadcast(on)).state().broadcast.to.as_deref(), Some("127.0.0.1:1234"));
+    }
+}

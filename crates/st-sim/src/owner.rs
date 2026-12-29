@@ -6,7 +6,7 @@ use std::time::Duration;
 use jiff::tz::TimeZone;
 use st_api::StreamerApi;
 use st_beside::sound::{Sounds, sounds};
-use st_core::Setup;
+use st_core::{News, Setup};
 use st_desk::{Clock, Desk};
 use tokio::sync::mpsc;
 use tokio::time::{MissedTickBehavior, interval};
@@ -16,6 +16,9 @@ use crate::{Pretended, World, tones};
 
 /// How often the time moves on: as often as the real one makes a picture, 30 times a second.
 const PICTURE: Duration = Duration::from_micros(33_333);
+
+/// Where the broadcasts are said to go.
+const RESTREAMER: &str = "127.0.0.1:1234";
 
 /// A streamer without pictures that runs.
 #[derive(Clone)]
@@ -32,7 +35,8 @@ pub struct Simulator {
 pub fn start(setup: Setup, folder: Option<PathBuf>) -> io::Result<Simulator> {
     let clock = Clock::start();
     let world = World::new(&setup.box_name, TimeZone::system(), clock.now());
-    let desk = Desk::open(setup, folder, clock.now())?;
+    let mut desk = Desk::open(setup, folder, clock.now())?;
+    desk.hear(News::GoesTo(RESTREAMER.into()), clock.now());
     let (link, requests) = Link::new();
     let (pretend, pretended) = mpsc::channel(8);
     let sounds = sounds();

@@ -75,6 +75,8 @@ pub struct Out {
     pub reel: Way<Option<String>>,
     /// So many whole hours of a recording still fit on the disk. None while nobody knows it.
     pub room: watch::Receiver<Option<u32>>,
+    /// The whole path of the last file that is complete.
+    pub finished: watch::Receiver<Option<String>>,
     /// `st_beside::sound::serve` is at its other end.
     pub sounds: Sounds,
 }
@@ -191,6 +193,11 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         if self.out.room.has_changed().unwrap_or_default() {
             let hours = *self.out.room.borrow_and_update();
             self.desk.hear(News::Room(hours), now);
+        }
+        if self.out.finished.has_changed().unwrap_or_default()
+            && let Some(path) = self.out.finished.borrow_and_update().clone()
+        {
+            self.desk.hear(News::Finished(path), now);
         }
         self.desk.step(now);
         let Wanted { broadcast, recording, .. } = self.desk.wanted();

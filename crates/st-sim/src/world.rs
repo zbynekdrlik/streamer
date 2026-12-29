@@ -11,6 +11,9 @@ use crate::arrivals::Arrivals;
 /// How long restreamer takes to accept a broadcast, in ms.
 const GREETING_MS: u64 = 300;
 
+/// Where the recordings are said to be.
+const FOLDER: &str = "/recordings";
+
 /// What a test makes happen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pretended {
@@ -48,10 +51,11 @@ struct Broadcast {
     is_connected: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Recording {
     run: u64,
-    is_written: bool,
+    /// None while it cannot be written.
+    file: Option<String>,
 }
 
 impl World {
@@ -90,7 +94,7 @@ impl World {
         let signals = take(&mut self.signals).into_iter();
         let mut news: Vec<_> = signals.map(|(source, signal)| News::Signal(source, signal)).collect();
         news.extend(self.broadcast(wanted, now.run_ms));
-        news.extend(self.record(wanted, now.wall_ms));
+        news.extend(self.record(wanted, now.wall_ms).into_iter().flatten());
         news.extend(self.room.take().map(|hours| News::Room(Some(hours))));
         news
     }
@@ -118,17 +122,18 @@ impl World {
         is_news.then_some(News::Connected { run, is_connected })
     }
 
-    fn record(&mut self, wanted: &Wanted, now_ms: u64) -> Option<News> {
-        let run = wanted.recording.run;
-        if !wanted.recording.on {
-            self.recording = None;
-            return None;
+    /// What is told of the one that ended, and of the one that is wanted.
+    fn record(&mut self, wanted: &Wanted, now_ms: u64) -> [Option<News>; 2] {
+        let (is_on, run) = (wanted.recording.on, wanted.recording.run);
+        let ended = self.recording.take_if(|last| !is_on || last.run != run).and_then(|last| last.file);
+        let finished = ended.map(|file| News::Finished(format!("{FOLDER}/{file}")));
+        let is_told = |last: &Recording| last.file.is_some() == self.is_disk_well;
+        if !is_on || self.recording.as_ref().is_some_and(is_told) {
+            return [finished, None];
         }
-        let is_written = self.is_disk_well;
-        let is_news = self.recording.is_none_or(|tape| tape.run != run || tape.is_written != is_written);
-        self.recording = Some(Recording { run, is_written });
-        let file = is_written.then(|| self.file(now_ms));
-        is_news.then_some(News::Recorded { run, file })
+        let file = self.is_disk_well.then(|| self.file(now_ms));
+        self.recording = Some(Recording { run, file: file.clone() });
+        [finished, Some(News::Recorded { run, file })]
     }
 
     /// After a fault of the disk the recording goes on in a new file, so its name is the time when it begins.

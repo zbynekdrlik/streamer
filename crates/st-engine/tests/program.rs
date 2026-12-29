@@ -262,6 +262,8 @@ async fn the_broadcast_goes_out() {
         timeout(SOON, is_so).await.unwrap_or_else(|_| panic!("it is not {wanted:?}"));
     };
     on_air(OnAir::Off).await;
+    let to = link.watch().await.unwrap().state.broadcast.to.clone();
+    assert_eq!(to, Some(rig.restreamer.local_addr().unwrap().to_string()), "without its key");
     rig.done(json!({"name": "program", "args": {"source": "test", "kind": "cut"}})).await;
     rig.done(json!({"name": "broadcast", "args": {"on": true}})).await;
     let mut server = timeout(SOON, Server::of(&rig.restreamer)).await.expect("it does not connect");

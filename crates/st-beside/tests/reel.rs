@@ -33,6 +33,7 @@ struct Rig {
     told: Told,
     /// How much can still be recorded.
     left: Arc<Mutex<Vec<Option<u64>>>>,
+    finished: Arc<Mutex<Vec<String>>>,
     task: JoinHandle<()>,
     path: PathBuf,
     _folder: TempDir,
@@ -46,17 +47,20 @@ impl Rig {
         let (wanted, wants) = watch::channel(None);
         let (queue, told) = (Arc::<Queue>::default(), Told::default());
         let left = Arc::<Mutex<Vec<Option<u64>>>>::default();
+        let finished = Arc::<Mutex<Vec<String>>>::default();
         let task = tokio::spawn({
             let (queue, told, left) = (Arc::clone(&queue), Arc::clone(&told), Arc::clone(&left));
+            let finished = Arc::clone(&finished);
             async move {
                 let tell = |now| match now {
                     Now::File(run, file) => told.lock().unwrap().push((run, file)),
                     Now::Room(bytes) => left.lock().unwrap().push(bytes),
+                    Now::Finished(path) => finished.lock().unwrap().push(path),
                 };
                 offer(socket, &CONFIG, &queue, wants, tell).await;
             }
         });
-        Self { wanted, queue, told, left, task, path, _folder: folder }
+        Self { wanted, queue, told, left, finished, task, path, _folder: folder }
     }
 
     async fn out(&self) -> UnixStream {
@@ -295,4 +299,18 @@ async fn it_is_known_how_much_fits_while_somebody_is_there() {
     timeout(SOON, is_told).await.expect("it is not said");
     assert_eq!(*rig.left.lock().unwrap(), [Some(5), Some(4), None]);
     assert_eq!(rig.told(0).await, [], "nobody wants a recording");
+}
+
+#[tokio::test]
+async fn a_file_is_complete_after_the_recording() {
+    let rig = Rig::new();
+    let mut out = rig.out().await;
+    say(&mut out, &Answer::Finished("/disk/a ž.mkv".into())).await.unwrap();
+    let is_told = async {
+        while rig.finished.lock().unwrap().is_empty() {
+            sleep(Duration::from_millis(1)).await;
+        }
+    };
+    timeout(SOON, is_told).await.expect("it is not said");
+    assert_eq!(*rig.finished.lock().unwrap(), ["/disk/a ž.mkv"]);
 }

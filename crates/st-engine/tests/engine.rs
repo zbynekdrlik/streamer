@@ -143,6 +143,7 @@ struct Bench {
     to_record: watch::Receiver<Option<u64>>,
     tell_file: watch::Sender<Option<(u64, Option<String>)>>,
     room: watch::Sender<Option<u32>>,
+    finished: watch::Sender<Option<String>>,
     sounds: Sounds,
     slot: u64,
     /// Slots since the start, also those that were missed.
@@ -173,7 +174,8 @@ impl Bench {
         let sounds = sounds();
         let reel_way = Way { queue: Arc::clone(&reel), wanted: want, told };
         let (room, told) = watch::channel(None);
-        let out = Out { air, reel: reel_way, room: told, sounds: sounds.clone() };
+        let (finished, complete) = watch::channel(None);
+        let out = Out { air, reel: reel_way, room: told, finished: complete, sounds: sounds.clone() };
         let maker = Small { encoder, queues: out.queues(), rig: rig.clone() };
         let engine = Engine::new(desk, taken, rig.clone(), maker, 320_000, FIRST as i64, out).unwrap();
         queue.open();
@@ -188,6 +190,7 @@ impl Bench {
             to_record,
             tell_file,
             room,
+            finished,
             sounds,
             slot: FIRST,
             passed: 0,
@@ -658,5 +661,10 @@ fn a_recording_is_wanted_and_its_file_said() {
         bench.room.send(hours).unwrap();
         bench.beat(0);
         assert_eq!(bench.state().recording.fits_hours, hours);
+    }
+    for path in ["/disk/a.mkv", "/disk/b.mkv"] {
+        bench.finished.send(Some(path.into())).unwrap();
+        bench.beat(0);
+        assert_eq!(bench.state().recording.finished.as_deref(), Some(path));
     }
 }

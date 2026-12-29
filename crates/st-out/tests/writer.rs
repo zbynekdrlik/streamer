@@ -3,6 +3,7 @@
 mod common;
 
 use std::io::{self, Error, ErrorKind};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock, mpsc};
 use std::thread::{self, JoinHandle, sleep};
@@ -26,7 +27,7 @@ type File = (u64, Option<String>);
 fn file(answer: Answer) -> Option<File> {
     match answer {
         Answer::File { run, name } => Some((run, name)),
-        Answer::Room(_) => None,
+        Answer::Room(_) | Answer::Finished(_) => None,
     }
 }
 
@@ -68,6 +69,7 @@ fn heard<'a>(packets: impl IntoIterator<Item = &'a Packet>, first: i64) -> Vec<i
 fn a_recording_is_one_file_with_all_of_it() {
     let folder = tempfile::tempdir().unwrap();
     let (mut writer, now) = (Writer::new(Folder::new(folder.path()), 0, SIZE), Instant::now());
+    let mut finished = writer.finished();
     let mut played = Played::new();
     assert!(write(&mut writer, played.slots(3, 1), now).is_empty(), "nobody wants a recording");
     assert_eq!(writer.hear(begin(&played, 7), now), None);
@@ -98,6 +100,7 @@ fn a_recording_is_one_file_with_all_of_it() {
     let [file] = &files(folder.path())[..] else { panic!("one file") };
     let name = file.file_name().unwrap().to_str().unwrap().to_owned();
     assert_eq!(answers, [(7, Some(name))]);
+    assert_eq!(finished.try_recv(), Ok(Answer::Finished(file.to_str().unwrap().into())));
     let read = read(file);
     assert!(read.has_index);
     assert_shows(&read, 7, 7 + pictures);
@@ -128,6 +131,8 @@ fn sound_that_comes_first_is_in_the_file() {
 fn a_folder_says_how_much_is_left() {
     let folder = tempfile::tempdir().unwrap();
     assert!(Disk::left(&Folder::new(folder.path())).unwrap() > 1_000_000);
+    let here = std::env::current_dir().unwrap();
+    assert_eq!(Disk::path(&Folder::new("films"), "a.mkv").unwrap(), here.join("films/a.mkv"));
     assert!(Disk::left(&Folder::new(folder.path().join("none"))).is_err());
 }
 
@@ -175,6 +180,10 @@ impl Disk for Mine {
     fn left(&self) -> io::Result<u64> {
         let _waits = self.waits.read().unwrap();
         Ok(self.left.load(Ordering::Relaxed))
+    }
+
+    fn path(&self, name: &str) -> io::Result<PathBuf> {
+        Disk::path(&self.folder, name)
     }
 }
 
@@ -244,6 +253,7 @@ fn after_an_error_it_goes_on_with_another_file() {
     let folder = tempfile::tempdir().unwrap();
     let disk = Mine::new(&folder);
     let (mut writer, now) = (Writer::new(disk.clone(), 5 * GB, SIZE), Instant::now());
+    let mut finished = writer.finished();
     let mut played = Played::new();
     writer.hear(begin(&played, 1), now);
     assert!(told(&mut writer, played.slots(40, 40), now).1.is_some());
@@ -266,7 +276,10 @@ fn after_an_error_it_goes_on_with_another_file() {
     assert!(write(&mut writer, not_key, later).is_empty());
     assert!(told(&mut writer, played.slots(30, 30), later).1.is_some());
     writer.close();
-    let second = read(&files(folder.path())[1]);
+    let second = &files(folder.path())[1];
+    let complete = Answer::Finished(second.to_str().unwrap().into());
+    assert_eq!((finished.try_recv(), finished.try_recv().ok()), (Ok(complete), None), "the first one is not");
+    let second = read(second);
     assert!(second.has_index && second.pictures.len() == 30, "{second:?}");
 }
 

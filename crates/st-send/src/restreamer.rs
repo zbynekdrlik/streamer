@@ -25,6 +25,13 @@ pub struct Restreamer {
     key: String,
 }
 
+impl Restreamer {
+    /// With the port. The rest of where it goes is nobody's business.
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+}
+
 /// From `rtmp://ADDRESS:PORT/APP/KEY`.
 impl FromStr for Restreamer {
     type Err = &'static str;

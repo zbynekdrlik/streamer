@@ -1,4 +1,5 @@
 use std::io;
+use std::path::{PathBuf, absolute};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -14,6 +15,9 @@ pub trait Disk: Send + Sync + 'static {
 
     /// The bytes that are left.
     fn left(&self) -> io::Result<u64>;
+
+    /// The whole path of a file with this name.
+    fn path(&self, name: &str) -> io::Result<PathBuf>;
 }
 
 impl Disk for Folder {
@@ -23,6 +27,10 @@ impl Disk for Folder {
 
     fn left(&self) -> io::Result<u64> {
         Folder::left(self)
+    }
+
+    fn path(&self, name: &str) -> io::Result<PathBuf> {
+        absolute(Folder::path(self).join(name))
     }
 }
 
@@ -52,6 +60,11 @@ impl<D: Disk> Space<D> {
     /// So many bytes can still be recorded: none when the disk is away. It may wait for the disk.
     pub fn left(&self) -> u64 {
         self.disk.left().map_or(0, |left| left.saturating_sub(self.kept))
+    }
+
+    /// The whole path of a file with this name.
+    pub fn path(&self, name: &str) -> io::Result<String> {
+        Ok(self.disk.path(name)?.to_string_lossy().into_owned())
     }
 
     /// Whether a recording may go on. While one is written this waits for no disk of this computer: what it needs is in

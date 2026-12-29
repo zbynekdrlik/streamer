@@ -16,7 +16,7 @@ use st_beside::sound;
 use st_card::card_compute::Choice;
 use st_card::card_share::ShareName;
 use st_card::{Both, Encoder, Held, Offer, Shelf};
-use st_core::Setup;
+use st_core::{News, Setup};
 use st_desk::{Clock, Desk};
 use st_engine::{Dante, Engine, Keeper, Line, Live, Need, OnCard, Out, Pages, Strih, Timing, Way, hours};
 use st_picture::{Picture, Size};
@@ -144,7 +144,8 @@ fn main() -> anyhow::Result<()> {
         fade_ms: args.fade_ms,
         people: args.people,
     };
-    let desk = Desk::open(setup, Some(args.keep), clock.now()).context("the folder of what is kept")?;
+    let mut desk = Desk::open(setup, Some(args.keep), clock.now()).context("the folder of what is kept")?;
+    desk.hear(News::GoesTo(args.restreamer.address().into()), clock.now());
     let (link, requests) = Link::new();
     let inside = runtime.enter();
     let socket = wstack_state::bind(&args.link).context("the socket")?;
@@ -165,7 +166,8 @@ fn main() -> anyhow::Result<()> {
     let (air, (air_wanted, air_tell)) = way();
     let (reel, (reel_wanted, reel_tell)) = way();
     let (room, room_told) = watch::channel(None);
-    let out = Out { air, reel, room: room_told, sounds };
+    let (complete, finished) = watch::channel(None);
+    let out = Out { air, reel, room: room_told, finished, sounds };
     let [air_queue, reel_queue] = out.queues();
     let page = args.share.and_then(|folder| {
         let offer = ShareName::under(folder, PAGE).map_err(anyhow::Error::from);
@@ -192,6 +194,7 @@ fn main() -> anyhow::Result<()> {
         let tell = |told| match told {
             Told::File(run, file) => drop(reel_tell.send(Some((run, file)))),
             Told::Room(left) => drop(room.send(left.map(|left| hours(left, bits)))),
+            Told::Finished(path) => drop(complete.send(Some(path))),
         };
         st_beside::reel::offer(reel_socket, &config, &reel_queue, reel_wanted, tell).await;
     });

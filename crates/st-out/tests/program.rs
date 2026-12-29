@@ -51,6 +51,8 @@ struct Engine {
     told: mpsc::UnboundedReceiver<(u64, Option<String>)>,
     /// How much can still be recorded.
     room: mpsc::UnboundedReceiver<Option<u64>>,
+    /// The files that are complete.
+    finished: mpsc::UnboundedReceiver<String>,
     offers: JoinHandle<()>,
 }
 
@@ -61,16 +63,17 @@ impl Engine {
         let socket = UnixListener::bind(socket).unwrap();
         let (played, queue) = (Played::new(), Arc::new(Queue::default()));
         let ((wanted, wants), (tell, told)) = (watch::channel(None), mpsc::unbounded_channel());
-        let (left, room) = mpsc::unbounded_channel();
+        let ((left, room), (complete, finished)) = (mpsc::unbounded_channel(), mpsc::unbounded_channel());
         let (config, theirs) = (played.config(), Arc::clone(&queue));
         let offers = tokio::spawn(async move {
             let tell = |now| match now {
                 Told::File(run, file) => drop(tell.send((run, file))),
                 Told::Room(bytes) => drop(left.send(bytes)),
+                Told::Finished(path) => drop(complete.send(path)),
             };
             offer(socket, &config, &theirs, wants, tell).await;
         });
-        Self { played, queue, made: 0, wanted, told, room, offers }
+        Self { played, queue, made: 0, wanted, told, room, finished, offers }
     }
 
     /// Makes picture after picture until a file is begun, and gives its name.
@@ -158,6 +161,11 @@ async fn a_file_is_whole_when_the_engine_is_gone_and_when_the_program_ends() {
         let mut engine = Engine::start(folder.path());
         engine.wanted.send(Some(run)).unwrap();
         names.push(engine.begins().await);
+        if let [.., last, _] = &names[..] {
+            let heard =
+                timeout(SOON, engine.finished.recv()).await.expect("the next engine does not hear of it");
+            assert_eq!(heard.unwrap(), folder.path().join(last).to_str().unwrap());
+        }
         engine.goes_on(40).await;
         if run == 2 {
             out.stop();

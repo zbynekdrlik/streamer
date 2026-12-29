@@ -125,6 +125,9 @@ pub struct Broadcast {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub since_ms: Option<u64>,
     pub state: OnAir,
+    /// The address and the port of the restreamer that gets it, `127.0.0.1:1234` when it is on this computer.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub to: Option<String>,
 }
 
 /// How it stands with the connection to restreamer.
@@ -166,6 +169,9 @@ pub struct Recording {
     /// knows it.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub fits_hours: Option<u32>,
+    /// The whole path of the last file that is complete. It stays until the next one is, or until streamer starts anew.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub finished: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -191,13 +191,15 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
+      # Without `--locked`: the versions of st-send and st-sound in its Cargo.lock are the ones of an older streamer. All
+      # others stay as they are there.
       - name: Format and Clippy
         run: |
           set -euo pipefail
           cargo fmt --check
-          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --all-targets -- -D warnings
       - name: It arrives as it was sent
-        run: cargo nextest run --locked
+        run: cargo nextest run
 
   # What is installed on a stream computer. Made for every pull request too, so that a release cannot fail for the first
   # time on main.

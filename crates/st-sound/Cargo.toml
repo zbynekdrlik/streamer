@@ -10,8 +10,8 @@ oxideav-aac.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-symphonia-codec-aac = "0.6"
-symphonia-core = "0.6"
+symphonia-codec-aac.workspace = true
+symphonia-core.workspace = true
 
 [lints]
 workspace = true

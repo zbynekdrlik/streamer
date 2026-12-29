@@ -1,0 +1,131 @@
+//! The server as a program, with an engine at the other end of the socket that comes and goes.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use st_core::Setup;
+use tokio::runtime::Runtime;
+
+const SOON: Duration = Duration::from_secs(10);
+
+struct Server {
+    process: Child,
+    address: SocketAddr,
+}
+
+impl Server {
+    /// Gives it once it listens.
+    fn start(folder: &Path) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_streamer-server"));
+        command.current_dir(folder).env_remove("RUST_LOG").stdout(Stdio::piped());
+        command.args(["--listen", "127.0.0.1:0", "--link", "engine.sock", "--machine", "machine.json"]);
+        let mut process = command.spawn().unwrap();
+        let mut lines = BufReader::new(process.stdout.take().unwrap()).lines().map(Result::unwrap);
+        let address = lines.find_map(|line| line.split_once("listening at http://")?.1.parse().ok());
+        // Whoever stops reading must not stop the program.
+        std::thread::spawn(move || lines.for_each(drop));
+        Self { process, address: address.expect("it ended before it listened") }
+    }
+
+    fn fetch(&self, method: &str, path: &str, body: &str) -> (u16, Value) {
+        let mut connection = TcpStream::connect(self.address).unwrap();
+        connection.set_read_timeout(Some(SOON)).unwrap();
+        let length = body.len();
+        write!(
+            connection,
+            "{method} {path} HTTP/1.1\r\nhost: here\r\nx-client: companion\r\nconnection: close\r\n\
+             content-type: application/json\r\ncontent-length: {length}\r\n\r\n{body}"
+        )
+        .unwrap();
+        let mut answer = String::new();
+        connection.read_to_string(&mut answer).unwrap();
+        let body = answer.split_once("\r\n\r\n").expect(&answer).1;
+        (answer[9..12].parse().unwrap(), serde_json::from_str(body).expect(body))
+    }
+
+    fn until(&self, path: &str, is_so: impl Fn(u16, &Value) -> bool) -> Value {
+        let began = Instant::now();
+        loop {
+            let (status, body) = self.fetch("GET", path, "");
+            if is_so(status, &body) {
+                return body;
+            }
+            assert!(began.elapsed() < SOON, "{path}: {status} {body}");
+            sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        // It may have ended already.
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+/// It is gone when the runtime is dropped.
+fn engine(folder: &Path) -> Runtime {
+    let runtime = Runtime::new().unwrap();
+    let setup = Setup {
+        version: "1.2.3".into(),
+        box_name: "stream-test".into(),
+        fade_ms: 200,
+        people: vec!["companion".into()],
+    };
+    let inside = runtime.enter();
+    let simulator = st_sim::start(setup, Some(folder.join("state"))).unwrap();
+    let socket = wstack_state::bind(&folder.join("engine.sock")).unwrap();
+    runtime.spawn(wstack_state::serve_socket(socket, simulator.link));
+    drop(inside);
+    runtime
+}
+
+#[test]
+fn the_engine_comes_goes_and_comes_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let machine = json!({"name": "stream-test", "addresses": ["10.0.0.7"]});
+    std::fs::write(folder.path().join("machine.json"), machine.to_string()).unwrap();
+    let server = Server::start(folder.path());
+
+    let (status, alone) = server.fetch("GET", "/api/status", "");
+    assert_eq!((status, &alone["health"]), (200, &json!("bad")), "{alone}");
+    assert_eq!(alone["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(alone["machine"]["name"], "stream-test");
+    assert_eq!(server.fetch("GET", "/api/v1/state", "").0, 503);
+
+    let first = engine(folder.path());
+    server.until("/api/v1/state", |status, _| status == 200);
+    let cut = r#"{"source": "test", "kind": "cut"}"#;
+    let (status, answer) = server.fetch("POST", "/api/v1/program", cut);
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(server.until("/api/v1/state", |_, state| state["program"] == "test")["version"], "1.2.3");
+    assert!(server.fetch("GET", "/api/v1/inputs", "").1["sinceMs"].is_u64());
+    // What is on the air is on the disk a moment later.
+    let began = Instant::now();
+    while !std::fs::read_to_string(folder.path().join("state/wanted.json"))
+        .is_ok_and(|it| it.contains("test"))
+    {
+        assert!(began.elapsed() < SOON, "nothing is kept");
+        sleep(Duration::from_millis(20));
+    }
+
+    drop(first);
+    server.until("/api/status", |_, status| status["health"] == "bad");
+
+    let _second = engine(folder.path());
+    server.until("/api/v1/state", |status, state| status == 200 && state["program"] == "test");
+}
+
+#[test]
+fn it_says_how_it_is_started() {
+    let output = Command::new(env!("CARGO_BIN_EXE_streamer-server")).output().unwrap();
+    assert!(!output.status.success());
+    let text = String::from_utf8(output.stderr).unwrap();
+    assert!(text.contains("--link <LINK>"), "{text}");
+}

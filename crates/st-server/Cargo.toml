@@ -5,9 +5,15 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "streamer-server"
+path = "src/main.rs"
+
 [dependencies]
 aide.workspace = true
+anyhow.workspace = true
 axum.workspace = true
+clap.workspace = true
 rig-service.workspace = true
 schemars.workspace = true
 serde.workspace = true
@@ -16,7 +22,14 @@ serde_path_to_error.workspace = true
 st-api.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
 wstack-state = { workspace = true, features = ["serve"] }
+
+[dev-dependencies]
+st-core.workspace = true
+# It is the engine in the tests, at the other end of the socket.
+st-sim = { path = "../st-sim" }
+tempfile.workspace = true
 
 [lints]
 workspace = true

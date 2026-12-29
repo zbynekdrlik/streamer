@@ -172,6 +172,24 @@ jobs:
       - name: Chromium draws and plays pages
         run: cargo test --locked -p st-pages --features chromium --test chromium
 
+  # The icon in the bar, which needs GTK, on a screen without a monitor.
+  icon:
+    name: The icon in the bar
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Packages
+        run: sudo apt-get update -q && sudo apt-get install -y -q libgtk-3-dev libayatana-appindicator3-1 xvfb dbus
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --locked -p st-tray --features gtk --all-targets -- -D warnings
+      - name: It says how streamer is
+        run: cargo test --locked -p st-tray --features gtk --test icon
+
   # What streamer sends, in the version of restreamer that runs on the stream computers.
   intake:
     name: The broadcast in restreamer's intake
@@ -229,12 +247,13 @@ jobs:
         with:
           path: ${{ env.CEF_PATH }}
           key: cef-${{ runner.os }}-${{ steps.cef.outputs.version }}
-      # With the first three it is built, the others are what Chromium needs.
+      # With the first four it is built, the others are what Chromium and the icon need.
       - name: Packages
         run: >-
-          sudo apt-get update -q && sudo apt-get install -y -q nasm cmake ninja-build
+          sudo apt-get update -q && sudo apt-get install -y -q nasm cmake ninja-build libgtk-3-dev
           libasound2t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcups2t64 libgbm1 libnss3 libpango-1.0-0 libcairo2
           libxcomposite1 libxdamage1 libxfixes3 libxkbcommon0 libxrandr2
+          libayatana-appindicator3-1
       # Its build puts the files of Chromium beside the programs. The cache keeps that it was built, but not them.
       - name: The files of Chromium are put there again
         run: cargo clean --release -p cef-dll-sys
@@ -254,7 +273,7 @@ jobs:
   release:
     name: Release
     if: github.event_name == 'push'
-    needs: [test, coverage, page, pages, intake, deny, package]
+    needs: [test, coverage, page, pages, icon, intake, deny, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

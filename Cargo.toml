@@ -20,6 +20,7 @@ st-engine = { path = "crates/st-engine" }
 st-picture = { path = "crates/st-picture" }
 st-send = { path = "crates/st-send" }
 st-server = { path = "crates/st-server" }
+st-sim = { path = "crates/st-sim" }
 st-sound = { path = "crates/st-sound" }
 burn-geom = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
 camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0", features = ["jxs"] }
@@ -32,11 +33,12 @@ recording-file = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0
 rig-service = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
 web-chromium = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
 web-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
-wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0" }
-wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0" }
-wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0" }
-wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0" }
-wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0" }
+wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.0" }
+wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.0" }
+wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.0" }
+wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.0" }
+wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.0" }
+wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.0" }
 astack-core = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.15.0" }
 astack-loudness = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.15.0" }
 aide = { version = "0.15", features = ["axum", "axum-json"] }

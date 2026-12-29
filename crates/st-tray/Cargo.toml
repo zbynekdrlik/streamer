@@ -1,0 +1,38 @@
+[package]
+name = "st-tray"
+description = "The icon of streamer in the bar of a stream computer"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# Without GTK it is only the picture, so that nobody needs GTK to build the other crates.
+[features]
+gtk = ["dep:anyhow", "dep:clap", "dep:tracing-subscriber", "dep:wstack-tray"]
+
+[[bin]]
+name = "streamer-tray"
+path = "src/main.rs"
+required-features = ["gtk"]
+
+[[test]]
+name = "icon"
+required-features = ["gtk"]
+
+[dependencies]
+anyhow = { workspace = true, optional = true }
+clap = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
+wstack-tray = { workspace = true, optional = true }
+
+[dev-dependencies]
+st-beside.workspace = true
+st-core.workspace = true
+st-server.workspace = true
+st-sim.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "process"] }
+zbus = "6"
+
+[lints]
+workspace = true

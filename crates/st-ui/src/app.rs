@@ -97,7 +97,13 @@ fn News() -> impl IntoView {
     view! { <div class="news" role="alert">{first}</div> }
 }
 
-/// The time, by the clock of the server: that of a phone can be wrong.
+/// Now, in ms since 1970 by the clock of the server: that of a phone can be wrong. How wrong it is, is known a moment
+/// after the page has begun, and whoever follows this hears of it.
+fn now_ms(remote: Streamer) -> u64 {
+    (js_sys::Date::now() - remote.ahead.get()) as u64
+}
+
+/// The time, by the clock of the server.
 #[derive(Clone, Copy)]
 struct Clock(RwSignal<f64>);
 
@@ -107,11 +113,6 @@ impl Clock {
         let clock = RwSignal::new(now());
         set_interval(move || clock.set(now()), Duration::from_millis(250));
         Self(clock)
-    }
-
-    /// The same for somebody who does not follow it.
-    fn now(self) -> u64 {
-        self.0.get_untracked() as u64
     }
 
     /// In ms since 1970.

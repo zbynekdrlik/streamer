@@ -13,7 +13,7 @@ fn a_refusal_says_what_to_do() {
     assert_eq!(of(ErrorCode::PeopleOnly), "Táto stránka nesmie meniť program.");
     assert_eq!(
         of(ErrorCode::Unavailable),
-        "streamer neodpovedal. Pozri, čo je v programe, a až potom to skús znova."
+        "streamer neodpovedal. Najprv sa pozri, či sa to nestalo, až potom to skús znova."
     );
     assert_eq!(of(ErrorCode::Unknown), "Nedá sa to urobiť: in English");
     assert_eq!(notice(Notice::Warned(&Warning::NoSignal)), "Do programu išlo niečo bez obrazu");
@@ -77,7 +77,15 @@ fn listening_is_silent_about_what_goes_well() {
     for said in [Phase::Silent("prečo".into()), Phase::Ended("prečo".into())] {
         assert_eq!(unheard(&said).unwrap(), "prečo");
     }
-    let all = [Phase::Lost, Phase::Stopped, Phase::Fault, Phase::TooOld, Phase::NotSecure, Phase::NoServer];
+    let all = [
+        Phase::Lost,
+        Phase::Stopped,
+        Phase::Fault,
+        Phase::TooOld,
+        Phase::NotSecure,
+        Phase::NotPlayable,
+        Phase::NoServer,
+    ];
     let all = all.map(|phase| unheard(&phase).unwrap());
     for (n, one) in all.iter().enumerate() {
         assert!(!all[..n].contains(one), "{one} is said of two things");

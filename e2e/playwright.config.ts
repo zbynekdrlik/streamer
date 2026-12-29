@@ -12,7 +12,7 @@ export default defineConfig({
   use: { trace: 'retain-on-failure' },
   projects: [
     { name: 'computer', use: { ...devices['Desktop Chrome'] } },
-    // The WebKit of Playwright decodes neither picture nor sound the way wstack gives them, whatever a real iPhone does.
+    // The WebKit of Playwright does not decode the picture, whatever a real iPhone does.
     { name: 'phone', use: { ...devices['iPhone 15'] }, testIgnore: 'live.spec.ts' },
     { name: 'phone-live', use: { ...devices['Pixel 7'] }, testMatch: 'live.spec.ts' },
     { name: 'tablet', use: { ...devices['Galaxy Tab S9'] } },

@@ -34,3 +34,25 @@ fn tone(source: SourceId, slot: i64) -> Vec<[f32; 2]> {
     let sample = |n| highest * (0.55 + 0.45 * turn(n, SWELLS)) * turn(n, (hertz, RATE));
     (slot * SLOT..(slot + 1) * SLOT).map(|n| [sample(n) as f32, 0.7 * sample(n) as f32]).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tone_swells_twice_in_five_seconds_and_goes_on_from_slot_to_slot() {
+        let highest = |slot, side: usize| {
+            let samples = tone(SourceId::Test, slot);
+            assert_eq!(samples.len(), 1600);
+            samples.iter().map(|sample| sample[side]).fold(0.0, f32::max)
+        };
+        // The loudest and the quietest quarter of both swells.
+        for (slot, left) in [(18, 0.125), (56, 0.0125), (93, 0.125), (131, 0.0125)] {
+            assert!((highest(slot, 0) - left).abs() < 0.001, "slot {slot}: {}", highest(slot, 0));
+            assert!((highest(slot, 1) - 0.7 * left).abs() < 0.001, "slot {slot}: {}", highest(slot, 1));
+        }
+        // A step from one sample to the next is never higher than within the tone.
+        let (last, first) = (tone(SourceId::Test, 17)[1599][0], tone(SourceId::Test, 18)[0][0]);
+        assert!((first - last).abs() < 0.02, "{last} {first}");
+    }
+}

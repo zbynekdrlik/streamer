@@ -16,7 +16,7 @@ pub fn notice(notice: Notice<'_, StreamerApi>) -> String {
             ErrorCode::PeopleOnly => "Táto stránka nesmie meniť program.",
             // It may have been done all the same.
             ErrorCode::Unavailable => {
-                "streamer neodpovedal. Pozri, čo je v programe, a až potom to skús znova."
+                "streamer neodpovedal. Najprv sa pozri, či sa to nestalo, až potom to skús znova."
             }
             _ => return format!("Nedá sa to urobiť: {}", error.message),
         },
@@ -95,6 +95,7 @@ pub fn unheard(phase: &Phase) -> Option<String> {
         Phase::Fault => "Prehliadač zvuk neprehral. Vypni počúvanie a zapni ho znova.",
         Phase::TooOld => "Tento prehliadač je na počúvanie starý, treba novší",
         Phase::NotSecure => "Počúvať sa dá len na adrese, ktorá sa začína https://",
+        Phase::NotPlayable => "Tento prehliadač zvuk zo streamera neprehrá, treba iný",
         Phase::NoServer => "streamer zvuk nedáva. Skús to znova o chvíľu.",
     };
     Some(words.into())

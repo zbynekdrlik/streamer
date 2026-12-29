@@ -29,10 +29,10 @@ recording-file = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0
 rig-service = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
 web-chromium = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
 web-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
-wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.22.1" }
-wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.22.1" }
-wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.22.1" }
-wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.22.1" }
+wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0" }
+wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0" }
+wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0" }
+wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0" }
 astack-core = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.15.0" }
 astack-loudness = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.15.0" }
 aide = { version = "0.15", features = ["axum", "axum-json"] }

@@ -7,7 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use st_card::card_compute::Choice;
-use st_card::{Both, Shelf, Shown};
+use st_card::{Both, Encoder, Shelf, Shown};
 use st_picture::{Picture, Plan, Program, Share, Size, cpu};
 
 const LIMIT: Duration = Duration::from_secs(20);
@@ -42,7 +42,7 @@ fn a_broadcast_is_what_the_processor_draws() {
     let size = Size::new(1920, 1080).unwrap();
     let both = Both::open(&Choice::Best).expect("a card that computes and encodes H.264");
     let (mut encoder, mut encoded) = both.encoder(size, 19_000_000).unwrap();
-    let shelf = Shelf::new(both.card(), size, 8).unwrap();
+    let shelf = Shelf::new(both.card(), size, Encoder::HOLDS + 2).unwrap();
 
     let mut packets = Vec::new();
     let mut take = |least: usize, packets: &mut Vec<_>| {

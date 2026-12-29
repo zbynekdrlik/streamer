@@ -1,8 +1,9 @@
+use std::mem::ManuallyDrop;
 use std::sync::Arc;
 use std::time::Duration;
 
 use card_compute::ash::vk;
-use card_compute::{Card, Choice, Features, Found, Wants, point};
+use card_compute::{Card, Choice, Features, Found, InUse, Wants, point};
 use card_encode::vulkan::{
     CardEncoder, EncodeDevice, EncodeError, OwnPicture, Packet, Packets, Requirements,
 };
@@ -18,10 +19,11 @@ const PROGRAM: usize = 0;
 /// One is drawn, one waits for the encoder and one is read by it.
 const PLACES: usize = 3;
 
-/// Longer than anything here takes. After that the card hangs.
+/// Longer than a drawing takes. After that the card hangs.
 const PATIENCE: Duration = Duration::from_secs(1);
 
-/// Something went wrong on the card. It is of no use any more.
+/// Something went wrong on the card, and it is of no use any more. Also letting go of it can take for ever then, so the
+/// program had better leave at once (`std::process::exit`).
 #[derive(Debug, thiserror::Error)]
 pub enum Broken {
     #[error("the card does not draw: {0}")]
@@ -32,6 +34,9 @@ pub enum Broken {
 
 /// A card that draws on a queue of its own and encodes beside it.
 pub struct Both {
+    /// All encoders have this one: it keeps them out of each other's way on the queues.
+    device: EncodeDevice,
+    // It goes last, everything here is of it.
     card: Arc<Card>,
     /// The family that takes the pictures over for the encoder.
     copies: u32,
@@ -39,12 +44,17 @@ pub struct Both {
 
 impl Both {
     pub fn open(choice: &Choice) -> Result<Self, Broken> {
-        let mut copies = 0;
+        let (mut copies, mut refused) = (0, None);
         let wants = |found: &Found| {
             // SAFETY: the card belongs to the instance, which the loader of the system made.
-            let needs = unsafe { Requirements::of(found.instance, found.physical) };
-            let needs =
-                needs.inspect_err(|e| tracing::warn!(card = found.name, "it does not encode: {e}")).ok()?;
+            let needs = match unsafe { Requirements::of(found.instance, found.physical) } {
+                Ok(needs) => needs,
+                Err(e) => {
+                    tracing::warn!(card = found.name, "it does not encode: {e}");
+                    refused = Some(e);
+                    return None;
+                }
+            };
             // The one that draws is the encoder's, and an AMD card has no second queue there.
             let family = found.family(vk::QueueFlags::COMPUTE, vk::QueueFlags::GRAPHICS)?;
             copies = needs.copy_family;
@@ -61,8 +71,15 @@ impl Both {
             })
         };
         // SAFETY: the extensions and features are those that `Requirements` names, each once.
-        let card = unsafe { Card::open(c"streamer", choice, wants)? };
-        Ok(Self { card: Arc::new(card), copies })
+        let card = match unsafe { Card::open(c"streamer", choice, wants) } {
+            Ok(card) => Arc::new(card),
+            Err(e @ card_compute::Error::NoCard { .. }) => return Err(refused.map_or(e.into(), Broken::from)),
+            Err(e) => return Err(e.into()),
+        };
+        // SAFETY: the card was opened with what `Requirements` says. Nobody else has queue 0 of these two families, and
+        // each encoder gets a clone of this one. Whoever has something made with it has the card too, which goes last.
+        let device = unsafe { EncodeDevice::new(card.instance(), card.physical(), card.device(), 0)? };
+        Ok(Self { device, card, copies })
     }
 
     pub fn card(&self) -> &Arc<Card> {
@@ -74,9 +91,6 @@ impl Both {
     pub fn encoder(&self, size: Size, bits: u32) -> Result<(Encoder, Encoded), Broken> {
         let card = &self.card;
         let drawer = Drawer::new(card, PROGRAM, size, PLACES, &[self.copies])?;
-        // SAFETY: the card was opened with what `Requirements` says, its queue 0 of both families is this device's
-        // alone, and whoever has something made with it has the card too.
-        let device = unsafe { EncodeDevice::new(card.instance(), card.physical(), card.device(), 0)? };
         let settings = Settings {
             profile: Profile::H264High,
             input: PixelFormat::Yuv420,
@@ -87,43 +101,66 @@ impl Both {
             highest_rate: bits,
             purpose: Use::Live,
         };
-        let (encoder, packets) = CardEncoder::new(&device, settings)?;
-        let encoder = Encoder { encoder, _device: device, drawer, turn: 0, read: [0; PLACES] };
+        let (encoder, packets) = CardEncoder::new(&self.device, settings)?;
+        let encoder =
+            Encoder { works: ManuallyDrop::new(Works { encoder, drawer }), turn: 0, read: [0; PLACES] };
         Ok((encoder, Encoded { packets, _card: Arc::clone(card) }))
     }
 }
 
-/// Draws the picture of the broadcast and encodes it where it lies.
-pub struct Encoder {
+struct Works {
     // It goes first: it still reads what was drawn.
     encoder: CardEncoder,
-    _device: EncodeDevice,
     // It has the card, which goes last.
     drawer: Drawer,
+}
+
+/// Draws the picture of the broadcast and encodes it where it lies.
+///
+/// It holds the pictures that it got last, until it draws again in the same place: [`Encoder::HOLDS`] of them.
+pub struct Encoder {
+    /// Only the end takes them out.
+    works: ManuallyDrop<Works>,
     turn: usize,
     /// When the encoder had read what was drawn in each place.
     read: [u64; PLACES],
 }
 
 impl Encoder {
-    /// Makes one picture. It waits when two are still being encoded.
+    /// The most pictures of a [`Shelf`](crate::Shelf) that it holds at once, all of them in a fade.
+    pub const HOLDS: usize = 2 * PLACES;
+
+    /// Makes one picture. It waits when two are still being encoded, and with a card that hangs it can wait for ever:
+    /// somebody else has to notice that.
     pub fn make(&mut self, number: i64, shown: Shown, is_key: bool) -> Result<(), Broken> {
         let turn = self.turn;
         self.turn = (turn + 1) % PLACES;
-        let read = point(self.encoder.timeline(), self.read[turn]);
+        let Works { encoder, drawer } = &mut *self.works;
+        let read = point(encoder.timeline(), self.read[turn]);
         // SAFETY: the semaphore is of this card, and when it is reached the encoder has read the images of this place.
-        let drawn = unsafe { self.drawer.draw(turn, shown, &[read], PATIENCE)? };
-        let planes = self.drawer.program(turn).map(|image| Plane {
+        // It goes with the encoder, whose end waits for the drawings.
+        let drawn = unsafe { drawer.draw(turn, shown, &[read], PATIENCE)? };
+        let planes = drawer.program(turn).map(|image| Plane {
             image: image.image,
             format: image.format,
             extent: image.extent,
         });
-        let picture = OwnPicture { planes: &planes, after: Some((self.drawer.timeline(), drawn)) };
+        let picture = OwnPicture { planes: &planes, after: Some((drawer.timeline(), drawn)) };
         // SAFETY: the images are of this device, in GENERAL and shared with the family of the encoder's queue. They are
         // drawn over only after it has read them, and the work that draws them is submitted.
-        let encoded = unsafe { self.encoder.encode(picture, number, is_key)? };
+        let encoded = unsafe { encoder.encode(picture, number, is_key)? };
         self.read[turn] = encoded.read;
         Ok(())
+    }
+}
+
+impl Drop for Encoder {
+    fn drop(&mut self) {
+        // SAFETY: nobody uses them after this.
+        let works = unsafe { ManuallyDrop::take(&mut self.works) };
+        let card = Arc::clone(works.drawer.card());
+        // A drawing whose picture was refused still waits for the encoder's semaphore.
+        InUse::new(&card, PROGRAM, works).let_go(PATIENCE);
     }
 }
 

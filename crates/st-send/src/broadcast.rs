@@ -1,11 +1,12 @@
+use std::convert::Infallible;
 use std::fmt::Display;
 use std::time::Duration;
 
 use tokio::sync::watch;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tracing::{info, warn};
 
-use crate::{Queue, Tag, Tags};
+use crate::{Packet, Queue, Tag, Tags};
 
 /// A computer that answers at all does it much sooner.
 const CONNECT: Duration = Duration::from_secs(5);
@@ -16,6 +17,10 @@ const PROVEN: Duration = Duration::from_millis(300);
 
 /// Meanwhile the queue gets full, and the pictures after it would be of no use.
 const SEND: Duration = Duration::from_secs(2);
+
+/// So long after the last picture nothing goes out any more, also when there is still sound. restreamer lets go of one
+/// who sends nothing for as long.
+const PICTURE: Duration = Duration::from_secs(2);
 
 /// Before the next try.
 const AGAIN: Duration = Duration::from_secs(1);
@@ -28,7 +33,8 @@ pub trait Target: Sync {
     fn connect(&self) -> impl Future<Output = Result<Self::Connection, Self::Error>> + Send;
 }
 
-/// It ends when it is dropped.
+/// It ends when it is dropped, without a goodbye: restreamer needs none, and a wanted end is there at once. What waits
+/// in the queue then, a picture or two, is never sent.
 pub trait Connection: Send {
     type Error: Display + Send;
 
@@ -50,21 +56,33 @@ pub async fn broadcast<T: Target>(
         let Ok(run) = wanted.wait_for(Option::is_some).await.map(|run| *run) else { return };
         let Some(run) = run else { continue };
         info!("broadcast {run} begins");
-        loop {
-            let ended = tokio::select! {
-                other = wanted.wait_for(|now| *now != Some(run)) => Ok(other.is_ok()),
-                why = send(target, config, queue, || tell(run, true)) => Err(why),
-            };
-            queue.close();
-            match ended {
-                Ok(true) => break,
-                Ok(false) => return,
-                Err(why) => warn!("broadcast {run}: {why}"),
-            }
-            tell(run, false);
-            sleep(AGAIN).await;
-        }
+        let is_over = tokio::select! {
+            // What is wanted counts more than the next try.
+            biased;
+            other = wanted.wait_for(|now| *now != Some(run)) => other.is_err(),
+            never = tries(target, config, queue, |goes_out| tell(run, goes_out)) => match never {},
+        };
+        queue.close();
         info!("broadcast {run} ends");
+        if is_over {
+            return;
+        }
+    }
+}
+
+/// One connection after another.
+async fn tries<T: Target>(
+    target: &T,
+    config: &[u8],
+    queue: &Queue,
+    mut tell: impl FnMut(bool),
+) -> Infallible {
+    loop {
+        let why = send(target, config, queue, || tell(true)).await;
+        queue.close();
+        warn!("nothing goes out: {why}");
+        tell(false);
+        sleep(AGAIN).await;
     }
 }
 
@@ -77,10 +95,16 @@ async fn send<T: Target>(target: &T, config: &[u8], queue: &Queue, live: impl Fn
     };
     queue.open();
     let mut tags = Tags::new(config);
-    let proven = Instant::now() + PROVEN;
+    let mut picture = Instant::now();
+    let proven = picture + PROVEN;
     let mut live = Some(live);
     loop {
-        let packet = queue.take().await;
+        let Ok(packet) = timeout_at(picture + PICTURE, queue.take()).await else {
+            return "there are no pictures any more".into();
+        };
+        if let Packet::Picture(_) = packet {
+            picture = Instant::now();
+        }
         for tag in tags.of(&packet) {
             let is_proven = Instant::now() >= proven;
             match timeout(SEND, connection.send(&tag)).await {

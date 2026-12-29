@@ -31,7 +31,12 @@ struct Args {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    tracing_subscriber::fmt().with_env_filter(filter).with_ansi(std::io::stdout().is_terminal()).init();
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_ansi(std::io::stdout().is_terminal())
+        // It would panic when nobody takes the log any more.
+        .log_internal_errors(false)
+        .init();
     let args = Args::parse();
     let version = env!("CARGO_PKG_VERSION");
     let identity = Identity::named(&args.box_name);

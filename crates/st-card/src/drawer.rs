@@ -73,7 +73,8 @@ impl Drawer {
             [Bound::from(*first), (*second).into(), (*bright).into(), (*colour).into()]
         };
         let bound: Vec<_> = places.iter().map(bound).collect();
-        // SAFETY: the shader is naga's and was checked by it. It has these four bindings and 16 bytes of settings, and
+        // SAFETY: the shader is naga's and was checked by it. One known fault of naga's is in it, which no driver minds:
+        // `scripts/card_validated.sh`. It has these four bindings and 16 bytes of settings, and
         // uses only what `card-compute` turns on. All of them are of this kit, which goes together with the pass.
         let pass = unsafe { Pass::new(&mut kit, SHADER, SETTINGS, &bound)? };
         Ok(Self { card: Arc::clone(card), lane, size, pass, places, kit })
@@ -88,7 +89,8 @@ impl Drawer {
     ///
     /// # Safety
     ///
-    /// `waits` are semaphores of this card. When they are reached, nobody reads the images of the place any more.
+    /// `waits` are semaphores of this card, and they live until this work is done. When they are reached, nobody reads
+    /// the images of the place any more.
     pub unsafe fn draw(
         &mut self,
         place: usize,
@@ -131,6 +133,10 @@ impl Drawer {
     /// It reaches the number of a work when that is done.
     pub fn timeline(&self) -> vk::Semaphore {
         self.card.timeline(self.lane)
+    }
+
+    pub(crate) fn card(&self) -> &Arc<Card> {
+        &self.card
     }
 
     /// The brightness and the colour of a place, in the layout `GENERAL`.

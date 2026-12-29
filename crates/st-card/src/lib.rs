@@ -2,7 +2,6 @@
 //!
 //! A [`Shelf`] has the memory in which the pictures of the sources wait for their turn; the thread of a source copies
 //! them there. A [`Drawer`] makes the program out of one or two of them, in images from which the encoder takes it.
-
 //! An [`Encoder`] does this and encodes it on the same card.
 
 mod drawer;

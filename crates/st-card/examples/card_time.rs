@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use st_card::card_compute::Choice;
-use st_card::{Both, Shelf, Shown};
+use st_card::{Both, Encoder, Shelf, Shown};
 use st_picture::{Picture, Share, Size};
 
 const EACH: Duration = Duration::from_nanos(1_000_000_000 / 30);
@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let both = Both::open(&Choice::Best)?;
     println!("{}", both.card().name());
     let (mut encoder, mut encoded) = both.encoder(size, bits)?;
-    let shelf = Shelf::new(both.card(), size, 8)?;
+    let shelf = Shelf::new(both.card(), size, Encoder::HOLDS + 2)?;
     let sources: Vec<_> = (0..16).map(planes).collect();
 
     let pictures = 30 * seconds;

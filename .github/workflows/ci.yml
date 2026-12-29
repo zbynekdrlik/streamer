@@ -51,7 +51,10 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        run: |
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          # Nobody runs it here, for want of a card that encodes, so `--all-targets` leaves it out.
+          cargo clippy --locked -p st-card --test encoder -- -D warnings
       - name: Tests
         run: cargo nextest run --locked --workspace
       - name: The card's work under Vulkan's validation layer

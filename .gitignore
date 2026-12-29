@@ -1,0 +1,11 @@
+.env
+*.env.local
+TARGETS.md
+credentials.json
+*.pem
+*.key
+target/
+node_modules/
+.mcp.json
+.claude/settings.local.json
+.claude/worktrees/

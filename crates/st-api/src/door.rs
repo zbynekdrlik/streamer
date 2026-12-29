@@ -2,7 +2,7 @@
 
 use wstack_state::{Api, Code, Never};
 
-use crate::{Command, ErrorCode, State, Warning};
+use crate::{Ask, Command, ErrorCode, State, Warning};
 
 /// streamer's API, for the names below. It has no values.
 pub enum StreamerApi {}
@@ -14,7 +14,7 @@ impl Api for StreamerApi {
     type Warning = Warning;
     type Code = ErrorCode;
     type Told = Never;
-    type Ask = Never;
+    type Ask = Ask;
 }
 
 pub type Outcome = wstack_state::Outcome<ErrorCode, Warning>;

@@ -24,10 +24,10 @@ pub struct Simulator {
     pub pretend: mpsc::Sender<Pretended>,
 }
 
-/// Starts it. What is wanted is kept in `file`, or nowhere without one. Has to be called inside of tokio.
-pub fn start(setup: Setup, file: Option<PathBuf>) -> io::Result<Simulator> {
+/// Starts it. What is wanted and the settings are kept in `folder`, or nowhere without one. Has to be called inside of tokio.
+pub fn start(setup: Setup, folder: Option<PathBuf>) -> io::Result<Simulator> {
     let clock = Clock::start();
-    let desk = Desk::open(setup, file, clock.now())?;
+    let desk = Desk::open(setup, folder, clock.now())?;
     let (link, requests) = Link::new();
     let (pretend, pretended) = mpsc::channel(8);
     tokio::spawn(own(desk, clock, requests, pretended));

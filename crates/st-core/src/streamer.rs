@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use st_api::{
-    API_VERSION, Alert, AlertCode, Command, MAX_FADE_MS, Signal, Source, SourceId, State, TransitionKind,
-    Warning, Writing,
+    API_VERSION, Alert, AlertCode, Command, MAX_FADE_MS, Settings, Signal, Source, SourceId, State,
+    TransitionKind, Warning, Writing,
 };
 
 use crate::broadcast::{Air, WantedBroadcast};
@@ -17,7 +17,7 @@ pub struct Setup {
     pub version: String,
     /// The name of the computer on the rig.
     pub box_name: String,
-    /// How long a fade takes when the command does not say it.
+    /// How long a fade takes until the settings say something else.
     pub fade_ms: u32,
     /// The names of the clients through which people work. Every other one is a tool, also one without a name.
     pub people: Vec<String>,
@@ -67,6 +67,8 @@ pub enum News {
     },
     /// Whether what is wanted gets to the disk.
     Kept(bool),
+    /// The settings on the disk cannot be read.
+    SettingsLost,
 }
 
 /// A command was done.
@@ -88,6 +90,7 @@ pub struct Streamer {
     signals: BTreeMap<SourceId, Signal>,
     is_forgotten: bool,
     is_kept: bool,
+    are_settings_lost: bool,
     /// As the clients know it.
     state: State,
 }
@@ -115,7 +118,18 @@ impl Streamer {
         let is_forgotten = wanted.is_forgotten || !is_whole;
         state.alerts = alerts(&state, Faults { is_forgotten, ..Faults::default() });
         state.at_ms = now.wall_ms;
-        Self { setup, now, switch, air, tape, signals, is_forgotten, is_kept: true, state }
+        Self {
+            setup,
+            now,
+            switch,
+            air,
+            tape,
+            signals,
+            is_forgotten,
+            is_kept: true,
+            are_settings_lost: false,
+            state,
+        }
     }
 
     pub fn state(&self) -> &State {
@@ -148,8 +162,25 @@ impl Streamer {
             News::Connected { run, is_connected } => self.air.set_connected(run, is_connected),
             News::Recorded { run, file } => self.tape.set_file(run, file),
             News::Kept(is_kept) => self.is_kept = is_kept,
+            News::SettingsLost => self.are_settings_lost = true,
         }
         self.commit()
+    }
+
+    pub fn settings(&self) -> Settings {
+        Settings { fade_ms: self.setup.fade_ms }
+    }
+
+    /// Takes all of them, or none.
+    pub fn change(&mut self, settings: &Settings, now: Now) -> Result<(), Refused> {
+        self.move_to(now);
+        if settings.fade_ms > MAX_FADE_MS {
+            return Err(Refused::TooLong(settings.fade_ms));
+        }
+        self.setup.fade_ms = settings.fade_ms;
+        self.are_settings_lost = false;
+        self.commit();
+        Ok(())
     }
 
     /// Does a command of the client with this name.
@@ -281,8 +312,12 @@ impl Streamer {
     /// Gives the state its next number when anything in it is different.
     fn commit(&mut self) -> bool {
         let mut new = show(&self.setup, &self.switch, &self.air, &self.tape, &self.signals);
-        let is_down = self.air.is_down();
-        let faults = Faults { is_down, is_forgotten: self.is_forgotten, is_unkept: !self.is_kept };
+        let faults = Faults {
+            is_down: self.air.is_down(),
+            is_forgotten: self.is_forgotten,
+            is_unkept: !self.is_kept,
+            are_settings_lost: self.are_settings_lost,
+        };
         new.alerts = alerts(&new, faults);
         (new.rev, new.at_ms) = (self.state.rev, self.state.at_ms);
         if new == self.state {
@@ -325,6 +360,7 @@ struct Faults {
     is_down: bool,
     is_forgotten: bool,
     is_unkept: bool,
+    are_settings_lost: bool,
 }
 
 fn alerts(state: &State, faults: Faults) -> Vec<Alert> {
@@ -351,6 +387,10 @@ fn alerts(state: &State, faults: Faults) -> Vec<Alert> {
     if faults.is_unkept {
         let text = "Na disk sa nedá zapisovať, po reštarte by streamer nepokračoval tam, kde je".into();
         alerts.push(Alert { code: AlertCode::NotKept, source: None, text });
+    }
+    if faults.are_settings_lost {
+        let text = "Nastavenia sa nedajú prečítať, platia pôvodné. Skontroluj ich a ulož".into();
+        alerts.push(Alert { code: AlertCode::SettingsLost, source: None, text });
     }
     alerts
 }

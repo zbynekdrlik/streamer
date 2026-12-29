@@ -5,13 +5,17 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 use std::{fs, io};
 
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json, to_value};
-use st_api::{AlertCode, Command, ErrorCode, OnAir, Outcome, Signal, SourceId, State, StreamerApi};
+use st_api::{
+    AlertCode, Ask, Changed, Command, ErrorCode, OnAir, Outcome, Settings, Signal, SourceId, State,
+    StreamerApi,
+};
 use st_core::{News, Now, Setup};
 use st_desk::Desk;
 use tempfile::TempDir;
 use tokio::sync::oneshot;
-use wstack_state::{Request, Watch};
+use wstack_state::{Link, Request, Watch};
 
 const DECK: Option<&str> = Some("companion");
 
@@ -19,19 +23,19 @@ fn at(run_ms: u64) -> Now {
     Now { wall_ms: 1_000_000 + run_ms, run_ms }
 }
 
-fn open(file: Option<PathBuf>) -> io::Result<Desk> {
+fn open(folder: Option<PathBuf>) -> io::Result<Desk> {
     let setup = Setup {
         version: "1.2.3".into(),
         box_name: "stream-test".into(),
         fade_ms: 1000,
         people: vec!["companion".into()],
     };
-    Desk::open(setup, file, at(0))
+    Desk::open(setup, folder, at(0))
 }
 
 fn folder() -> (TempDir, PathBuf) {
     let folder = tempfile::tempdir().unwrap();
-    let path = folder.path().join("wanted.json");
+    let path = folder.path().join("state");
     (folder, path)
 }
 
@@ -162,7 +166,7 @@ fn a_new_start_goes_on_with_what_was_wanted() {
     assert!(!has(desk.state(), AlertCode::Forgotten));
     drop(desk);
 
-    fs::write(&path, "nonsense").unwrap();
+    fs::write(path.join("wanted.json"), "nonsense").unwrap();
     // It ends before anything is written, and then after it.
     drop(open(Some(path.clone())).unwrap());
     let mut desk = open(Some(path.clone())).unwrap();
@@ -181,12 +185,88 @@ fn a_new_start_goes_on_with_what_was_wanted() {
 
 #[test]
 fn it_says_when_nothing_gets_to_the_disk() {
-    let (folder, _) = folder();
-    let state = folder.path().join("state");
+    let (_folder, state) = folder();
     fs::write(&state, "a file where the folder should be").unwrap();
-    let mut desk = open(Some(state.join("wanted.json"))).unwrap();
+    let mut desk = open(Some(state.clone())).unwrap();
     until(&mut desk, "told", |state| has(state, AlertCode::NotKept));
     fs::remove_file(&state).unwrap();
+    until(&mut desk, "told again", |state| !has(state, AlertCode::NotKept));
+}
+
+/// Saves the settings as somebody who has read them.
+async fn save(desk: &mut Desk, was: u32, new: u32) -> Changed {
+    let [was, new] = [was, new].map(|fade_ms| Settings { fade_ms });
+    question(desk, Ask::Change { was, new }).await
+}
+
+async fn question<T: DeserializeOwned + Send + 'static>(desk: &mut Desk, ask: Ask) -> T {
+    let (link, mut requests) = Link::new();
+    let asked = tokio::spawn(async move { link.ask(ask).await.unwrap() });
+    desk.serve(requests.recv().await.unwrap(), at(10));
+    asked.await.unwrap()
+}
+
+#[tokio::test]
+async fn the_settings_are_kept_and_nobody_overwrites_what_is_newer() {
+    let (_folder, path) = folder();
+    let mut desk = open(Some(path.clone())).unwrap();
+    let mut watch = watch(&mut desk);
+    let mut known = to_value(&watch.state).unwrap();
+    assert_eq!(question::<Settings>(&mut desk, Ask::Settings).await, Settings { fade_ms: 1000 });
+    assert_eq!(save(&mut desk, 1000, 400).await, Changed::Done);
+    assert_eq!(follow(&mut watch, &mut known), [["fadeMs"]]);
+    assert_eq!(save(&mut desk, 1000, 700).await, Changed::Stale);
+    assert!(matches!(save(&mut desk, 400, 10_001).await, Changed::Refused(why) if why.contains("10001")));
+    assert_eq!(question::<Settings>(&mut desk, Ask::Settings).await, Settings { fade_ms: 400 });
+    drop(desk);
+    assert_eq!(open(Some(path)).unwrap().state().fade_ms, 400);
+}
+
+/// Then a newer streamer can come with another length.
+#[test]
+fn what_nobody_has_saved_is_not_kept() {
+    let (_folder, path) = folder();
+    let mut desk = open(Some(path.clone())).unwrap();
+    desk.step(at(10));
+    drop(desk);
+    assert!(path.join("wanted.json").exists());
+    assert!(!path.join("settings.json").exists());
+}
+
+#[tokio::test]
+async fn damaged_settings_are_told_until_somebody_saves_some() {
+    let (_folder, path) = folder();
+    let mut desk = open(Some(path.clone())).unwrap();
+    ask(&mut desk, program("post"), DECK, at(10));
+    desk.step(at(10));
+    drop(desk);
+    fs::write(path.join("settings.json"), "nonsense").unwrap();
+    for _ in 0..2 {
+        let mut desk = open(Some(path.clone())).unwrap();
+        desk.step(at(10));
+        assert!(has(desk.state(), AlertCode::SettingsLost), "nobody has saved any");
+        assert!(!has(desk.state(), AlertCode::Forgotten));
+        assert_eq!((desk.state().fade_ms, desk.state().program), (1000, SourceId::Post));
+    }
+    let mut desk = open(Some(path.clone())).unwrap();
+    assert_eq!(save(&mut desk, 1000, 1000).await, Changed::Done);
+    assert!(!has(desk.state(), AlertCode::SettingsLost));
+    drop(desk);
+    assert!(!has(open(Some(path)).unwrap().state(), AlertCode::SettingsLost));
+}
+
+#[tokio::test]
+async fn it_says_when_only_the_settings_do_not_get_to_the_disk() {
+    let (_folder, path) = folder();
+    // A folder where the file should be.
+    fs::create_dir_all(path.join("settings.json/x")).unwrap();
+    let mut desk = open(Some(path.clone())).unwrap();
+    desk.step(at(0));
+    assert!(!has(desk.state(), AlertCode::NotKept));
+    fs::create_dir_all(path.join("settings.json/x")).unwrap();
+    assert_eq!(save(&mut desk, 1000, 400).await, Changed::Done);
+    until(&mut desk, "told", |state| has(state, AlertCode::NotKept));
+    fs::remove_dir_all(path.join("settings.json")).unwrap();
     until(&mut desk, "told again", |state| !has(state, AlertCode::NotKept));
 }
 

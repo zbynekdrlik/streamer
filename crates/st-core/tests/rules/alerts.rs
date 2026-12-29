@@ -89,3 +89,13 @@ fn what_does_not_get_to_the_disk_is_told() {
     bench.hear(News::Kept(true));
     assert_eq!(alerts(&bench), []);
 }
+
+#[test]
+fn settings_that_are_lost_are_told_until_some_are_saved() {
+    let mut bench = Bench::new();
+    bench.hear(News::SettingsLost).hear(News::Kept(true));
+    assert_eq!(alerts(&bench), [(AlertCode::SettingsLost, None)]);
+    let same = bench.streamer.settings();
+    bench.streamer.change(&same, bench.now).unwrap();
+    assert_eq!(alerts(&bench), []);
+}

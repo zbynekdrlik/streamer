@@ -804,6 +804,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
+name = "rig-service"
+version = "2.7.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.7.0#9f9a4981c3d0ff6fbfcee3c43a7fd7baef60669a"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "rustix"
 version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1014,6 +1023,7 @@ dependencies = [
 name = "st-desk"
 version = "0.3.0"
 dependencies = [
+ "serde",
  "serde_json",
  "st-api",
  "st-core",
@@ -1030,8 +1040,11 @@ version = "0.3.0"
 dependencies = [
  "aide",
  "axum",
+ "rig-service",
  "schemars",
  "serde",
+ "serde_json",
+ "serde_path_to_error",
  "st-api",
  "tokio",
  "tracing",

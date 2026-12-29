@@ -7,7 +7,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::Duration;
 
-use st_core::{Now, Wanted};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use st_core::Now;
 use tracing::{error, info, warn};
 
 /// How long a disk may take before it is told, in ms. One that is busy with a recording can need seconds.
@@ -19,33 +21,33 @@ const LAST: Duration = Duration::from_secs(2);
 
 /// What was on the disk at the start.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Remembered {
-    /// No file yet: streamer starts for the first time.
+pub enum Remembered<T> {
+    /// No file yet.
     Nothing,
-    Wanted(Wanted),
+    Kept(T),
     /// There is a file and it cannot be read. It is kept as `*.damaged`.
     Lost,
 }
 
-/// Keeps on the disk what is wanted, so that after a restart in the middle of a service all goes on. It writes on a
-/// thread of its own, because a slow disk must not hold up the picture. Only the newest counts.
+/// Keeps a value on the disk over a restart, such as what is wanted: then in the middle of a service all goes on. It
+/// writes on a thread of its own, because a slow disk must not hold up the picture. Only the newest counts.
 #[derive(Debug)]
-pub struct Memory {
+pub struct Memory<T> {
     /// None only at the end.
-    to: Option<Sender<Job>>,
+    to: Option<Sender<Job<T>>>,
     /// Says nothing, only ends with the thread.
     ended: Receiver<()>,
     disk: Arc<OnDisk>,
     /// The newest that was given to the disk, and its number.
-    newest: (u64, Option<Wanted>),
+    newest: (u64, Option<T>),
     /// Since when the disk has something to do, by the time that never goes back, and the number that was there then.
     waits: Option<(u64, u64)>,
 }
 
 #[derive(Debug)]
-struct Job {
+struct Job<T> {
     number: u64,
-    wanted: Wanted,
+    value: T,
 }
 
 #[derive(Debug, Default)]
@@ -56,9 +58,9 @@ struct OnDisk {
     is_failing: AtomicBool,
 }
 
-impl Memory {
+impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Send + 'static> Memory<T> {
     /// Reads the file and starts to keep it.
-    pub fn open(path: PathBuf) -> io::Result<(Self, Remembered)> {
+    pub fn open(path: PathBuf) -> io::Result<(Self, Remembered<T>)> {
         let remembered = read(&path);
         let (to, jobs) = channel();
         let (ends, ended) = channel();
@@ -71,21 +73,21 @@ impl Memory {
         Ok((Self { to: Some(to), ended, disk, newest: (0, None), waits: None }, remembered))
     }
 
-    /// Takes what is wanted now. The same again does not go to the disk.
-    pub fn keep(&mut self, wanted: Wanted, now: Now) {
-        if self.newest.1.as_ref() == Some(&wanted) {
+    /// Takes the newest value. The same again does not go to the disk.
+    pub fn keep(&mut self, value: T, now: Now) {
+        if self.newest.1.as_ref() == Some(&value) {
             return;
         }
         let number = self.newest.0 + 1;
-        self.newest = (number, Some(wanted.clone()));
+        self.newest = (number, Some(value.clone()));
         self.waits.get_or_insert((now.run_ms, self.disk.number.load(Ordering::Relaxed)));
         if let Some(to) = &self.to {
             // The thread ends only with this value.
-            let _ = to.send(Job { number, wanted });
+            let _ = to.send(Job { number, value });
         }
     }
 
-    /// Whether what is wanted does not get to the disk: a write failed, or it takes too long. To be asked again and
+    /// Whether the newest does not get to the disk: a write failed, or it takes too long. To be asked again and
     /// again.
     pub fn is_behind(&mut self, now: Now) -> bool {
         let there = self.disk.number.load(Ordering::Relaxed);
@@ -101,7 +103,7 @@ impl Memory {
 }
 
 /// What waits is still written, if the disk takes it.
-impl Drop for Memory {
+impl<T> Drop for Memory<T> {
     fn drop(&mut self) {
         self.to = None;
         if let Err(RecvTimeoutError::Timeout) = self.ended.recv_timeout(LAST) {
@@ -110,17 +112,17 @@ impl Drop for Memory {
     }
 }
 
-fn read(path: &Path) -> Remembered {
-    let wanted = match fs::read(path) {
+fn read<T: DeserializeOwned>(path: &Path) -> Remembered<T> {
+    let value = match fs::read(path) {
         Ok(text) => serde_json::from_slice(&text).map_err(io::Error::from),
         Err(e) if e.kind() == ErrorKind::NotFound => {
-            info!("nothing is remembered yet in {}", path.display());
+            info!("nothing is kept yet in {}", path.display());
             return Remembered::Nothing;
         }
         Err(e) => Err(e),
     };
-    match wanted {
-        Ok(wanted) => Remembered::Wanted(wanted),
+    match value {
+        Ok(value) => Remembered::Kept(value),
         Err(e) => {
             error!("cannot read {}: {e}", path.display());
             if let Err(e) = put_aside(path) {
@@ -142,7 +144,7 @@ fn put_aside(path: &Path) -> io::Result<()> {
 }
 
 /// Writes a new file and puts it in place of the old one, so that a power cut leaves one of the two whole.
-fn write(path: &Path, wanted: &Wanted) -> io::Result<()> {
+fn write(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let folder = match path.parent() {
         Some(folder) if !folder.as_os_str().is_empty() => folder,
         _ => Path::new("."),
@@ -150,18 +152,18 @@ fn write(path: &Path, wanted: &Wanted) -> io::Result<()> {
     fs::create_dir_all(folder)?;
     let new = path.with_extension("new");
     let mut file = File::create(&new)?;
-    file.write_all(&serde_json::to_vec_pretty(wanted)?)?;
+    file.write_all(&serde_json::to_vec_pretty(value)?)?;
     file.sync_all()?;
     fs::rename(&new, path)?;
     File::open(folder)?.sync_all()
 }
 
-fn keep(path: &Path, jobs: &Receiver<Job>, disk: &OnDisk) {
+fn keep<T: Serialize>(path: &Path, jobs: &Receiver<Job<T>>, disk: &OnDisk) {
     while let Ok(mut job) = jobs.recv() {
         let mut is_end = false;
         loop {
             job = jobs.try_iter().last().unwrap_or(job);
-            match write(path, &job.wanted) {
+            match write(path, &job.value) {
                 Ok(()) => {
                     if disk.is_failing.swap(false, Ordering::Relaxed) {
                         info!("{} is written again", path.display());
@@ -190,7 +192,7 @@ mod tests {
     use std::process::Command;
     use std::time::Instant;
 
-    use st_core::WantedBroadcast;
+    use st_core::{Wanted, WantedBroadcast};
 
     use super::*;
 

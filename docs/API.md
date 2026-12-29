@@ -70,7 +70,7 @@ The exact description is made from the code and served by streamer itself: a pag
 - **The numbers count since `sinceMs`** and only grow. With another `sinceMs` they began at 0 again: the part of streamer that makes the picture was started anew, which the `run_id` of `/api/status` does not say.
 - Of the pictures, `received` came and could be read, `damaged` of them with a part missing, `lost` never came or could not be read, `dropped` came too late or gave their place to another one. `repeated` are the places on the grid that had to show the last picture again, so they grow at once when nothing comes. There can also be `leftOut` (of the lost ones, those that the sender did not send), `surplus` (of the dropped ones, those for which there was no place) and `hasSignal` (whether the sender has a picture itself; without one it sends black).
 - **`lost` of the pictures stands still during an outage** and grows when the next picture comes. After more than ten seconds without one it has only those that the sender says it has sent; it may have been off. Whether anything comes now is said by `signal`.
-- Of the sound, `lost` are samples, 48,000 for a second. From the first sound on also all the time in which nothing comes, as it passes.
+- Of the sound, `lost` are samples, 48,000 for a second. From the first sound on also all the time in which nothing comes, as it passes. `underruns` says how often it was not there when it had to be heard, or did not go on where it ended. After two seconds of that `signal` is `late`, also when none of it is lost.
 - What nobody knows is left out and never 0. While the part that makes the picture does not answer, the answer is 503 (`unavailable`).
 
 ## Messages

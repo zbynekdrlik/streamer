@@ -26,6 +26,9 @@ const PICTURE: Duration = Duration::from_secs(2);
 const AGAIN: Duration = Duration::from_secs(1);
 
 /// Where the broadcast goes.
+///
+/// What it does can be dropped halfway at any moment, when the broadcast is not wanted any more. Nothing of it may go on
+/// then: a connection that comes about later would have the name that the next one needs.
 pub trait Target: Sync {
     type Connection: Connection;
     type Error: Display + Send;

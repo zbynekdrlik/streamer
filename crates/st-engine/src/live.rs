@@ -36,6 +36,8 @@ impl<P: Clone + Send + 'static> Sources for Live<P> {
         }
         if self.last.as_ref().is_none_or(|(last, _)| *last != slot) {
             self.last = Some((slot, self.strih.picture(slot)));
+            // Whoever is on the air: before a service somebody can still do something about it.
+            self.dante.look(slot);
         }
         self.last.as_ref()?.1.clone()
     }

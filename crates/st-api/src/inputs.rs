@@ -79,15 +79,15 @@ pub struct Resends {
 pub struct SoundInput {
     pub signal: Signal,
     /// How much later than it comes the sound belongs to the picture, in ms.
-    pub delay_ms: i32,
+    pub delay_ms: u32,
     /// The packets that came.
     pub packets: u64,
-    /// The samples, 48,000 for a second, that were not there when they had to be heard. From the first sound on also
-    /// all the time in which nothing comes.
+    /// The samples, 48,000 for a second, that never came. From the first sound on also all the time in which nothing
+    /// comes.
     pub lost: u64,
     /// The breaks between the packets, and how often the Dante device began anew.
     pub gaps: u64,
-    /// How often the sound did not go on where it ended.
+    /// How often the sound was not there when it had to be heard, or did not go on where it ended.
     pub underruns: u64,
 }
 

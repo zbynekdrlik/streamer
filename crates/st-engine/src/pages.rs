@@ -277,6 +277,25 @@ mod tests {
     }
 
     #[test]
+    fn two_seconds_are_not_far() {
+        for (more, is_far) in [(FAR, false), (FAR + 1, true)] {
+            let pages = Pages::new(893);
+            let at_ns = |place: u64| place as i64 * 62_500 / 3;
+            let present = pages.begin(FIRST);
+            draws(&pages, Page::Pre, at_ns(present + PICTURE as u64 / 2 + more), 1);
+            assert_eq!(shown(&pages, Page::Pre, 0..1), [is_far.then_some(1)], "{more}");
+            for at in [present - more, present + more] {
+                says(
+                    &pages,
+                    Some(Message::Sound { page: Page::Post, at_ns: at_ns(at), frames: vec![[1.0; 2]] }),
+                );
+                let is_kept = cut(&pages.of(Page::Post).tape, at)[0] == [1.0; 2];
+                assert_eq!(is_kept, !is_far, "{more}");
+            }
+        }
+    }
+
+    #[test]
     fn it_holds_no_more_than_it_says() {
         let (pages, picture) = (Pages::new(893), Arc::new(()));
         for n in 0..3 * WAIT as u64 {

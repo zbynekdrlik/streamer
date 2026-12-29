@@ -107,6 +107,8 @@ fn a_folder_says_how_much_is_left() {
 struct Mine {
     folder: Folder,
     begun: Arc<AtomicUsize>,
+    /// How often it was made sure that all of it is there.
+    sure: Arc<AtomicUsize>,
     left: Arc<AtomicU64>,
     is_broken: Arc<AtomicBool>,
     /// Nothing is written into the first file while somebody has it.
@@ -128,6 +130,7 @@ impl Target for File {
     }
 
     fn make_sure(&self) -> io::Result<()> {
+        self.1.sure.fetch_add(1, Ordering::Relaxed);
         self.0.make_sure()
     }
 }
@@ -150,6 +153,7 @@ impl Mine {
         Self {
             folder: Folder::new(folder.path()),
             begun: Arc::default(),
+            sure: Arc::default(),
             left: Arc::new(AtomicU64::new(100 * GB)),
             is_broken: Arc::default(),
             stands: Arc::default(),
@@ -201,6 +205,7 @@ fn nothing_is_lost_while_the_disk_begins_a_file() {
     assert_eq!(first.sound, heard(&packets, 0));
     assert_shows(&second, 200, 250);
     assert!(first.has_index && second.has_index);
+    assert_eq!(disk.sure.load(Ordering::Relaxed), 2, "each at its end");
 }
 
 #[test]

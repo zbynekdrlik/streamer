@@ -2,7 +2,7 @@
 //! the air and in the preview.
 
 use st_api::SourceId::{Post, Pre, Pro, Test};
-use st_api::{Command, ErrorCode, OnArgs, Switch, TransitionKind};
+use st_api::{Command, ErrorCode, OnArgs, Settings, Switch, TransitionKind};
 use st_core::{Refused, Setup, Streamer, Wanted};
 
 use crate::{Bench, DECK, PAGE, TOOL, broadcast, cut_to, fade_to, preview, record, setup, take};
@@ -191,4 +191,30 @@ fn an_empty_name_in_the_settings_is_nobody() {
         assert_eq!(streamer.apply(&preview(Pro), nobody, now), Err(Refused::PeopleOnly), "{nobody:?}");
     }
     assert!(streamer.apply(&preview(Pro), DECK, now).is_ok());
+}
+
+/// The next press of the Stream Deck would do something else.
+#[test]
+fn a_tool_changes_no_settings_while_people_work() {
+    let new = Settings { fade_ms: 10_000 };
+    let held: [fn(&mut Bench); 4] = [
+        |bench| _ = bench.deck(&cut_to(Pro)),
+        |bench| _ = bench.deck(&cut_to(Pro)).deck(&fade_to(Post)),
+        |bench| _ = bench.deck(&broadcast(true)),
+        |bench| _ = bench.deck(&record(true)),
+    ];
+    for hold in held {
+        let mut bench = Bench::new();
+        hold(&mut bench);
+        let same = bench.streamer.settings();
+        for tool in [TOOL, ""] {
+            assert_eq!(bench.streamer.change(&new, tool, bench.now), Err(Refused::PeopleOnly));
+            assert_eq!(bench.streamer.change(&same, tool, bench.now), Ok(()), "it is so already");
+        }
+        assert_eq!(bench.state().fade_ms, 2000);
+        bench.streamer.change(&new, DECK, bench.now).unwrap();
+        assert_eq!(bench.state().fade_ms, 10_000);
+    }
+    let mut bench = Bench::new();
+    bench.streamer.change(&new, TOOL, bench.now).unwrap();
 }

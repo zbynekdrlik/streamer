@@ -31,7 +31,7 @@ fn at(run_ms: u64) -> Now {
     Now { wall_ms: 0, run_ms }
 }
 
-fn read(path: &Path) -> Remembered {
+fn read(path: &Path) -> Remembered<Wanted> {
     Memory::open(path.into()).unwrap().1
 }
 
@@ -58,7 +58,7 @@ fn after_a_restart_the_newest_is_there() {
         memory.keep(service(since), at(since));
     }
     drop(memory);
-    assert_eq!(read(&path), Remembered::Wanted(service(500)));
+    assert_eq!(read(&path), Remembered::Kept(service(500)));
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn a_change_gets_to_the_disk_at_once() {
     let (mut memory, _) = Memory::open(path.clone()).unwrap();
     for since in [1, 2] {
         memory.keep(service(since), at(since));
-        until("on the disk", || path.exists() && read(&path) == Remembered::Wanted(service(since)));
+        until("on the disk", || path.exists() && read(&path) == Remembered::Kept(service(since)));
         until("told", || !memory.is_behind(at(1_000_000)));
     }
 }
@@ -98,7 +98,7 @@ fn a_damaged_file_is_put_aside() {
             assert_eq!(fs::read_to_string(path.with_extension("damaged")).unwrap(), text);
         }
         Memory::open(path.clone()).unwrap().0.keep(service(1), at(0));
-        assert_eq!(read(&path), Remembered::Wanted(service(1)));
+        assert_eq!(read(&path), Remembered::Kept(service(1)));
         assert_eq!(fs::read_to_string(path.with_extension("damaged")).unwrap(), text);
     }
 }
@@ -113,10 +113,10 @@ fn a_file_that_may_not_be_read_is_put_aside_too() {
     assert_eq!(remembered, Remembered::Lost);
     memory.keep(service(2), at(0));
     drop(memory);
-    assert_eq!(read(&path), Remembered::Wanted(service(2)));
+    assert_eq!(read(&path), Remembered::Kept(service(2)));
     let aside = path.with_extension("damaged");
     fs::set_permissions(&aside, Permissions::from_mode(0o600)).unwrap();
-    assert_eq!(read(&aside), Remembered::Wanted(service(1)));
+    assert_eq!(read(&aside), Remembered::Kept(service(1)));
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn a_file_that_cannot_be_read_is_lost() {
     assert_eq!(read(&path), Remembered::Lost);
     assert!(path.with_extension("damaged").is_dir(), "a folder has only one name, so it goes away as it is");
     Memory::open(path.clone()).unwrap().0.keep(service(1), at(0));
-    assert_eq!(read(&path), Remembered::Wanted(service(1)));
+    assert_eq!(read(&path), Remembered::Kept(service(1)));
 }
 
 /// A file from another version of streamer: what it does not say is as at the first start.
@@ -136,7 +136,7 @@ fn a_file_may_say_more_or_less() {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, r#"{"program": "post", "preview": "pre", "music": 3}"#).unwrap();
     let wanted = Wanted { program: SourceId::Post, preview: SourceId::Pre, ..Wanted::default() };
-    assert_eq!(read(&path), Remembered::Wanted(wanted));
+    assert_eq!(read(&path), Remembered::Kept(wanted));
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn a_disk_that_fails_is_told_and_tried_again() {
     memory.keep(service(2), at(0));
     fs::remove_file(&state).unwrap();
     until("told again", || !memory.is_behind(at(0)));
-    assert_eq!(read(&path), Remembered::Wanted(service(2)));
+    assert_eq!(read(&path), Remembered::Kept(service(2)));
 }
 
 /// systemd starts streamer again only when it has ended.

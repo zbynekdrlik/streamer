@@ -65,8 +65,8 @@ fn keep(path: &Path) -> [&str; 2] {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_new_start_goes_on_with_the_broadcast() {
     let folder = tempfile::tempdir().unwrap();
-    let file = folder.path().join("wanted.json");
-    let mut program = Program::start(&keep(&file));
+    let kept = folder.path().join("state");
+    let mut program = Program::start(&keep(&kept));
     let state = get(program.address, "/api/v1/state").await;
     assert_eq!(state["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!((&state["box"], &state["fadeMs"]), (&"stream-sim".into(), &2000.into()));
@@ -80,16 +80,16 @@ async fn a_new_start_goes_on_with_the_broadcast() {
     assert!(status.success(), "{status}");
     drop(client);
 
-    let program = Program::start(&keep(&file));
+    let program = Program::start(&keep(&kept));
     let mut client = Client::connect(program.address).await;
     let state = client.until("live again", |s| s.broadcast.state == OnAir::Live).await;
     assert_eq!(state.program, st_api::SourceId::Pro);
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_file_may_be_named_without_a_folder() {
+async fn the_folder_may_be_the_one_it_runs_in() {
     let folder = tempfile::tempdir().unwrap();
-    let program = Program::start_in(folder.path(), &["--keep", "wanted.json"]);
+    let program = Program::start_in(folder.path(), &["--keep", "."]);
     let mut client = Client::connect(program.address).await;
     client.until("pictures", |s| s.sources.iter().all(|x| x.signal == Signal::Ok)).await;
     let began = Instant::now();

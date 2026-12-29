@@ -24,6 +24,18 @@ pub async fn fetch(
     headers: &str,
     body: Option<Value>,
 ) -> (u16, String) {
+    let (head, body) = fetch_whole(address, method, path, headers, body).await;
+    (head[9..12].parse().unwrap(), body)
+}
+
+/// Gives the head and the body.
+pub async fn fetch_whole(
+    address: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &str,
+    body: Option<Value>,
+) -> (String, String) {
     let body = body.map(|body| body.to_string()).unwrap_or_default();
     let host = if headers.contains("host:") { "" } else { "host: sim\r\n" };
     let text = format!(
@@ -36,7 +48,7 @@ pub async fn fetch(
     let mut answer = String::new();
     timeout(SOON, connection.read_to_string(&mut answer)).await.expect("no end").unwrap();
     let (head, body) = answer.split_once("\r\n\r\n").expect(&answer);
-    (head[9..12].parse().unwrap(), body.into())
+    (head.into(), body.into())
 }
 
 pub async fn get(address: SocketAddr, path: &str) -> Value {

@@ -5,10 +5,12 @@
 
 mod command;
 mod door;
+mod settings;
 mod state;
 
 pub use command::*;
 pub use door::*;
+pub use settings::*;
 pub use state::*;
 
 /// The version of the API. It only changes when an old client would break.

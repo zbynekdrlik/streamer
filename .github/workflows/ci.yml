@@ -132,6 +132,45 @@ jobs:
           path: e2e/playwright-report/
           retention-days: 7
 
+  # The program that draws PRE and POST, with the real Chromium. The other jobs do without it: it has hundreds of
+  # megabytes.
+  pages:
+    name: The pages with Chromium
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CEF_PATH: /home/runner/cef
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Which Chromium
+        id: cef
+        run: |
+          set -euo pipefail
+          version=$(sed -n '/^name = "cef"$/{n;s/^version = "\(.*\)"$/\1/p}' Cargo.lock)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.CEF_PATH }}
+          key: cef-${{ runner.os }}-${{ steps.cef.outputs.version }}
+      # With the first three it is built, the others are what Chromium needs.
+      - name: Packages
+        run: >-
+          sudo apt-get update -q && sudo apt-get install -y -q nasm cmake ninja-build
+          libasound2t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcups2t64 libgbm1 libnss3 libpango-1.0-0 libcairo2
+          libxcomposite1 libxdamage1 libxfixes3 libxkbcommon0 libxrandr2
+      # Its build puts the files of Chromium beside the programs. The cache keeps that it was built, but not them.
+      - name: The files of Chromium are put there again
+        run: cargo clean -p cef-dll-sys
+      - name: Clippy
+        run: cargo clippy --locked -p st-pages --features chromium --all-targets -- -D warnings
+      - name: Chromium draws and plays pages
+        run: cargo test --locked -p st-pages --features chromium --test chromium
+
   deny:
     name: cargo deny
     runs-on: ubuntu-latest

@@ -1,0 +1,139 @@
+//! The connection over RTMP, with a server on this computer. With restreamer's own intake it is tested in
+//! `crates/st-intake`.
+
+mod common;
+
+use std::time::Duration;
+
+use common::Server;
+use rml_rtmp::sessions::ServerSessionEvent as Event;
+use st_send::{Connection, Kind, Publishing, Restreamer, Tag, Target};
+use tokio::io::AsyncWriteExt;
+use tokio::net::TcpListener;
+use tokio::time::{sleep, timeout};
+
+const SOON: Duration = Duration::from_secs(5);
+
+async fn listening() -> (TcpListener, Restreamer) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("rtmp://{}/live/stream-test", listener.local_addr().unwrap());
+    (listener, url.parse().unwrap())
+}
+
+/// Both ends of a connection over which something can be sent.
+async fn connected() -> (Publishing, Server) {
+    let (listener, restreamer) = listening().await;
+    let both = async { tokio::join!(restreamer.connect(), Server::of(&listener)) };
+    let (connection, server) = timeout(SOON, both).await.unwrap();
+    (connection.unwrap(), server)
+}
+
+fn tag(kind: Kind, ms: u32, body: Vec<u8>) -> Tag {
+    Tag { kind, ms, body }
+}
+
+/// Why there is no connection.
+async fn refused(restreamer: &Restreamer) -> String {
+    match timeout(SOON, restreamer.connect()).await.expect("it still waits") {
+        Ok(_) => panic!("there is a connection"),
+        Err(e) => e.to_string(),
+    }
+}
+
+#[tokio::test]
+async fn each_tag_arrives_as_it_is() {
+    let (mut connection, mut server) = connected().await;
+    // Also one that is larger than what goes over the line in one piece, and times over 4 hours and 40 minutes, from
+    // where on RTMP writes them in another way.
+    let long = (0..300_000).map(|n| (n * 7 % 251) as u8).collect::<Vec<_>>();
+    let tags = [
+        tag(Kind::Picture, 0, vec![0x17, 0, 0, 0, 0]),
+        tag(Kind::Sound, 0, vec![0xaf, 0, 0x11, 0x90]),
+        tag(Kind::Picture, 33, long.clone()),
+        tag(Kind::Sound, 21, vec![0xaf, 1, 7]),
+        tag(Kind::Picture, 16_777_200, long.clone()),
+        tag(Kind::Picture, 16_777_233, long.clone()),
+        tag(Kind::Sound, 16_777_240, vec![0xaf, 1, 8]),
+        tag(Kind::Picture, 90_000_000, long),
+        tag(Kind::Sound, 90_000_011, vec![0xaf, 1, 9]),
+    ];
+    let sent = tags.clone();
+    let sends = tokio::spawn(async move {
+        for tag in &sent {
+            connection.send(tag).await.unwrap();
+        }
+        connection
+    });
+    for expected in &tags {
+        let next = server.tag().await.unwrap();
+        assert!(
+            next == *expected,
+            "{:?} at {} and not {:?} at {}",
+            next.kind,
+            next.ms,
+            expected.kind,
+            expected.ms
+        );
+    }
+    // When it is let go of, the server hears it at once.
+    drop(sends.await.unwrap());
+    assert_eq!(server.next(|_| Some(())).await, None);
+}
+
+#[tokio::test]
+async fn it_answers_while_it_sends() {
+    let (mut connection, mut server) = connected().await;
+    let (ping, asked) = server.session.send_ping_request().unwrap();
+    server.stream.write_all(&ping.bytes).await.unwrap();
+    let sends = async {
+        for n in 0..1000 {
+            connection.send(&tag(Kind::Sound, n * 21, vec![0xaf, 1])).await.unwrap();
+            sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let answer = server.next(|event| match event {
+        Event::PingResponseReceived { timestamp } => Some(*timestamp),
+        _ => None,
+    });
+    let answer = tokio::select! { answer = answer => answer, () = sends => None };
+    assert_eq!(answer, Some(asked));
+}
+
+#[tokio::test]
+async fn a_closed_connection_is_noticed_at_the_next_tag() {
+    let (mut connection, server) = connected().await;
+    drop(server);
+    sleep(Duration::from_millis(100)).await;
+    let sent = connection.send(&tag(Kind::Sound, 0, vec![0xaf, 1])).await;
+    assert_eq!(sent.unwrap_err().to_string(), "it was closed");
+}
+
+#[tokio::test]
+async fn it_says_why_there_is_no_connection() {
+    // Nobody is there at all.
+    let (listener, restreamer) = listening().await;
+    drop(listener);
+    assert!(refused(&restreamer).await.contains("refused"));
+
+    let (listener, restreamer) = listening().await;
+    let closes = async { drop(listener.accept().await.unwrap()) };
+    let (why, ()) = tokio::join!(refused(&restreamer), closes);
+    assert!(why == "it was closed" || why.contains("reset"), "{why}");
+}
+
+#[test]
+fn an_address_has_all_its_parts() {
+    assert!("rtmp://127.0.0.1:1234/live/stream-snv".parse::<Restreamer>().is_ok());
+    let wrong = [
+        "127.0.0.1:1234/live/x",
+        "rtmp://127.0.0.1/live/x",
+        "rtmp://127.0.0.1:1234/live",
+        "rtmp://127.0.0.1:1234//x",
+        "rtmp://127.0.0.1:1234/live/",
+        "rtmp://127.0.0.1:1234/live/x/y",
+        "rtmps://127.0.0.1:1234/live/x",
+    ];
+    for url in wrong {
+        assert!(url.parse::<Restreamer>().is_err(), "{url}");
+    }
+}

@@ -1,6 +1,9 @@
 //! The whole program with a played strih. It needs a card that encodes H.264, and without `--release` it is too slow:
 //! `cargo nextest run --release -p st-engine --test program`.
 
+#[path = "../../st-send/tests/common/mod.rs"]
+mod restreamer;
+
 use std::f64::consts::TAU;
 use std::fs::File;
 use std::net::UdpSocket;
@@ -17,22 +20,23 @@ use camera_box_jxs::jxs_send::{BppMode, JxsSender, LinkConfig, RawFrame, RawLayo
 use grid_source::{Grid, Ticks};
 use openh264::decoder::Decoder;
 use openh264::formats::YUVSource;
+use restreamer::Server;
 use rqrr::PreparedImage;
 use serde_json::{Value, json};
-use st_api::{Ask, Inputs, PictureInput, Signal, SourceId, StreamerApi};
+use st_api::{Ask, Inputs, OnAir, PictureInput, Signal, SourceId, StreamerApi};
 use st_beside::pages::{self, Page};
 use st_beside::reel::Message;
 use st_beside::sound::Heard;
 use st_beside::{hear, say};
 use st_card::card_share::{ShareName, ShareReader};
-use st_send::{Packet, Picture};
+use st_send::{Kind, Packet, Picture};
 use symphonia_codec_aac::AacDecoder;
 use symphonia_core::codecs::audio::well_known::CODEC_ID_AAC;
 use symphonia_core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia_core::packet::Packet as Sent;
 use symphonia_core::units::Timestamp;
 use tempfile::TempDir;
-use tokio::net::UnixStream;
+use tokio::net::{TcpListener, UnixStream};
 use tokio::time::{sleep, timeout};
 use wstack_state::{Link, Outcome};
 
@@ -74,6 +78,7 @@ fn strih(target: String, ends: &AtomicBool) {
 struct Rig {
     folder: TempDir,
     listen: String,
+    restreamer: TcpListener,
     ends: Arc<AtomicBool>,
     strih: Option<JoinHandle<()>>,
 }
@@ -86,7 +91,10 @@ impl Rig {
             let (listen, ends) = (listen.clone(), Arc::clone(&ends));
             move || strih(listen, &ends)
         });
-        Self { folder: tempfile::tempdir().unwrap(), listen, ends, strih: Some(strih) }
+        let restreamer = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        restreamer.set_nonblocking(true).unwrap();
+        let restreamer = TcpListener::from_std(restreamer).unwrap();
+        Self { folder: tempfile::tempdir().unwrap(), listen, restreamer, ends, strih: Some(strih) }
     }
 
     fn command(&self) -> Command {
@@ -97,6 +105,8 @@ impl Rig {
         command.arg("--sounds").arg(folder.join("sounds.sock"));
         command.arg("--link").arg(folder.join("engine.sock")).arg("--keep").arg(folder);
         command.args(["--box", "test", "--strih", "strih-test", "--listen", &self.listen]);
+        let restreamer = self.restreamer.local_addr().unwrap();
+        command.arg("--restreamer").arg(format!("rtmp://{restreamer}/live/stream-test"));
         command.args(["--hold-ms", "60", "--latency-ms", "600", "--sound-ms", "147"]);
         command.arg("--share").arg(folder);
         command.args(["--dante", "no-such-net", "--dante-name", "streamer-test"]);
@@ -235,6 +245,64 @@ async fn after_a_crash_it_goes_on() {
     assert!(picture.is_key && picture.slot > before.1);
     let state = rig.link().watch().await.unwrap().state;
     assert_eq!((state.program, state.recording.on), (SourceId::Test, true));
+}
+
+/// To restreamer, and after a crash it goes on by itself.
+#[tokio::test]
+async fn the_broadcast_goes_out() {
+    let rig = Rig::new();
+    let mut engine = Engine(rig.command().spawn().unwrap());
+    let link = rig.link();
+    let on_air = async |wanted| {
+        let is_so = async {
+            while !link.watch().await.is_ok_and(|now| now.state.broadcast.state == wanted) {
+                sleep(POLL).await;
+            }
+        };
+        timeout(SOON, is_so).await.unwrap_or_else(|_| panic!("it is not {wanted:?}"));
+    };
+    on_air(OnAir::Off).await;
+    rig.done(json!({"name": "program", "args": {"source": "test", "kind": "cut"}})).await;
+    rig.done(json!({"name": "broadcast", "args": {"on": true}})).await;
+    let mut server = timeout(SOON, Server::of(&rig.restreamer)).await.expect("it does not connect");
+    let first = [server.tag().await.unwrap(), server.tag().await.unwrap()];
+    assert_eq!(
+        first.map(|tag| (tag.kind, tag.ms, tag.body[1])),
+        [(Kind::Picture, 0, 0), (Kind::Sound, 0, 0)]
+    );
+    let (mut pictures, mut sound) = (Vec::new(), Vec::new());
+    while pictures.len() < 90 {
+        let tag = server.tag().await.unwrap();
+        match tag.kind {
+            Kind::Picture => pictures.push(tag),
+            Kind::Sound => sound.push(tag.ms),
+        }
+    }
+    // A computer with a lot to do leaves a picture out now and then, and its time as well.
+    let times: Vec<_> = pictures.iter().map(|tag| tag.ms).collect();
+    assert!(times[0] == 0 && times.windows(2).all(|two| two[1] - two[0] >= 33), "{times:?}");
+    assert!(pictures[0].body[0] == 0x17 && pictures[0].body.len() > 1000);
+    assert!(sound[0] < 22 && sound.windows(2).all(|two| (21..=22).contains(&(two[1] - two[0]))), "{sound:?}");
+    let apart = i64::from(*times.last().unwrap()) - i64::from(*sound.last().unwrap());
+    println!("the picture is {apart} ms after the sound on the line");
+    on_air(OnAir::Live).await;
+
+    // What is wanted gets to the disk on a thread of its own.
+    sleep(Duration::from_secs(1)).await;
+    engine.0.kill().unwrap();
+    engine.0.wait().unwrap();
+    let crash = Instant::now();
+    let _engine = Engine(rig.command().spawn().unwrap());
+    let mut server = timeout(SOON, Server::of(&rig.restreamer)).await.expect("it does not connect again");
+    server.tag().await.unwrap();
+    let took = crash.elapsed();
+    println!("the broadcast goes on {} ms after the crash", took.as_millis());
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    on_air(OnAir::Live).await;
+
+    rig.done(json!({"name": "broadcast", "args": {"on": false}})).await;
+    while server.tag().await.is_some() {}
+    on_air(OnAir::Off).await;
 }
 
 /// Also when nobody draws it any more.

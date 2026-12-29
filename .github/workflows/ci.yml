@@ -172,6 +172,33 @@ jobs:
       - name: Chromium draws and plays pages
         run: cargo test --locked -p st-pages --features chromium --test chromium
 
+  # What streamer sends, in the version of restreamer that runs on the stream computers.
+  intake:
+    name: The broadcast in restreamer's intake
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: crates/st-intake
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/st-intake
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Format and Clippy
+        run: |
+          set -euo pipefail
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: It arrives as it was sent
+        run: cargo nextest run --locked
+
   # What is installed on a stream computer. Made for every pull request too, so that a release cannot fail for the first
   # time on main.
   package:
@@ -225,7 +252,7 @@ jobs:
   release:
     name: Release
     if: github.event_name == 'push'
-    needs: [test, coverage, page, pages, deny, package]
+    needs: [test, coverage, page, pages, intake, deny, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

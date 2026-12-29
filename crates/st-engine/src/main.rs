@@ -20,7 +20,7 @@ use st_core::Setup;
 use st_desk::{Clock, Desk};
 use st_engine::{Dante, Engine, Keeper, Line, Live, Need, OnCard, Out, Pages, Strih, Timing, Way, hours};
 use st_picture::{Picture, Size};
-use st_send::Queue;
+use st_send::{Queue, Restreamer};
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
@@ -55,6 +55,9 @@ struct Args {
     /// The unix socket where `streamer-server` hears what goes out and the preview.
     #[arg(long)]
     sounds: PathBuf,
+    /// Where the broadcast goes: `rtmp://127.0.0.1:1234/live/KEY`, with the name of the broadcast in restreamer.
+    #[arg(long)]
+    restreamer: Restreamer,
     /// The name of this computer.
     #[arg(long = "box")]
     box_name: String,
@@ -159,12 +162,11 @@ fn main() -> anyhow::Result<()> {
     }));
     drop(inside);
 
-    // Nobody is at the other end yet: the connection comes with the next version of restreamer (#4).
-    let air = way().0;
+    let (air, (air_wanted, air_tell)) = way();
     let (reel, (reel_wanted, reel_tell)) = way();
     let (room, room_told) = watch::channel(None);
     let out = Out { air, reel, room: room_told, sounds };
-    let reel_queue = Arc::clone(&out.reel.queue);
+    let [air_queue, reel_queue] = out.queues();
     let page = args.share.and_then(|folder| {
         let offer = ShareName::under(folder, PAGE).map_err(anyhow::Error::from);
         let offer = offer.and_then(|name| Ok(both.offer(size, &name, None)?));
@@ -176,6 +178,15 @@ fn main() -> anyhow::Result<()> {
     let mut engine = Engine::new(desk, requests, live, maker, args.sound_bits, tick.slot.0 as i64, out)?;
     let config = engine.config().to_vec();
     let bits = args.picture_bits + args.sound_bits;
+    let sender = runtime.spawn({
+        let config = config.clone();
+        async move {
+            let tell = |run, goes_out| {
+                air_tell.send_replace(Some((run, goes_out)));
+            };
+            st_send::broadcast(&args.restreamer, &config, &air_queue, air_wanted, tell).await;
+        }
+    });
     runtime.spawn(async move {
         // The engine is gone when nobody hears it.
         let tell = |told| match told {
@@ -193,6 +204,10 @@ fn main() -> anyhow::Result<()> {
         if let Err(e) = engine.beat(tick, clock.now()) {
             error!("{e:#}");
             // Without the usual end: letting go of a card that hangs can take for ever. systemd starts it again.
+            std::process::exit(1);
+        }
+        if sender.is_finished() {
+            error!("nobody sends the broadcast any more");
             std::process::exit(1);
         }
         systemd.lives();

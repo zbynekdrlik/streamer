@@ -44,6 +44,8 @@ test = false
 camera-box-jxs.workspace = true
 futures-util.workspace = true
 openh264 = "0.9"
+# The server to which the broadcast goes, for the program.
+rml_rtmp.workspace = true
 # It reads the marker of TEST.
 rqrr = "0.11"
 serde_json.workspace = true

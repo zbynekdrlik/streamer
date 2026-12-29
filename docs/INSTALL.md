@@ -33,6 +33,7 @@ Nothing here knows OBS. That one is stopped before the other starts, and that ne
 
 - **`~/.config/streamer/engine.env`**, needed. `OPTIONS=` with:
   - `--box stream-snv`, the name of this computer;
+  - `--restreamer rtmp://127.0.0.1:1234/live/KEY`, where the broadcast goes, with the same key as OBS has;
   - `--strih strih-snv` and `--listen ADDRESS:PORT`, which computer sends the program and where its JPEG XS comes;
   - `--hold-ms`, how long a picture waits for what is sent again; `--latency-ms`, how long after it was captured a picture goes out; `--sound-ms`, how long after it was heard the sound goes out. These three make picture and sound fit, and they are different in each house;
   - `--dante IFACE` and `--dante-name NAME`, the network card and the name of the Dante device. What it hears is set in Dante Controller and kept.

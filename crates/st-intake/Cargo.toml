@@ -1,0 +1,24 @@
+# In a workspace of its own: restreamer brings some 400 crates, and none of them belongs into streamer's Cargo.lock.
+[package]
+name = "st-intake"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "LicenseRef-Proprietary"
+
+[workspace]
+
+[dependencies]
+rs-core = { git = "https://github.com/zbynekdrlik/restreamer", tag = "restreamer-v1.0.0" }
+rs-inpoint = { git = "https://github.com/zbynekdrlik/restreamer", tag = "restreamer-v1.0.0" }
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+openh264 = "0.9"
+st-send = { path = "../st-send" }
+st-sound = { path = "../st-sound" }
+
+# restreamer has its own version of it.
+[patch.crates-io]
+rtmp = { git = "https://github.com/zbynekdrlik/restreamer", tag = "restreamer-v1.0.0" }

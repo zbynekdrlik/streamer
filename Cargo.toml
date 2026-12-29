@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# It has a workspace and a Cargo.lock of its own.
+exclude = ["crates/st-intake"]
 
 [workspace.package]
 version = "0.8.0"
@@ -44,6 +46,7 @@ clap = { version = "4", features = ["derive"] }
 futures-util = { version = "0.3", features = ["sink"] }
 jiff = "1"
 oxideav-aac = "0.2"
+rml_rtmp = "0.8"
 schemars = "0.9"
 sd-notify = "0.5"
 serde = { version = "1", features = ["derive"] }

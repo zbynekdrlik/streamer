@@ -9,7 +9,7 @@ StartLimitIntervalSec=0
 Type=notify
 # The Dante network takes only what comes from this slice (dstack#629), and the Dante device is a part of the engine.
 Slice=dleg.slice
-# OPTIONS=--box stream-snv --strih strih-snv --listen 0.0.0.0:7000 --dante IFACE --dante-name NAME ...
+# OPTIONS=--box stream-snv --restreamer rtmp://127.0.0.1:1234/live/KEY --strih strih-snv --listen 0.0.0.0:7000 --dante IFACE --dante-name NAME ...
 EnvironmentFile=%h/.config/streamer/engine.env
 RuntimeDirectory=streamer
 ExecStart=%h/.local/lib/streamer/bin/streamer-engine --link %t/streamer/engine.sock --out %t/streamer/out.sock --pages %t/streamer/pages.sock --sounds %t/streamer/sounds.sock --keep %h/.local/state/streamer --share /run/vstack/share $OPTIONS

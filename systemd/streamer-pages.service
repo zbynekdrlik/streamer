@@ -14,10 +14,10 @@ WatchdogSec=10
 TimeoutStopSec=5
 Restart=always
 RestartSec=1
-# After its start Chromium takes two cores for some seconds, and on strih-snv that made pictures late (23.12.2026). The
-# engine comes before it. Chromium gives its processes a priority of its own when it may, and with the limit it may not.
-Nice=15
-LimitNICE=0
+# After its start Chromium takes two cores for some seconds, and on strih-snv that made pictures late (23.12.2026).
+# Everything else comes before it. `Nice=` would not do that: it counts only inside of one slice, and the engine is in
+# another one.
+Slice=streamerpages.slice
 
 [Install]
 WantedBy=streamer.target

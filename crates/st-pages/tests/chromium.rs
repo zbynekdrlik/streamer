@@ -41,9 +41,15 @@ struct Program(Child);
 
 impl Program {
     fn start(socket: &Path, store: &Path, server: &str) -> Self {
-        // The archive of a release is tried with its own one.
-        let of_archive = std::env::var_os("STREAMER_PAGES");
-        let mut program = Command::new(of_archive.unwrap_or(env!("CARGO_BIN_EXE_streamer-pages").into()));
+        let mut program = match std::env::var_os("STREAMER_PAGES") {
+            Some(of_archive) => {
+                let mut program = Command::new(of_archive);
+                // With it, which is cargo's, it would take the Chromium of the build and not the one beside it.
+                program.env_remove("LD_LIBRARY_PATH");
+                program
+            }
+            None => Command::new(env!("CARGO_BIN_EXE_streamer-pages")),
+        };
         program.arg(socket).arg("--store").arg(store);
         program.args(["--pre", &format!("{server}/flashes"), "--post", &format!("{server}/grey")]);
         Self(program.spawn().unwrap())

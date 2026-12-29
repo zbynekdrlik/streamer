@@ -1,6 +1,6 @@
 # How streamer is installed on a stream computer
 
-Every version on `main` is a release on GitHub with two files: `streamer-vX.Y.Z-linux-amd64.tar.zst` and `SHA256SUMS` of it. The archive is the whole installation, for Ubuntu 24.04 and newer:
+Every version on `main` is a release on GitHub with two files: `streamer-vX.Y.Z-linux-amd64.tar.zst` and `SHA256SUMS` of it. The archive has all of streamer, for Ubuntu 24.04 and newer; what it needs besides is below.
 
 | In the archive | What |
 |---|---|
@@ -18,7 +18,7 @@ As the user of the desktop, without root:
 3. Copy `systemd/*` to `~/.config/systemd/user/`, then `systemctl --user daemon-reload`.
 4. `systemctl --user enable` the five services. This starts none of them: they belong to `streamer.target`.
 
-A new version is the same, from 1 to 4, and then `systemctl --user restart streamer.target`. The broadcast is interrupted for as long as the engine starts. Do 2 to 4 and the restart without a pause: parts of different versions need not understand each other. The way back to an older version is the same from step 2 on.
+A new version is the same, from 1 to 4, and then `systemctl --user try-restart streamer.target`. It does nothing when streamer is off; `restart` would start it beside OBS. When streamer is on, the broadcast is interrupted for as long as the engine starts. Do 2 to 4 and the restart without a pause: parts of different versions need not understand each other. The way back to an older version is the same from step 2 on.
 
 ## streamer or OBS
 
@@ -27,7 +27,7 @@ Both want the port of the strih's program, the Dante device and the encoder, so 
 - `systemctl --user enable --now streamer.target` starts streamer, also after the next start of the computer.
 - `systemctl --user disable --now streamer.target` stops all of it. Nothing answers at its port then.
 
-Nothing here knows OBS. That one is stopped before the other starts, and that neither starts beside the other, is said on the computer: a drop-in for `streamer-engine.service`.
+Nothing here knows OBS. That one is stopped before the other starts, and that neither starts beside the other, is said on the computer, in drop-ins: for `streamer-engine.service`, and for `streamer.target` too, because only the end of the target ends all five.
 
 ## What belongs to the computer and is not in the archive
 
@@ -44,6 +44,7 @@ Nothing here knows OBS. That one is stopped before the other starts, and that ne
 - **`dleg.slice`.** The engine runs in it, because the network of Dante takes nothing from outside of it (dstack, `docs/two-networks.md`).
 - **`/etc/mediabox/machine.json`** says which machine it is. Without it the status says so.
 - **The cores.** Nothing here chooses any. A computer that keeps some for others says so in a drop-in (`CPUAffinity=`).
+- **Libraries for Chromium**, from Ubuntu: `libasound2t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libgbm1 libnss3 libpango-1.0-0 libxcomposite1 libxdamage1 libxfixes3 libxkbcommon0 libxrandr2`. Without them `streamer-pages` ends at every start.
 - The driver of the graphics card is used as it is there. The card has to encode H.264 through Vulkan.
 
 What streamer keeps itself is in `~/.local/state/streamer` (what is on, the settings, the Dante device) and `~/.local/state/streamer-pages`. A new version leaves both.

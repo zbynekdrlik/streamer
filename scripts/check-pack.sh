@@ -34,7 +34,7 @@ done
 mkdir -m 700 "$home/run"
 found=$(HOME=$home XDG_RUNTIME_DIR=$home/run systemd-analyze --user --man=no verify "$units"/streamer* 2>&1) \
     || { echo "$found" >&2; exit 1; }
-found=$(grep -E '(^|/)streamer[a-z-]*\.(service|target):' <<< "$found" || true)
+found=$(grep -E '(^|/)streamer[a-z-]*\.(service|slice|target):' <<< "$found" || true)
 [ -z "$found" ] || { echo "$found" >&2; exit 1; }
 for unit in "$units"/*.service; do
     program=$(sed -n 's/^ExecStart=%h\([^ ]*\).*/\1/p' "$unit")
@@ -45,7 +45,14 @@ for unit in "$units"/*.service; do
     for option in $options; do
         grep -qE -- "(^| )$option( |$)" <<< "$help" || { echo "$program does not know $option" >&2; exit 1; }
     done
+    # One that it needs is in the unit, or INSTALL.md says that it belongs to the computer.
+    for option in $(sed -n 's/^Usage: //p' <<< "$help" | sed 's/\[[^]]*\]//g' | grep -oE -- '--[a-z-]+' || true); do
+        grep -qwF -- "$option" "$unit" docs/INSTALL.md || { echo "nothing says $option of $program" >&2; exit 1; }
+    done
 done
+# Who makes a socket and who looks for it name the same one.
+alone=$(grep -ohE '%t/[a-z/-]+\.sock' "$units"/*.service | sort | uniq --unique)
+[ -z "$alone" ] || { echo "only one unit knows $alone" >&2; exit 1; }
 
 "$lib/streamer/bin/streamer-server" --listen 127.0.0.1:0 --link "$home/none" --sounds "$home/none" --machine "$home/none" \
     > "$home/log" &

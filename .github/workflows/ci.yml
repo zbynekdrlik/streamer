@@ -6,10 +6,11 @@ on:
   pull_request:
     branches: [main]
 
-# A newer push to the same branch or PR takes the place of the older run. A run on main finishes.
+# A newer push to the same PR takes the place of the older run. On main each one has a group of its own and finishes:
+# every version there gets its release.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -245,18 +246,15 @@ jobs:
           archive=$(ls streamer-v*-linux-amd64.tar.zst)
           tag=${archive#streamer-}
           tag=${tag%-linux-amd64.tar.zst}
+          at=$(git ls-remote "$GITHUB_SERVER_URL/$GH_REPO" "refs/tags/$tag" | cut -f 1)
+          [ "${at:-$GITHUB_SHA}" = "$GITHUB_SHA" ] || { echo "$tag is $at: raise the version" >&2; exit 1; }
           # A run that is started again finds its own release. One that broke off left only a draft.
-          if found=$(gh release list --limit 100 --json tagName,isDraft --jq ".[] | select(.tagName == \"$tag\") | .isDraft") \
-              && [ -n "$found" ]; then
-            if [ "$found" = true ]; then
-              gh release delete "$tag" --yes
-            else
-              at=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)
-              [ "$at" = "$GITHUB_SHA" ] || { echo "$tag is the release of $at: raise the version" >&2; exit 1; }
-              echo "$tag is there already"
-              exit 0
-            fi
-          fi
+          is_draft=$(gh release list --limit 100 --json tagName,isDraft \
+            --jq ".[] | select(.tagName == \"$tag\") | .isDraft")
+          case $is_draft in
+            true) gh release delete "$tag" --yes ;;
+            false) echo "$tag is there already"; exit 0 ;;
+          esac
           gh release create "$tag" --target "$GITHUB_SHA" --title "streamer $tag" \
             --notes "How it is installed: https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/INSTALL.md" \
             "$archive" SHA256SUMS

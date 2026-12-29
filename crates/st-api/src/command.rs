@@ -85,9 +85,9 @@ pub enum ErrorCode {
     BadRequest,
     /// No source has this id.
     UnknownSource,
-    /// Only people put PRO on the air or into the preview, and only they take it away.
+    /// The client is a tool, and this would touch PRO, or a broadcast or a recording that is no test.
     PeopleOnly,
-    /// TEST never goes out while a service is broadcast.
+    /// TEST never goes out while a service is broadcast. A tool hears `PeopleOnly` then.
     InService,
     /// A fade is running and another one cannot start. A cut can.
     TransitionActive,

@@ -82,6 +82,33 @@ fn no_tool_begins_or_ends_anything_but_a_test() {
     }
 }
 
+/// Otherwise it could cut away from TEST and not end after that what it began.
+#[test]
+fn a_tool_changes_no_picture_while_its_test_runs() {
+    for (begin, end) in [(broadcast(true), broadcast(false)), (record(true), record(false))] {
+        let mut bench = Bench::new();
+        bench.ask(TOOL, &cut_to(Test)).unwrap();
+        bench.ask(TOOL, &begin).unwrap();
+        bench.deck(&preview(Pro));
+        for command in [cut_to(Post), preview(Post), take(TransitionKind::Cut)] {
+            assert_eq!(bench.ask(TOOL, &command), Err(Refused::PeopleOnly), "{begin:?} {command:?}");
+        }
+        assert_eq!(bench.both(), (Test, Pro));
+        bench.ask(TOOL, &end).unwrap();
+        bench.ask(TOOL, &cut_to(Post)).unwrap();
+    }
+}
+
+#[test]
+fn a_tool_broadcasts_nothing_while_pro_fades_away() {
+    let mut bench = Bench::new();
+    bench.deck(&cut_to(Pro)).deck(&fade_to(Test));
+    for command in [broadcast(true), record(true)] {
+        assert_eq!(bench.ask(TOOL, &command), Err(Refused::PeopleOnly), "{command:?}");
+    }
+    bench.wait(2_000).ask(TOOL, &broadcast(true)).unwrap();
+}
+
 #[test]
 fn a_tool_that_asks_for_what_is_so_already_is_not_refused() {
     let mut bench = Bench::new();
@@ -89,7 +116,12 @@ fn a_tool_that_asks_for_what_is_so_already_is_not_refused() {
     for command in [broadcast(false), record(false)] {
         assert_eq!(bench.ask(TOOL, &command).unwrap().rev, rev);
     }
-    bench.deck(&broadcast(true)).deck(&cut_to(Pro)).deck(&cut_to(Post));
+    bench.deck(&broadcast(true)).deck(&cut_to(Pro));
+    let rev = bench.state().rev;
+    for command in [broadcast(true), record(true)] {
+        assert_eq!(bench.ask(TOOL, &command).unwrap().rev, rev, "{command:?}");
+    }
+    bench.deck(&cut_to(Post));
     let end = bench.state().recording.ends_at_ms;
     assert_eq!(bench.ask(TOOL, &record(true)), Err(Refused::PeopleOnly), "it would take the end back");
     assert_eq!((end.is_some(), bench.state().recording.ends_at_ms), (true, end));

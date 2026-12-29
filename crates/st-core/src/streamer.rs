@@ -209,24 +209,27 @@ impl Streamer {
         self.setup.people.iter().any(|name| name == client)
     }
 
-    /// No tool ever selects PRO (the owner's rule for OBS, 27.9.2026), and none takes it off the air or changes a
-    /// picture that people broadcast or record. After a service PRO stays in the preview, and that does not stop a
-    /// test of the rig.
+    /// No tool ever selects PRO (the owner's rule for OBS, 27.9.2026), and none takes it off the air. While anything
+    /// is broadcast or recorded no tool changes the picture, not even in its own test: it could not end after that
+    /// what it began. After a service PRO stays in the preview, and that does not stop a test of the rig.
     fn may_cut(&self, source: SourceId, client: &str) -> Result<(), Refused> {
         if !SourceId::ALL.contains(&source) {
             return Err(Refused::UnknownSource);
         }
-        let seen = [Some(source), Some(self.switch.program), self.switch.transition.from];
         let is_running = self.air.wanted.on || self.tape.wanted.on;
-        let is_in_use = is_running && self.switch.program != SourceId::Test;
-        let is_for_people = seen.contains(&Some(SourceId::Pro)) || is_in_use;
+        let is_for_people = source == SourceId::Pro || self.is_seen(SourceId::Pro) || is_running;
         if is_for_people && !self.is_person(client) { Err(Refused::PeopleOnly) } else { Ok(()) }
     }
 
     /// A tool begins and ends only the broadcast and the recording of a test.
     fn may_run(&self, client: &str) -> Result<(), Refused> {
-        let is_test = self.switch.program == SourceId::Test;
+        let is_test = self.switch.program == SourceId::Test && !self.is_seen(SourceId::Pro);
         if is_test || self.is_person(client) { Ok(()) } else { Err(Refused::PeopleOnly) }
+    }
+
+    /// Whether it is on the air now, also when it only fades away.
+    fn is_seen(&self, source: SourceId) -> bool {
+        self.switch.program == source || self.switch.transition.from == Some(source)
     }
 
     /// TEST stays away from a service, in the preview too: one press more would send it out.

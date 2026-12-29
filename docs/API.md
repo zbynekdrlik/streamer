@@ -70,8 +70,10 @@ The settings name the clients through which people work: the Stream Deck and the
 A tool works with `test`. It gets `people_only` for everything else that would touch people's work:
 
 - when it asks for PRO, and for any cut while PRO is on the air or fades away;
-- for any cut while something else than TEST is broadcast or recorded;
-- when it begins or ends a broadcast or a recording and TEST is not on the air. Asking for what is so already is not refused.
+- for any change of the program or the preview while anything is broadcast or recorded, its own test included;
+- when it begins or ends a broadcast or a recording and TEST is not on the air, or PRO still fades away. Asking for what is so already is not refused.
+
+So a test of the rig goes: TEST on the air, broadcast and recording on, both off, then the former picture back.
 
 It may take PRO out of the preview when nothing is broadcast or recorded: after a service POST is on the air and PRO in the preview, and the rig is tested then.
 
@@ -79,7 +81,7 @@ This guards against mistakes, not against an attacker: there is no password in t
 
 ### TEST
 
-TEST is refused (`in_service`) while something else than TEST is broadcast, in the preview too. A test of the rig puts TEST on the air first and begins its broadcast then.
+TEST is refused (`in_service`) while something else than TEST is broadcast, in the preview too. A tool gets `people_only` then.
 
 ### Recording
 

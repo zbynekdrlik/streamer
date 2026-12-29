@@ -127,6 +127,19 @@ fn a_disk_that_fails_is_told_and_tried_again() {
     assert_eq!(read(&path), Remembered::Wanted(service(2)));
 }
 
+/// systemd starts streamer again only when it has ended.
+#[test]
+fn a_disk_that_fails_does_not_hold_up_the_end() {
+    let (folder, path) = folder();
+    fs::write(folder.path().join("state"), "a file where the folder should be").unwrap();
+    let (mut memory, _) = Memory::open(path).unwrap();
+    memory.keep(service(1), at(0));
+    until("told", || memory.is_behind(at(0)));
+    let began = Instant::now();
+    drop(memory);
+    assert!(began.elapsed() < Duration::from_secs(1), "{:?}", began.elapsed());
+}
+
 /// Opening the pipe waits until somebody reads it, as a disk that hangs.
 #[test]
 fn a_disk_that_hangs_holds_up_nobody() {

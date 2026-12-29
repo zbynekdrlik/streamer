@@ -1,5 +1,5 @@
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use recording_file::{Begun, Folder, Room};
@@ -28,28 +28,34 @@ impl Disk for Folder {
 
 /// A disk on which something stays free, because others need it too.
 pub struct Space<D> {
-    disk: Arc<D>,
+    disk: D,
     /// So many bytes.
     kept: u64,
-    room: Room,
+    room: Mutex<Room>,
 }
 
 impl<D: Disk> Space<D> {
     pub fn new(disk: D, kept: u64) -> Self {
-        Self { disk: Arc::new(disk), kept, room: Room::default() }
+        Self { disk, kept, room: Mutex::default() }
     }
 
     /// Begins a file without waiting for it.
-    pub fn begin(&mut self) -> Result<Coming, Error> {
-        self.check()?;
+    pub fn begin(self: &Arc<Self>) -> io::Result<Coming> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        Ok(Coming::new(Arc::clone(&self.disk), now.as_nanos() as i64)?)
+        let (start_ns, space) = (now.as_nanos() as i64, Arc::clone(self));
+        Coming::new(start_ns, move || {
+            space.check()?;
+            Ok(space.disk.begin(start_ns)?)
+        })
     }
 
-    /// Whether a recording may go on.
-    pub fn check(&mut self) -> Result<(), Error> {
-        self.room = self.room.then(self.disk.left()?, self.kept);
-        match self.room {
+    /// Whether a recording may go on. While one is written this waits for no disk of this computer: what it needs is in
+    /// the memory then.
+    pub fn check(&self) -> Result<(), Error> {
+        let left = self.disk.left()?;
+        let mut room = self.room.lock().unwrap_or_else(PoisonError::into_inner);
+        *room = room.then(left, self.kept);
+        match *room {
             Room::Full(left) => Err(Error::Full(left)),
             Room::Away | Room::Free(_) => Ok(()),
         }

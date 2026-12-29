@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -18,7 +19,7 @@ const EARLY: usize = 100;
 
 /// Writes what the engine says into files.
 pub struct Writer<D> {
-    space: Space<D>,
+    space: Arc<Space<D>>,
     /// The width and the height of the pictures.
     size: (u32, u32),
     recording: Option<Recording>,
@@ -40,7 +41,7 @@ struct Recording {
 impl<D: Disk> Writer<D> {
     /// So many bytes stay free on the disk.
     pub fn new(disk: D, kept: u64, size: (u32, u32)) -> Self {
-        Self { space: Space::new(disk, kept), size, recording: None, ending: Vec::new() }
+        Self { space: Arc::new(Space::new(disk, kept)), size, recording: None, ending: Vec::new() }
     }
 
     /// Does what the engine says, and gives what it has to know of the recording. It waits for the disk only when that has
@@ -82,8 +83,8 @@ impl<D: Disk> Writer<D> {
         let recording = self.recording.as_mut()?;
         let run = recording.run;
         let written = match recording.file {
-            Some(_) => recording.go_on(&packet, &mut self.space),
-            None => recording.begin(packet, &mut self.space, self.size, now).map(|()| None),
+            Some(_) => recording.go_on(&packet, &self.space),
+            None => recording.begin(packet, &self.space, self.size, now).map(|()| None),
         };
         let file = match written {
             Ok(None) => return None,
@@ -114,7 +115,7 @@ impl Recording {
     fn begin<D: Disk>(
         &mut self,
         packet: Packet,
-        space: &mut Space<D>,
+        space: &Arc<Space<D>>,
         size: (u32, u32),
         now: Instant,
     ) -> Result<(), Error> {
@@ -135,12 +136,12 @@ impl Recording {
     }
 
     /// Gives the name of the file once there is one.
-    fn go_on(&mut self, packet: &Packet, space: &mut Space<impl Disk>) -> Result<Option<String>, Error> {
+    fn go_on(&mut self, packet: &Packet, space: &Space<impl Disk>) -> Result<Option<String>, Error> {
         let Some(file) = &mut self.file else { return Ok(None) };
-        if matches!(packet, Packet::Picture(_)) {
+        let name = file.begun()?;
+        if file.is_begun() && matches!(packet, Packet::Picture(_)) {
             space.check()?;
         }
-        let name = file.begun()?;
         file.put(packet)?;
         Ok(name)
     }

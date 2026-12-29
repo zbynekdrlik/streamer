@@ -1,14 +1,12 @@
 use std::cell::OnceCell;
 use std::io;
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::thread;
 
 use recording_file::{Begun, Target};
-
 use tracing::info;
 
-use crate::space::Disk;
+use crate::Error;
 
 /// A file that a thread of its own begins, because the disk can stand just then.
 pub struct Coming {
@@ -16,14 +14,18 @@ pub struct Coming {
     /// Takes at once what is written.
     pub file: Begun,
     /// Its name.
-    pub begins: Receiver<io::Result<String>>,
+    pub begins: Receiver<Result<String, Error>>,
 }
 
 impl Coming {
-    pub fn new(disk: Arc<impl Disk>, start_ns: i64) -> io::Result<Self> {
+    /// `begin` gives the file and its name.
+    pub fn new(
+        start_ns: i64,
+        begin: impl FnOnce() -> Result<(Begun, String), Error> + Send + 'static,
+    ) -> io::Result<Self> {
         let ((tell, begins), (give, comes)) = (channel(), channel());
         // Nobody may be there any more who wants to know.
-        thread::Builder::new().name("begin".into()).spawn(move || match disk.begin(start_ns) {
+        thread::Builder::new().name("begin".into()).spawn(move || match begin() {
             Ok((file, name)) => {
                 info!("{name} begins");
                 let _ = give.send(file);

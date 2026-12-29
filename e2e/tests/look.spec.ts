@@ -11,11 +11,13 @@ async function fits(page: Page) {
   expect(wide).toBeLessThanOrEqual(window);
 }
 
-/** The first notice can be read whole, also with the longest words that streamer has for one. */
+/** The longest words that streamer has for a notice. */
+const LONGEST = 'Na disk sa nedá zapisovať, po reštarte by streamer nepokračoval s tým, čo platí teraz';
+
+/** The first notice can be read whole, also with the longest words. */
 async function isRead(page: Page) {
   const text = page.getByRole('alert').first().locator('span').first();
-  const long = 'Na disk sa nedá zapisovať, po reštarte by streamer nepokračoval s tým, čo platí teraz';
-  for (const words of [undefined, long]) {
+  for (const words of [undefined, LONGEST]) {
     const { isWhole, isSeen } = await text.evaluate((it: HTMLElement, words) => {
       if (words) it.textContent = words;
       const ends = [...it.getClientRects()].flatMap(({ left, right, top, bottom }) => [
@@ -39,6 +41,8 @@ async function isRead(page: Page) {
 for (const [how, screen] of [
   ['as it is held', undefined],
   ['held sideways', { width: 734, height: 340 }],
+  ['on a low phone held sideways', { width: 756, height: 308 }],
+  ['on a small phone held sideways', { width: 568, height: 320 }],
 ] as const) {
   test(`the keys fit on the screen and a notice can be read, ${how}`, async ({ page, streamer }) => {
     if (screen) await page.setViewportSize(screen);
@@ -52,6 +56,17 @@ for (const [how, screen] of [
     await fits(page);
   });
 }
+
+test('a long notice does not move the keys of a tablet', async ({ page, streamer }) => {
+  await page.setViewportSize({ width: 1024, height: 698 });
+  await fits(page);
+  const cut = page.getByRole('button', { name: /^Strih$/ });
+  const before = await cut.boundingBox();
+  await streamer.signal('post', 'lost');
+  await page.getByRole('alert').first().locator('span').first().evaluate((it, words) => (it.textContent = words), LONGEST);
+  await fits(page);
+  expect(await cut.boundingBox()).toEqual(before);
+});
 
 test('both levels are seen, and they fall when it is silent', async ({ page, streamer }) => {
   const [preview, program] = ['Náhľad', 'Program'].map((name) => page.getByRole('region', { name }));

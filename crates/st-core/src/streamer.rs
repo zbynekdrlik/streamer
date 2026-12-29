@@ -25,21 +25,27 @@ pub struct Setup {
 
 /// What is wanted now. Kept on the disk, so that after a restart in the middle of a service all goes on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct Wanted {
     pub program: SourceId,
     pub preview: SourceId,
+    #[serde(default)]
     pub broadcast: WantedBroadcast,
+    #[serde(default)]
     pub recording: WantedRecording,
+    /// What was wanted before could not be read, and no person has done anything since. Then what is on the air is
+    /// not what somebody wants.
+    #[serde(default)]
+    pub is_forgotten: bool,
 }
 
 impl Default for Wanted {
     fn default() -> Self {
         Self {
             program: SourceId::Pre,
-            preview: SourceId::Pro,
+            preview: SourceId::Post,
             broadcast: WantedBroadcast::default(),
             recording: WantedRecording::default(),
+            is_forgotten: false,
         }
     }
 }
@@ -59,6 +65,8 @@ pub enum News {
         run: u64,
         file: Option<String>,
     },
+    /// Whether what is wanted gets to the disk.
+    Kept(bool),
 }
 
 /// A command was done.
@@ -78,6 +86,8 @@ pub struct Streamer {
     air: Air,
     tape: Tape,
     signals: BTreeMap<SourceId, Signal>,
+    is_forgotten: bool,
+    is_kept: bool,
     /// As the clients know it.
     state: State,
 }
@@ -86,6 +96,8 @@ impl Streamer {
     /// Goes on with what was wanted. What cannot be is replaced by what a new streamer begins with.
     pub fn new(mut setup: Setup, wanted: Wanted, now: Now) -> Self {
         setup.fade_ms = setup.fade_ms.min(MAX_FADE_MS);
+        // A client that does not say its name is not a person.
+        setup.people.retain(|name| !name.trim().is_empty());
         let usual = Wanted::default();
         let is_known = |source| SourceId::ALL.contains(&source);
         let is_whole =
@@ -100,8 +112,10 @@ impl Streamer {
         tape.step(now);
         let signals = SourceId::ALL.map(|source| (source, Signal::Off)).into();
         let mut state = show(&setup, &switch, &air, &tape, &signals);
+        let is_forgotten = wanted.is_forgotten || !is_whole;
+        state.alerts = alerts(&state, Faults { is_forgotten, ..Faults::default() });
         state.at_ms = now.wall_ms;
-        Self { setup, now, switch, air, tape, signals, state }
+        Self { setup, now, switch, air, tape, signals, is_forgotten, is_kept: true, state }
     }
 
     pub fn state(&self) -> &State {
@@ -114,6 +128,7 @@ impl Streamer {
             preview: self.switch.preview,
             broadcast: self.air.wanted.clone(),
             recording: self.tape.wanted.clone(),
+            is_forgotten: self.is_forgotten,
         }
     }
 
@@ -132,6 +147,7 @@ impl Streamer {
             }
             News::Connected { run, is_connected } => self.air.set_connected(run, is_connected),
             News::Recorded { run, file } => self.tape.set_file(run, file),
+            News::Kept(is_kept) => self.is_kept = is_kept,
         }
         self.commit()
     }
@@ -143,6 +159,7 @@ impl Streamer {
         let done = self.work(command, client);
         if done.is_ok() {
             self.follow(before);
+            self.is_forgotten &= !self.is_person(client);
         }
         // Time has gone on also when the command was refused.
         self.commit();
@@ -264,6 +281,9 @@ impl Streamer {
     /// Gives the state its next number when anything in it is different.
     fn commit(&mut self) -> bool {
         let mut new = show(&self.setup, &self.switch, &self.air, &self.tape, &self.signals);
+        let is_down = self.air.is_down();
+        let faults = Faults { is_down, is_forgotten: self.is_forgotten, is_unkept: !self.is_kept };
+        new.alerts = alerts(&new, faults);
         (new.rev, new.at_ms) = (self.state.rev, self.state.at_ms);
         if new == self.state {
             return false;
@@ -282,7 +302,7 @@ fn show(
     signals: &BTreeMap<SourceId, Signal>,
 ) -> State {
     let sources = signals.iter().map(|(&id, &signal)| Source { id, name: id.name().into(), signal });
-    let mut state = State {
+    State {
         api: API_VERSION,
         version: setup.version.clone(),
         box_name: setup.box_name.clone(),
@@ -296,13 +316,23 @@ fn show(
         broadcast: air.state(),
         recording: tape.state(),
         alerts: Vec::new(),
-    };
-    state.alerts = alerts(&state, air.is_down());
-    state
+    }
 }
 
-fn alerts(state: &State, is_down: bool) -> Vec<Alert> {
+/// What is wrong and is not seen in the state itself.
+#[derive(Clone, Copy, Debug, Default)]
+struct Faults {
+    is_down: bool,
+    is_forgotten: bool,
+    is_unkept: bool,
+}
+
+fn alerts(state: &State, faults: Faults) -> Vec<Alert> {
     let mut alerts = Vec::new();
+    if faults.is_forgotten {
+        let text = "Streamer nevie, čo išlo von pred reštartom. Skontroluj, čo sa vysiela".into();
+        alerts.push(Alert { code: AlertCode::Forgotten, source: None, text });
+    }
     for (source, place) in [(state.program, "vysiela sa"), (state.preview, "je v náhľade")] {
         let is_missing = |s: &Source| s.id == source && s.signal != Signal::Ok;
         if state.sources.iter().any(is_missing) {
@@ -310,13 +340,17 @@ fn alerts(state: &State, is_down: bool) -> Vec<Alert> {
             alerts.push(Alert { code: AlertCode::NoPicture, source: Some(source), text });
         }
     }
-    if is_down {
+    if faults.is_down {
         let text = "Vysielanie nejde von, streamer sa pripája znova".into();
         alerts.push(Alert { code: AlertCode::BroadcastDown, source: None, text });
     }
     if state.recording.state == Writing::Failed {
         let text = "Nahrávanie nejde, streamer to skúša znova".into();
         alerts.push(Alert { code: AlertCode::RecordingFailed, source: None, text });
+    }
+    if faults.is_unkept {
+        let text = "Na disk sa nedá zapisovať, po reštarte by streamer nepokračoval tam, kde je".into();
+        alerts.push(Alert { code: AlertCode::NotKept, source: None, text });
     }
     alerts
 }

@@ -9,6 +9,8 @@ unsound = "all"
 
 [licenses]
 allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
+# matchit finds the address of a request for axum. The licence only asks for its text beside a program that is given away.
+exceptions = [{ crate = "matchit", allow = ["MIT", "BSD-3-Clause"] }]
 confidence-threshold = 0.9
 
 [licenses.private]
@@ -22,3 +24,5 @@ wildcards = "allow"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+# Our own shared parts have releases there and nowhere else.
+allow-git = ["https://github.com/zbynekdrlik/wstack"]

@@ -1,8 +1,8 @@
-use st_api::SourceId::{Post, Pre, Pro};
+use st_api::SourceId::{Post, Pre, Pro, Test};
 use st_api::{AlertCode, Signal, SourceId};
 use st_core::{News, Now, Setup, Streamer, Wanted};
 
-use crate::{Bench, broadcast, cut_to, record, setup};
+use crate::{Bench, TOOL, broadcast, cut_to, preview, record, setup};
 
 fn alerts(bench: &Bench) -> Vec<(AlertCode, Option<SourceId>)> {
     bench.state().alerts.iter().map(|alert| (alert.code, alert.source)).collect()
@@ -62,4 +62,30 @@ fn a_new_streamer_has_heard_of_no_picture() {
     let sources: Vec<_> = state.sources.iter().map(|s| (s.name.as_str(), s.signal)).collect();
     assert_eq!(sources, ["PRE", "PRO", "POST", "TEST"].map(|name| (name, Signal::Off)));
     assert_eq!(state.alerts.len(), 2);
+}
+
+/// The file of what was wanted is damaged. PRE is on the air then, and nobody has asked for it.
+#[test]
+fn a_streamer_that_forgot_says_so_until_a_person_does_something() {
+    let mut bench = Bench::with(Wanted { is_forgotten: true, ..Wanted::default() });
+    let forgotten = [(AlertCode::Forgotten, None)];
+    assert_eq!(alerts(&bench), forgotten);
+    bench.ask(TOOL, &preview(Test)).unwrap();
+    assert_eq!(alerts(&bench), forgotten, "a tool does not know it either");
+    assert!(bench.ask("page", &preview(SourceId::Unknown)).is_err());
+    assert_eq!(alerts(&bench), forgotten, "nothing was done");
+    bench.deck(&preview(Pro));
+    assert_eq!(alerts(&bench), []);
+}
+
+#[test]
+fn what_does_not_get_to_the_disk_is_told() {
+    let mut bench = Bench::new();
+    let rev = bench.state().rev;
+    bench.hear(News::Kept(true));
+    assert_eq!((alerts(&bench).as_slice(), bench.state().rev), ([].as_slice(), rev));
+    bench.hear(News::Kept(false)).hear(News::Kept(false));
+    assert_eq!((alerts(&bench), bench.state().rev), (vec![(AlertCode::NotKept, None)], rev + 1));
+    bench.hear(News::Kept(true));
+    assert_eq!(alerts(&bench), []);
 }

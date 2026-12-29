@@ -1,0 +1,114 @@
+use std::mem::take;
+
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use st_api::{Signal, SourceId};
+use st_core::{News, Now, Wanted};
+
+/// How long restreamer takes to accept a broadcast, in ms.
+const GREETING_MS: u64 = 300;
+
+/// What a test makes happen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pretended {
+    Signal(SourceId, Signal),
+    /// Whether restreamer takes a broadcast.
+    Restreamer(bool),
+    /// Whether a recording can be written.
+    Disk(bool),
+}
+
+/// What is around streamer: the pictures, restreamer and the disk. All is well until a test says something else.
+#[derive(Clone, Debug)]
+pub struct World {
+    /// What streamer has not heard yet.
+    signals: Vec<(SourceId, Signal)>,
+    is_restreamer_up: bool,
+    is_disk_well: bool,
+    broadcast: Option<Broadcast>,
+    recording: Option<Recording>,
+    zone: TimeZone,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Broadcast {
+    run: u64,
+    /// Since when restreamer could take it.
+    since_ms: u64,
+    is_connected: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Recording {
+    run: u64,
+    is_written: bool,
+}
+
+impl World {
+    /// `zone` is for the names of the files.
+    pub fn new(zone: TimeZone) -> Self {
+        Self {
+            signals: SourceId::ALL.map(|source| (source, Signal::Ok)).into(),
+            is_restreamer_up: true,
+            is_disk_well: true,
+            broadcast: None,
+            recording: None,
+            zone,
+        }
+    }
+
+    pub fn pretend(&mut self, pretended: Pretended) {
+        match pretended {
+            Pretended::Signal(source, signal) => self.signals.push((source, signal)),
+            Pretended::Restreamer(is_up) => self.is_restreamer_up = is_up,
+            Pretended::Disk(is_well) => self.is_disk_well = is_well,
+        }
+    }
+
+    /// Does what is wanted now, and gives what streamer hears of it. To be asked again and again.
+    pub fn follow(&mut self, wanted: &Wanted, now: Now) -> Vec<News> {
+        let signals = take(&mut self.signals).into_iter();
+        let mut news: Vec<_> = signals.map(|(source, signal)| News::Signal(source, signal)).collect();
+        news.extend(self.broadcast(wanted, now.run_ms));
+        news.extend(self.record(wanted, now.wall_ms));
+        news
+    }
+
+    fn broadcast(&mut self, wanted: &Wanted, now_ms: u64) -> Option<News> {
+        let run = wanted.broadcast.run;
+        if !wanted.broadcast.on {
+            self.broadcast = None;
+            return None;
+        }
+        let new = Broadcast { run, since_ms: now_ms, is_connected: false };
+        let mut air = self.broadcast.filter(|air| air.run == run).unwrap_or(new);
+        if !self.is_restreamer_up {
+            air.since_ms = now_ms;
+        }
+        let is_connected = self.is_restreamer_up && now_ms >= air.since_ms + GREETING_MS;
+        let is_news = is_connected != air.is_connected;
+        air.is_connected = is_connected;
+        self.broadcast = Some(air);
+        is_news.then_some(News::Connected { run, is_connected })
+    }
+
+    fn record(&mut self, wanted: &Wanted, now_ms: u64) -> Option<News> {
+        let run = wanted.recording.run;
+        if !wanted.recording.on {
+            self.recording = None;
+            return None;
+        }
+        let is_written = self.is_disk_well;
+        let is_news = self.recording.is_none_or(|tape| tape.run != run || tape.is_written != is_written);
+        self.recording = Some(Recording { run, is_written });
+        let file = is_written.then(|| self.file(now_ms));
+        is_news.then_some(News::Recorded { run, file })
+    }
+
+    /// After a fault of the disk the recording goes on in a new file, so its name is the time when it begins.
+    fn file(&self, now_ms: u64) -> String {
+        let time = i64::try_from(now_ms).ok().and_then(|ms| Timestamp::from_millisecond(ms).ok());
+        let time = time.unwrap_or_default().to_zoned(self.zone.clone());
+        time.strftime("%Y-%m-%d %H-%M-%S.mkv").to_string()
+    }
+}

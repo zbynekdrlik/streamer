@@ -193,6 +193,10 @@ pub enum AlertCode {
     BroadcastDown,
     /// It is to be recorded and nothing is written.
     RecordingFailed,
+    /// What was wanted before the start is not known. A person has to look what is on the air.
+    Forgotten,
+    /// What is wanted now does not get to the disk, and a restart would not go on with it.
+    NotKept,
     /// Something a newer streamer knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]

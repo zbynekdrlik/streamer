@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use st_api::{
     AlertCode, Command, ErrorCode, OnAir, Signal, SourceId, State, Switch, TransitionKind, Warning, Writing,
 };
+use wstack_state::{ClientMessage, Code, ServerMessage};
 
 const API: &str = include_str!("../../../../docs/API.md");
 
@@ -32,17 +33,35 @@ fn the_commands_are_as_the_document_shows_them() {
 }
 
 #[test]
-fn every_refusal_of_a_command_is_in_the_document() {
+fn the_messages_are_as_the_document_shows_them() {
+    for shown in example("client").as_array().unwrap() {
+        let message: ClientMessage<Command> = serde_json::from_value(shown.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&message).unwrap(), *shown);
+    }
+    for shown in example("server").as_array().unwrap() {
+        let message: ServerMessage<State, ErrorCode, Warning> =
+            serde_json::from_value(shown.clone()).unwrap();
+        assert_ne!(message, ServerMessage::Unknown, "{shown}");
+        assert_eq!(serde_json::to_value(&message).unwrap(), *shown);
+    }
+}
+
+#[test]
+fn every_refusal_is_in_the_document() {
     let codes = [
         ErrorCode::BadRequest,
         ErrorCode::UnknownSource,
         ErrorCode::PeopleOnly,
         ErrorCode::InService,
         ErrorCode::TransitionActive,
+        ErrorCode::ForeignPage,
+        ErrorCode::NotFound,
+        ErrorCode::NotSupported,
+        ErrorCode::Unavailable,
     ];
     for code in codes {
         let word = serde_json::to_value(code).unwrap();
-        let row = format!("| `{}` |", word.as_str().unwrap());
+        let row = format!("| `{}` | {} |", word.as_str().unwrap(), code.status());
         assert!(API.contains(&row), "{row}");
     }
 }

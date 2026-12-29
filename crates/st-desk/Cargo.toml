@@ -1,0 +1,21 @@
+[package]
+name = "st-desk"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+st-api.workspace = true
+st-core.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+wstack-state = { workspace = true, features = ["link"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

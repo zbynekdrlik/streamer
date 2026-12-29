@@ -4,9 +4,11 @@
 //! `Unknown`, and a field added later needs `#[serde(default)]`.
 
 mod command;
+mod door;
 mod state;
 
 pub use command::*;
+pub use door::*;
 pub use state::*;
 
 /// The version of the API. It only changes when an old client would break.

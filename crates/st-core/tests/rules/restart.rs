@@ -1,5 +1,5 @@
 use st_api::SourceId::{Post, Pre, Pro, Unknown};
-use st_api::{MAX_FADE_MS, OnAir};
+use st_api::{AlertCode, MAX_FADE_MS, OnAir};
 use st_core::{Setup, Streamer, Wanted};
 
 use crate::{Bench, DECK, broadcast, cut_to, fade_to, record, setup};
@@ -60,15 +60,27 @@ fn off_by_hand_stays_off_over_a_restart() {
     assert!(!again.wait(1_000).state().recording.on);
 }
 
+/// PRO is only where a person has put it.
+#[test]
+fn the_first_start_has_pro_nowhere() {
+    assert_eq!(Bench::with(Wanted::default()).both(), (Pre, Post));
+}
+
 #[test]
 fn a_file_that_makes_no_sense_gives_the_usual_start() {
     let of = |program, preview| Wanted { program, preview, ..Wanted::default() };
     for wanted in [of(Pro, Pro), of(Unknown, Pre), of(Pre, Unknown)] {
-        assert_eq!(Bench::with(wanted.clone()).both(), (Pre, Pro), "{wanted:?}");
+        let bench = Bench::with(wanted.clone());
+        assert_eq!(bench.both(), (Pre, Post), "{wanted:?}");
+        assert!(bench.state().alerts.iter().any(|a| a.code == AlertCode::Forgotten), "{wanted:?}");
     }
     let short = r#"{"program":"post","preview":"pre","broadcast":{"on":true}}"#;
     let bench = Bench::with(serde_json::from_str(short).unwrap());
     assert_eq!((bench.both(), bench.state().broadcast.on), ((Post, Pre), true));
+    assert_eq!(bench.state().alerts, []);
+    for text in ["{}", r#"{"program":"post"}"#, r#"{"preview":"post"}"#] {
+        assert!(serde_json::from_str::<Wanted>(text).is_err(), "it does not say what was on: {text}");
+    }
 }
 
 /// A wrong number in the settings must not make every fade fail.

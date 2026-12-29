@@ -10,7 +10,7 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use tokio::time::sleep;
-use tracing::{info, warn};
+use tracing::{error, info, warn};
 
 use crate::space::Disk;
 use crate::writer::Writer;
@@ -27,22 +27,35 @@ pub async fn run<D: Disk>(socket: &Path, mut writer: Writer<D>, ends: impl Futur
     loop {
         let engine = tokio::select! {
             engine = connected(socket) => engine,
-            () = &mut ends => break,
+            () = &mut ends => return writer.close(),
         };
         info!("the engine is there");
-        let (from, to) = engine.into_split();
+        let (from, mut to) = engine.into_split();
         let (note, notes) = unbounded_channel();
         let room = writer.room();
         let why = tokio::select! {
             why = listen(from, &mut writer, &note) => why,
-            why = tell(to, notes, &mut finished) => why,
+            why = tell(&mut to, notes, &mut finished) => why,
             never = look(room, &note) => match never {},
-            () = &mut ends => break,
+            () = &mut ends => return close(writer, to, finished).await,
         };
         warn!("the engine is gone: {why}");
         writer.end();
     }
-    writer.close();
+}
+
+/// Ends the last file, and the engine still hears where it is.
+async fn close(writer: Writer<impl Disk>, mut to: OwnedWriteHalf, mut finished: UnboundedReceiver<Answer>) {
+    // This waits for the disk.
+    if let Err(e) = thread::Builder::new().name("close".into()).spawn(move || writer.close()) {
+        error!("nobody ends the files: {e}");
+    }
+    // Nothing comes any more when all of it is on the disk.
+    while let Some(answer) = finished.recv().await {
+        if let Err(e) = say(&mut to, &answer).await {
+            warn!("the engine does not hear of the last file: {e}");
+        }
+    }
 }
 
 /// Until the engine is gone. Gives why.
@@ -66,7 +79,7 @@ async fn listen(
 
 /// The same.
 async fn tell(
-    mut to: OwnedWriteHalf,
+    to: &mut OwnedWriteHalf,
     mut notes: UnboundedReceiver<Answer>,
     finished: &mut UnboundedReceiver<Answer>,
 ) -> String {
@@ -76,7 +89,7 @@ async fn tell(
             Some(answer) = finished.recv() => answer,
             else => return "nobody has anything to say".into(),
         };
-        if let Err(e) = say(&mut to, &answer).await {
+        if let Err(e) = say(to, &answer).await {
             return e.to_string();
         }
     }

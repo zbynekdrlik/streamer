@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -26,8 +26,26 @@ pub struct Writer<D> {
     recording: Option<Recording>,
     /// Files that are not on the disk yet as a whole.
     ending: Vec<JoinHandle<()>>,
-    /// Who wants to know of each file that is complete.
-    finished: Option<UnboundedSender<Answer>>,
+    /// How many files have ended.
+    ended: u64,
+    finished: Option<Arc<Finished>>,
+}
+
+/// Who wants to know of the last file that is complete.
+struct Finished {
+    tell: UnboundedSender<Answer>,
+    /// Which one was told: the end of a long one can come after that of the next.
+    last: Mutex<u64>,
+}
+
+impl Finished {
+    fn tell(&self, number: u64, path: String) {
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        let newest = number.max(*last);
+        if std::mem::replace(&mut *last, newest) != newest {
+            let _ = self.tell.send(Answer::Finished(path));
+        }
+    }
 }
 
 struct Recording {
@@ -49,14 +67,16 @@ impl<D: Disk> Writer<D> {
             size,
             recording: None,
             ending: Vec::new(),
+            ended: 0,
             finished: None,
         }
     }
 
-    /// What is said from now on of each file that is complete. It comes from the threads that wait for the disk.
+    /// The last file that is complete, from now on, and nothing more once this is closed. It comes from the threads that
+    /// wait for the disk.
     pub fn finished(&mut self) -> UnboundedReceiver<Answer> {
         let (tell, told) = unbounded_channel();
-        self.finished = Some(tell);
+        self.finished = Some(Arc::new(Finished { tell, last: Mutex::default() }));
         told
     }
 
@@ -125,9 +145,10 @@ impl<D: Disk> Writer<D> {
 
     fn finish(&mut self, file: File) {
         self.ending.retain(|ending| !ending.is_finished());
-        let (space, finished) = (Arc::clone(&self.space), self.finished.clone());
+        self.ended += 1;
+        let (space, finished, number) = (Arc::clone(&self.space), self.finished.clone(), self.ended);
         let tell = move |name: &str| match (space.path(name), finished) {
-            (Ok(path), Some(finished)) => drop(finished.send(Answer::Finished(path))),
+            (Ok(path), Some(finished)) => finished.tell(number, path),
             (Err(e), _) => error!("nobody knows where {name} is: {e}"),
             (_, None) => {}
         };

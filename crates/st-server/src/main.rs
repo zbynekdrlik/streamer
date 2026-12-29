@@ -32,8 +32,8 @@ struct Args {
     #[arg(long, default_value = "/etc/mediabox/machine.json")]
     machine: PathBuf,
     /// The public name of the page. It is served there over HTTPS too: a browser on another computer plays the live
-    /// picture and the sound only then.
-    #[arg(long, requires_all = ["token", "certificate"])]
+    /// picture and the sound only then. Without a name behind it the page is served as without this, and that is told.
+    #[arg(long, requires_all = ["token", "certificate"], num_args = 0..=1, default_missing_value = "")]
     site: Option<String>,
     /// The address to listen at for the public name.
     #[arg(long, default_value = "0.0.0.0:443")]

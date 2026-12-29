@@ -43,12 +43,13 @@ Nothing here knows OBS. That one is stopped before the other starts, and that ne
 - **`~/.config/streamer/pages.env`**, needed. `OPTIONS=--pre ADDRESS --post ADDRESS`, the pages of Presenter. A `%` in an address is written as it is.
 - **`~/.config/streamer/server.env`**, when others open the page: `OPTIONS=--site NAME`, its public name. A browser on another computer plays the live picture and the sound only on `https://`. It takes:
   - `~/.config/streamer/cloudflare.token`, readable only by this user, the token with which the certificate is got and renewed. Its first line is read at each attempt, so a new one needs no restart;
-  - the port 443 for programs of a user: `net.ipv4.ip_unprivileged_port_start=443` in `/etc/sysctl.d`. Nothing else may have it;
+  - the port 443, which nothing else on the computer has;
   - the name itself in the network of the house and at Cloudflare, behind its login.
 
   Without all this the page is only at `http://ADDRESS:8785`, and there always. What is missing is in `problems` of the status.
 - **`~/.config/streamer/tray.env`**, when others open the page at another address than this computer: `OPTIONS=--url https://…`. The icon opens and copies it.
 - **`/run/vstack/share`**, the folder in which programs give pictures to each other on the graphics card. It has to be there after each boot and belong to the user of streamer, so it is made by `tmpfiles.d`. Without it the page has no picture; the broadcast goes on.
+- **The ports from 319 on for programs of a user:** `net.ipv4.ip_unprivileged_port_start = 319` in `/etc/sysctl.d`, as mediabox sets it where OBS takes its sound from Dante. The Dante device of the engine follows Dante's clock on 319, and without it runs on the clock of the computer. The page needs 443 under its public name. A higher value there would take the clock away.
 - **`dleg.slice`.** The engine runs in it, because the network of Dante takes nothing from outside of it (dstack, `docs/two-networks.md`).
 - **`/etc/mediabox/machine.json`** says which machine it is. Without it the status says so.
 - **The cores.** Nothing here chooses any. A computer that keeps some for others says so in a drop-in (`CPUAffinity=`).

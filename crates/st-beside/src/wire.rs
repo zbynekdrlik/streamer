@@ -58,7 +58,26 @@ pub async fn hear<T: Said>(from: &mut (impl AsyncRead + Unpin)) -> Result<Option
 
 #[cfg(test)]
 mod tests {
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    use tokio::io::ReadBuf;
+
     use super::*;
+
+    /// A connection that broke.
+    struct Broken;
+
+    impl AsyncRead for Broken {
+        fn poll_read(self: Pin<&mut Self>, _: &mut Context, _: &mut ReadBuf) -> Poll<Result<()>> {
+            Poll::Ready(Err(ErrorKind::ConnectionReset.into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn whoever_breaks_off_did_not_hang_up() {
+        assert_eq!(hear::<Word>(&mut Broken).await.unwrap_err().kind(), ErrorKind::ConnectionReset);
+    }
 
     /// Its kind and what follows.
     #[derive(Debug, PartialEq, Eq)]

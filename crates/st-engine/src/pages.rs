@@ -277,6 +277,49 @@ mod tests {
     }
 
     #[test]
+    fn it_holds_no_more_than_it_says() {
+        let (pages, picture) = (Pages::new(893), Arc::new(()));
+        for n in 0..3 * WAIT as u64 {
+            for page in [Page::Pre, Page::Post] {
+                let message = Message::Picture { page, at_ns: made(n), planes: Vec::new() };
+                pages.hear(Some(message), |_| Ok::<_, String>(Arc::clone(&picture)));
+            }
+        }
+        assert_eq!(Arc::strong_count(&picture) - 1, Pages::<Arc<()>>::HOLDS);
+    }
+
+    /// A page that is always wrong would fill the log.
+    #[test]
+    fn a_wrong_picture_is_told_once() {
+        let log = Arc::<Mutex<Vec<u8>>>::default();
+        let to = Arc::clone(&log);
+        let subscriber = tracing_subscriber::fmt().with_writer(move || Log(Arc::clone(&to))).finish();
+        let told =
+            || String::from_utf8(log.lock().unwrap().clone()).unwrap().matches("cannot be used").count();
+        tracing::subscriber::with_default(subscriber, || {
+            let pages = Pages::new(893);
+            let wrong = |at_ns| Message::Picture { page: Page::Pre, at_ns, planes: Vec::new() };
+            (0..3).for_each(|at_ns| says(&pages, Some(wrong(at_ns))));
+            assert_eq!(told(), 1);
+            draws(&pages, Page::Pre, 3, 1);
+            says(&pages, Some(wrong(4)));
+            assert_eq!(told(), 2, "there was a right one between them");
+        });
+    }
+
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
     fn a_picture_that_cannot_be_used_is_left_out() {
         let pages = Pages::new(893);
         draws(&pages, Page::Pre, 0, 1);

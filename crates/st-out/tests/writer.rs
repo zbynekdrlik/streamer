@@ -4,8 +4,8 @@ mod common;
 
 use std::io::{self, Error, ErrorKind};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread::sleep;
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
 use common::{Played, SIZE, assert_shows, files, read};
@@ -52,6 +52,33 @@ fn a_recording_is_one_file_with_all_of_it() {
     assert!(read.sound[0] < 22 && read.sound.len() >= 138, "{read:?}");
 }
 
+/// The engine gives the sound of some slots before their pictures, and also when no picture comes at all.
+#[test]
+fn sound_that_comes_first_is_in_the_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut writer, now) = (Writer::new(Folder::new(folder.path()), 0, SIZE), Instant::now());
+    let mut played = Played::new();
+    writer.hear(begin(&played, 1), now);
+    let is_sound = |packet: &Packet| matches!(packet, Packet::Sound(_));
+    let lonely = played.slots(200, 200).into_iter().filter(is_sound).collect();
+    assert!(write(&mut writer, lonely, now).is_empty());
+    let (sound, pictures): (Vec<_>, Vec<_>) = played.slots(20, 20).into_iter().partition(is_sound);
+    let pieces = sound.len();
+    assert!(write(&mut writer, sound, now).is_empty());
+    assert_eq!(write(&mut writer, pictures, now).len(), 1);
+    writer.close();
+    let read = read(&files(folder.path())[0]);
+    assert_shows(&read, 200, 220);
+    assert!(read.sound[0] < 22 && (pieces - 2..=pieces + 2).contains(&read.sound.len()), "{read:?}");
+}
+
+#[test]
+fn a_folder_says_how_much_is_left() {
+    let folder = tempfile::tempdir().unwrap();
+    assert!(Disk::left(&Folder::new(folder.path())).unwrap() > 1_000_000);
+    assert!(Disk::left(&Folder::new(folder.path().join("none"))).is_err());
+}
+
 /// A disk that does what the test wants.
 #[derive(Clone)]
 struct Mine {
@@ -59,15 +86,16 @@ struct Mine {
     begun: Arc<AtomicUsize>,
     left: Arc<AtomicU64>,
     is_broken: Arc<AtomicBool>,
-    /// Nothing is written while somebody has it.
+    /// Nothing is written into the first file while somebody has it.
     stands: Arc<Mutex<()>>,
 }
 
-struct File(Begun, Mine);
+/// With its number.
+struct File(Begun, Mine, usize);
 
 impl Target for File {
     fn put(&self, bytes: &[u8], at: u64) -> io::Result<()> {
-        let _stands = self.1.stands.lock().unwrap();
+        let _stands = (self.2 == 0).then(|| self.1.stands.lock().unwrap());
         match self.1.is_broken.load(Ordering::Relaxed) {
             true => Err(Error::from(ErrorKind::StorageFull)),
             false => self.0.put(bytes, at),
@@ -81,9 +109,9 @@ impl Target for File {
 
 impl Disk for Mine {
     fn begin(&self, start_ns: i64) -> io::Result<(Begun, String)> {
-        self.begun.fetch_add(1, Ordering::Relaxed);
+        let number = self.begun.fetch_add(1, Ordering::Relaxed);
         let (file, name) = Disk::begin(&self.folder, start_ns)?;
-        Ok((Box::new(File(file, self.clone())), name))
+        Ok((Box::new(File(file, self.clone(), number)), name))
     }
 
     fn left(&self) -> io::Result<u64> {
@@ -174,14 +202,29 @@ fn a_recording_does_not_wait_for_the_end_of_the_last_one() {
     let disk = Mine::new(&folder);
     let (mut writer, now) = (Writer::new(disk.clone(), 0, SIZE), Instant::now());
     let mut played = Played::new();
-    let stands = disk.stands.lock().unwrap();
+    let (stood, stands) = mpsc::channel();
+    let (goes, go) = mpsc::channel();
+    let slow = thread::spawn({
+        let disk = disk.clone();
+        move || {
+            let _stands = disk.stands.lock().unwrap();
+            stood.send(()).unwrap();
+            go.recv().unwrap();
+            sleep(Duration::from_millis(300));
+        }
+    });
+    stands.recv().unwrap();
     for run in 1..=2 {
         writer.hear(begin(&played, run), now);
         let [answer] = &write(&mut writer, played.slots(40, 40), now)[..] else { panic!("one answer") };
         assert_eq!((answer.run, answer.file.is_some()), (run, true));
     }
-    drop(stands);
+    // The second one is whole long before the first.
+    writer.end();
+    sleep(Duration::from_millis(100));
+    goes.send(()).unwrap();
     writer.close();
+    slow.join().unwrap();
     let files = files(folder.path());
     assert_eq!(files.len(), 2);
     for (n, file) in (0..).zip(&files) {

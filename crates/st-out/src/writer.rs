@@ -13,9 +13,6 @@ use crate::space::{Disk, Space};
 /// After an error the next file begins so much later. A broken disk would else get one with every key picture.
 const PAUSE: Duration = Duration::from_secs(10);
 
-/// Pictures between two looks at the room on the disk, a second of them.
-const LOOK: u32 = 30;
-
 /// So many pieces of the sound wait for the first picture, some two seconds of it.
 const EARLY: usize = 100;
 
@@ -38,8 +35,6 @@ struct Recording {
     early: VecDeque<Packet>,
     /// No file is begun before this time.
     pauses: Option<Instant>,
-    /// Pictures until the next look at the room.
-    looks_in: u32,
 }
 
 impl<D: Disk> Writer<D> {
@@ -55,7 +50,7 @@ impl<D: Disk> Writer<D> {
             Message::Begin { run, config } => {
                 self.end();
                 let (file, early, pauses) = (None, VecDeque::new(), None);
-                self.recording = Some(Recording { run, config, file, early, pauses, looks_in: LOOK });
+                self.recording = Some(Recording { run, config, file, early, pauses });
                 None
             }
             Message::Packet(packet) => self.write(packet, now),
@@ -141,11 +136,7 @@ impl Recording {
 
     fn go_on<D: Disk>(&mut self, packet: &Packet, space: &mut Space<D>) -> Result<(), Error> {
         if matches!(packet, Packet::Picture(_)) {
-            self.looks_in -= 1;
-            if self.looks_in == 0 {
-                self.looks_in = LOOK;
-                space.check()?;
-            }
+            space.check()?;
         }
         self.file.as_mut().map_or(Ok(()), |file| file.put(packet))
     }

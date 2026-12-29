@@ -21,7 +21,7 @@ pub fn of_a_page(size: Size, bgra: &[u8]) -> Result<Vec<u8>, Error> {
     let mut planes = vec![0; size.bright() + 2 * size.coloured()];
     let (y, colour) = planes.split_at_mut(size.bright());
     for (y, pixel) in y.iter_mut().zip(pixels) {
-        *y = (part(Y, pixel.map(i32::from), ONE) + 16) as u8;
+        *y = (16 + part(Y, pixel.map(i32::from), ONE)) as u8;
     }
     let (u, v) = colour.split_at_mut(size.coloured());
     let (width, half) = (size.width(), size.width() / 2);
@@ -34,8 +34,8 @@ pub fn of_a_page(size: Size, bgra: &[u8]) -> Result<Vec<u8>, Error> {
         for ([here, after], (u, v)) in pairs.iter().zip(u.iter_mut().zip(v)) {
             let sum =
                 std::array::from_fn(|n| i32::from(before[n]) + 2 * i32::from(here[n]) + i32::from(after[n]));
-            *u = (part(U, sum, 4 * ONE) + 128) as u8;
-            *v = (part(V, sum, 4 * ONE) + 128) as u8;
+            *u = (128 + part(U, sum, 4 * ONE)) as u8;
+            *v = (128 + part(V, sum, 4 * ONE)) as u8;
             before = *after;
         }
     }

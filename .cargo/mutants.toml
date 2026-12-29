@@ -7,4 +7,5 @@ exclude_globs = [
     "crates/st-card/src/offer.rs",
     "crates/st-engine/src/card.rs",
     "crates/st-engine/src/main.rs",
+    "crates/st-view/src/main.rs",
 ]

@@ -1,0 +1,89 @@
+//! What clients rely on: the words of `docs/API.md`, and that an older one lives with a newer streamer.
+
+use serde_json::{Value, json};
+use st_api::{
+    AlertCode, Command, ErrorCode, OnAir, Signal, SourceId, State, Switch, TransitionKind, Warning, Writing,
+};
+
+const API: &str = include_str!("../../../../docs/API.md");
+
+/// The example with this name.
+fn example(name: &str) -> Value {
+    let begin = format!("```json {name}\n");
+    let (_, rest) = API.split_once(&begin).expect("the example is there");
+    let (text, _) = rest.split_once("```").expect("the example ends");
+    serde_json::from_str(text).unwrap()
+}
+
+#[test]
+fn the_state_is_as_the_document_shows_it() {
+    let shown = example("state");
+    let state: State = serde_json::from_value(shown.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&state).unwrap(), shown);
+    assert_eq!(state.api, st_api::API_VERSION);
+}
+
+#[test]
+fn the_commands_are_as_the_document_shows_them() {
+    for shown in example("commands").as_array().unwrap() {
+        let command: Command = serde_json::from_value(shown.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&command).unwrap(), *shown);
+    }
+}
+
+#[test]
+fn every_refusal_of_a_command_is_in_the_document() {
+    let codes = [
+        ErrorCode::BadRequest,
+        ErrorCode::UnknownSource,
+        ErrorCode::PeopleOnly,
+        ErrorCode::InService,
+        ErrorCode::TransitionActive,
+    ];
+    for code in codes {
+        let word = serde_json::to_value(code).unwrap();
+        let row = format!("| `{}` |", word.as_str().unwrap());
+        assert!(API.contains(&row), "{row}");
+    }
+}
+
+#[test]
+fn a_word_of_a_newer_streamer_is_read_as_unknown() {
+    fn read<T: serde::de::DeserializeOwned>() -> T {
+        serde_json::from_value(json!("something-new")).unwrap()
+    }
+    assert_eq!(read::<SourceId>(), SourceId::Unknown);
+    assert_eq!(read::<Signal>(), Signal::Unknown);
+    assert_eq!(read::<TransitionKind>(), TransitionKind::Unknown);
+    assert_eq!(read::<OnAir>(), OnAir::Unknown);
+    assert_eq!(read::<Writing>(), Writing::Unknown);
+    assert_eq!(read::<AlertCode>(), AlertCode::Unknown);
+    assert_eq!(read::<ErrorCode>(), ErrorCode::Unknown);
+    assert_eq!(read::<Warning>(), Warning::Unknown);
+}
+
+#[test]
+fn a_new_field_is_passed_over() {
+    let mut shown = example("state");
+    shown["later"] = json!(1);
+    shown["broadcast"]["later"] = json!({});
+    assert!(serde_json::from_value::<State>(shown).is_ok());
+}
+
+#[test]
+fn a_switch_is_a_value_or_the_word() {
+    let read = |value| serde_json::from_value::<Switch>(value);
+    for now in [true, false] {
+        assert!(read(json!(true)).unwrap().resolve(now));
+        assert!(!read(json!(false)).unwrap().resolve(now));
+        assert_eq!(read(json!("toggle")).unwrap().resolve(now), !now);
+    }
+    assert!(read(json!("maybe")).is_err());
+}
+
+#[test]
+fn the_names_are_those_that_people_know() {
+    let names = SourceId::ALL.map(SourceId::name);
+    assert_eq!(names, ["PRE", "PRO", "POST", "TEST"]);
+    assert_eq!(SourceId::Unknown.name(), "?");
+}

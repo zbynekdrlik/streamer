@@ -1,5 +1,8 @@
 # streamer
 
+<!-- airuleset:stack-exception Vulkan (ash) — https://github.com/zbynekdrlik/streamer/issues/1#issuecomment-8182120614 -->
+<!-- airuleset:stack-exception Chromium (CEF) — https://github.com/zbynekdrlik/streamer/issues/1#issuecomment-8182120614 -->
+
 Our own application that makes the broadcast. It replaces OBS on the stream computers, stream-snv and stream-pp (owner, 28.12.2026, zbynekdrlik/airuleset#1622), as vswitcher replaces OBS on the strih computers. Until the takeover `obs` and `mediabox` (called `camera-box` until 29.12.2026) keep the stream's OBS running.
 
 ## Where the current state is described
@@ -10,3 +13,11 @@ Our own application that makes the broadcast. It replaces OBS on the stream comp
 - Shared code: zbynekdrlik/vstack (video), zbynekdrlik/dstack (Dante), nstack (network video), zbynekdrlik/wstack (the parts around a web page). A need or a bug in them goes there as a ticket.
 
 Ask the linked projects with `peer_send`; `peers` lists them with the topic of each link.
+
+## Work here
+
+- The one valid design: https://github.com/zbynekdrlik/streamer/issues/1#issuecomment-8181054755. Its steps are the tickets #2 to #8.
+- `crates/st-api` has the types of the API, `crates/st-core` the rules (no clock, no threads, no disk). In words: `docs/API.md`; its examples are read by the tests.
+- Before a push: `cargo fmt --all && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo nextest run --locked --workspace`. CI adds coverage, `cargo deny`, mutants of the diff and the version (`Cargo.toml`, `[workspace.package]`).
+- **No tool ever puts PRO on the air or into the preview** (the owner's rule for the stream's OBS): it holds for tests on the rig too, there use TEST.
+- A stream computer is touched only under dcontroller's lease for it (`stream-snv`, `stream-pp`), which this account takes itself; how: https://github.com/zbynekdrlik/streamer/issues/2#issuecomment-8182207688.

@@ -1,0 +1,4 @@
+# A test that hangs has failed. It is ended before the job or `cargo mutants` runs out of time, which would not say which
+# one it was. The longest one takes some five seconds.
+[profile.default]
+slow-timeout = { period = "10s", terminate-after = 3 }

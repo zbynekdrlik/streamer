@@ -1,0 +1,322 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use st_api::{
+    API_VERSION, Alert, AlertCode, Command, MAX_FADE_MS, Signal, Source, SourceId, State, TransitionKind,
+    Warning, Writing,
+};
+
+use crate::broadcast::{Air, WantedBroadcast};
+use crate::recording::{Tape, WantedRecording};
+use crate::switch::{Switch, length};
+use crate::{Now, Refused};
+
+/// What streamer starts with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Setup {
+    pub version: String,
+    /// The name of the computer on the rig.
+    pub box_name: String,
+    /// How long a fade takes when the command does not say it.
+    pub fade_ms: u32,
+    /// The names of the clients through which people work. Every other one is a tool, also one without a name.
+    pub people: Vec<String>,
+}
+
+/// What is wanted now. Kept on the disk, so that after a restart in the middle of a service all goes on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wanted {
+    pub program: SourceId,
+    pub preview: SourceId,
+    pub broadcast: WantedBroadcast,
+    pub recording: WantedRecording,
+}
+
+impl Default for Wanted {
+    fn default() -> Self {
+        Self {
+            program: SourceId::Pre,
+            preview: SourceId::Pro,
+            broadcast: WantedBroadcast::default(),
+            recording: WantedRecording::default(),
+        }
+    }
+}
+
+/// What the other parts of streamer say about themselves. `run` is the number of the broadcast or of the recording
+/// that they work for ([`Wanted`]): one that ended a moment ago may still say something.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum News {
+    Signal(SourceId, Signal),
+    /// Whether restreamer takes the broadcast.
+    Connected {
+        run: u64,
+        is_connected: bool,
+    },
+    /// The file into which the recording is written. None when it cannot be written.
+    Recorded {
+        run: u64,
+        file: Option<String>,
+    },
+}
+
+/// A command was done.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Done {
+    /// The number of the state after it.
+    pub rev: u64,
+    pub warning: Option<Warning>,
+}
+
+/// The whole of streamer without pictures.
+#[derive(Clone, Debug)]
+pub struct Streamer {
+    setup: Setup,
+    now: Now,
+    switch: Switch,
+    air: Air,
+    tape: Tape,
+    signals: BTreeMap<SourceId, Signal>,
+    /// As the clients know it.
+    state: State,
+}
+
+impl Streamer {
+    /// Goes on with what was wanted. What cannot be is replaced by what a new streamer begins with.
+    pub fn new(mut setup: Setup, wanted: Wanted, now: Now) -> Self {
+        setup.fade_ms = setup.fade_ms.min(MAX_FADE_MS);
+        let usual = Wanted::default();
+        let is_known = |source| SourceId::ALL.contains(&source);
+        let is_whole =
+            is_known(wanted.program) && is_known(wanted.preview) && wanted.program != wanted.preview;
+        let (program, preview) = match is_whole {
+            true => (wanted.program, wanted.preview),
+            false => (usual.program, usual.preview),
+        };
+        let switch = Switch::new(program, preview);
+        let air = Air::new(wanted.broadcast, now);
+        let mut tape = Tape::new(wanted.recording, now);
+        tape.step(now);
+        let signals = SourceId::ALL.map(|source| (source, Signal::Off)).into();
+        let mut state = show(&setup, &switch, &air, &tape, &signals);
+        state.at_ms = now.wall_ms;
+        Self { setup, now, switch, air, tape, signals, state }
+    }
+
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
+    pub fn wanted(&self) -> Wanted {
+        Wanted {
+            program: self.switch.program,
+            preview: self.switch.preview,
+            broadcast: self.air.wanted.clone(),
+            recording: self.tape.wanted.clone(),
+        }
+    }
+
+    /// Moves to this time: a fade reaches its end, and so does a recording. Says whether the state changed.
+    pub fn step(&mut self, now: Now) -> bool {
+        self.move_to(now);
+        self.commit()
+    }
+
+    /// Hears how something stands. Says whether the state changed.
+    pub fn hear(&mut self, news: News, now: Now) -> bool {
+        self.move_to(now);
+        match news {
+            News::Signal(source, signal) => {
+                self.signals.entry(source).and_modify(|known| *known = signal);
+            }
+            News::Connected { run, is_connected } => self.air.set_connected(run, is_connected),
+            News::Recorded { run, file } => self.tape.set_file(run, file),
+        }
+        self.commit()
+    }
+
+    /// Does a command of the client with this name.
+    pub fn apply(&mut self, command: &Command, client: &str, now: Now) -> Result<Done, Refused> {
+        self.move_to(now);
+        let before = (self.switch.program, self.air.wanted.on);
+        let done = self.work(command, client);
+        if done.is_ok() {
+            self.follow(before);
+        }
+        // Time has gone on also when the command was refused.
+        self.commit();
+        let warning = done?.then_some(Warning::NoSignal);
+        Ok(Done { rev: self.state.rev, warning })
+    }
+
+    /// Says whether it put something without a picture on the air.
+    fn work(&mut self, command: &Command, client: &str) -> Result<bool, Refused> {
+        match *command {
+            Command::Preview(a) => {
+                let is_there = self.switch.program == a.source || self.switch.preview == a.source;
+                self.may_cut(a.source, !is_there, client)?;
+                self.may_go_out(a.source)?;
+                self.switch.show_next(a.source);
+                Ok(false)
+            }
+            Command::Take(a) if a.kind == TransitionKind::Cut && self.switch.is_fading() => {
+                self.may_cut(self.switch.program, true, client)?;
+                self.switch.end_fade();
+                Ok(false)
+            }
+            Command::Take(a) => self.change_to(self.switch.preview, a.kind, a.duration_ms, client),
+            Command::Program(a) => self.change_to(a.source, a.kind, a.duration_ms, client),
+            Command::Broadcast(a) => {
+                let on = a.on.resolve(self.air.wanted.on);
+                if on != self.air.wanted.on {
+                    self.may_run(client)?;
+                    self.air.ask(on, client, self.now);
+                }
+                Ok(false)
+            }
+            Command::Recording(a) => {
+                let on = a.on.resolve(self.tape.wanted.on);
+                // One that is to end soon is asked to go on.
+                if on != self.tape.wanted.on || on && self.tape.wanted.ends_at_ms.is_some() {
+                    self.may_run(client)?;
+                    if on { self.tape.begin(Some(client)) } else { self.tape.end(Some(client)) }
+                }
+                Ok(false)
+            }
+        }
+    }
+
+    fn change_to(
+        &mut self,
+        source: SourceId,
+        kind: TransitionKind,
+        wanted_ms: Option<u32>,
+        client: &str,
+    ) -> Result<bool, Refused> {
+        let is_there = source == self.switch.program;
+        self.may_cut(source, !is_there || self.switch.is_fading(), client)?;
+        self.may_go_out(source)?;
+        let fade_ms = length(kind, wanted_ms, self.setup.fade_ms)?;
+        if fade_ms.is_some() && self.switch.is_fading() {
+            // Asked for the same again, all is well already.
+            return if is_there { Ok(false) } else { Err(Refused::TransitionActive) };
+        }
+        self.switch.change_to(source, fade_ms, self.now);
+        Ok(!is_there && self.signals.get(&source) != Some(&Signal::Ok))
+    }
+
+    fn is_person(&self, client: &str) -> bool {
+        self.setup.people.iter().any(|name| name == client)
+    }
+
+    /// No tool ever selects PRO (the owner's rule for OBS, 27.9.2026), and none takes it off the air. While anything
+    /// is broadcast or recorded no tool changes the picture, not even in its own test: it could not end after that
+    /// what it began. After a service PRO stays in the preview, and that does not stop a test of the rig.
+    fn may_cut(&self, source: SourceId, is_change: bool, client: &str) -> Result<(), Refused> {
+        if !SourceId::ALL.contains(&source) {
+            return Err(Refused::UnknownSource);
+        }
+        let is_running = self.air.wanted.on || self.tape.wanted.on;
+        let is_held = self.is_seen(SourceId::Pro) || is_running;
+        let is_for_people = source == SourceId::Pro || is_change && is_held;
+        if is_for_people && !self.is_person(client) { Err(Refused::PeopleOnly) } else { Ok(()) }
+    }
+
+    /// A tool begins and ends only the broadcast and the recording of a test.
+    fn may_run(&self, client: &str) -> Result<(), Refused> {
+        let is_test = self.switch.program == SourceId::Test && !self.is_seen(SourceId::Pro);
+        if is_test || self.is_person(client) { Ok(()) } else { Err(Refused::PeopleOnly) }
+    }
+
+    /// Whether it is on the air now, also when it only fades away.
+    fn is_seen(&self, source: SourceId) -> bool {
+        self.switch.program == source || self.switch.transition.from == Some(source)
+    }
+
+    /// TEST stays away from a service, in the preview too: one press more would send it out.
+    fn may_go_out(&self, source: SourceId) -> Result<(), Refused> {
+        let on_air = self.switch.program;
+        let is_service = self.air.wanted.on && on_air != SourceId::Test;
+        if source == SourceId::Test && is_service { Err(Refused::InService(on_air)) } else { Ok(()) }
+    }
+
+    /// The recording follows the program and the broadcast by itself.
+    fn follow(&mut self, (program, was_on): (SourceId, bool)) {
+        let on = self.air.wanted.on;
+        let came = |source| self.switch.program == source && program != source;
+        let has_begun = on && !was_on;
+        if on && came(SourceId::Pro) || has_begun && self.switch.program == SourceId::Pro {
+            self.tape.begin(None);
+        }
+        if was_on && !on || on && came(SourceId::Post) {
+            self.tape.end_later(self.now);
+        }
+    }
+
+    fn move_to(&mut self, now: Now) {
+        self.now = now;
+        self.switch.step(now);
+        self.air.step(now);
+        self.tape.step(now);
+    }
+
+    /// Gives the state its next number when anything in it is different.
+    fn commit(&mut self) -> bool {
+        let mut new = show(&self.setup, &self.switch, &self.air, &self.tape, &self.signals);
+        (new.rev, new.at_ms) = (self.state.rev, self.state.at_ms);
+        if new == self.state {
+            return false;
+        }
+        (new.rev, new.at_ms) = (self.state.rev + 1, self.now.wall_ms);
+        self.state = new;
+        true
+    }
+}
+
+fn show(
+    setup: &Setup,
+    switch: &Switch,
+    air: &Air,
+    tape: &Tape,
+    signals: &BTreeMap<SourceId, Signal>,
+) -> State {
+    let sources = signals.iter().map(|(&id, &signal)| Source { id, name: id.name().into(), signal });
+    let mut state = State {
+        api: API_VERSION,
+        version: setup.version.clone(),
+        box_name: setup.box_name.clone(),
+        rev: 0,
+        at_ms: 0,
+        program: switch.program,
+        preview: switch.preview,
+        transition: switch.transition,
+        fade_ms: setup.fade_ms,
+        sources: sources.collect(),
+        broadcast: air.state(),
+        recording: tape.state(),
+        alerts: Vec::new(),
+    };
+    state.alerts = alerts(&state, air.is_down());
+    state
+}
+
+fn alerts(state: &State, is_down: bool) -> Vec<Alert> {
+    let mut alerts = Vec::new();
+    for (source, place) in [(state.program, "vysiela sa"), (state.preview, "je v náhľade")] {
+        let is_missing = |s: &Source| s.id == source && s.signal != Signal::Ok;
+        if state.sources.iter().any(is_missing) {
+            let text = format!("{} nemá obraz ({place})", source.name());
+            alerts.push(Alert { code: AlertCode::NoPicture, source: Some(source), text });
+        }
+    }
+    if is_down {
+        let text = "Vysielanie nejde von, streamer sa pripája znova".into();
+        alerts.push(Alert { code: AlertCode::BroadcastDown, source: None, text });
+    }
+    if state.recording.state == Writing::Failed {
+        let text = "Nahrávanie nejde, streamer to skúša znova".into();
+        alerts.push(Alert { code: AlertCode::RecordingFailed, source: None, text });
+    }
+    alerts
+}

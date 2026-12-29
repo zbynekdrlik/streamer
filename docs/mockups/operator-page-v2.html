@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>streamer: návrh stránky, v2</title>
+<link rel="icon" href="data:,">
+<style>
+/* Colours and shapes of wstack-look 0.18 (turquoise), copied for the mockup only. */
+:root {
+  color-scheme: dark;
+  --bg: #090913; --bar: #0f0f19; --panel: #14131f; --hi: #1e1e2b; --track: #06060e; --line: #24242f;
+  --text: #efeff5; --soft: #b5b6c7; --muted: #8e8ea3; --accent: #4bcfc4; --chosen: #0c3634; --link: #85d5cd;
+  --green: #36d67a; --yellow: #f5d547; --red: #ff6b78; --live: #e31d2d; --ok: #4cc38a; --said-bad: #8f1620;
+}
+*, ::before, ::after { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 400 16px/1.45 Inter, system-ui, sans-serif; }
+button { font: inherit; color: inherit; border: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+header { display: flex; align-items: center; gap: 14px; height: 56px; padding: 0 20px; background: var(--bar); }
+header b { font-weight: 650; }
+header small { color: var(--muted); font-size: 13px; }
+.air { display: inline-flex; align-items: center; gap: 9px; height: 32px; padding: 0 13px; border-radius: 9px; background: var(--hi); color: var(--soft); font-weight: 650; font-size: 14px; font-variant-numeric: tabular-nums; }
+.is-live .air { background: var(--live); color: #fff; }
+.clock { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--soft); }
+main { max-width: 1360px; margin: 0 auto; padding: 14px 20px 20px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.tag { display: flex; align-items: center; gap: 10px; height: 30px; margin: 0 0 8px; font-size: 14px; font-weight: 650; }
+.tag b { padding: 3px 10px; border-radius: 7px; background: var(--green); color: #04160b; font-size: 13px; letter-spacing: .03em; }
+.tag.goes b { background: var(--hi); color: var(--soft); }
+.is-live .tag.goes b { background: var(--live); color: #fff; }
+.out { display: grid; grid-template-columns: minmax(0, 1fr) 22px; gap: 8px; }
+.screen { position: relative; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #000; box-shadow: 0 0 0 3px var(--line); }
+.next .screen { box-shadow: 0 0 0 3px var(--green); }
+.is-live .goes-out .screen { box-shadow: 0 0 0 3px var(--live); }
+.view { position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; }
+.view.on { opacity: 1; }
+.goes-out.fades .view { transition: opacity 2s linear; }
+.gone { position: absolute; left: 0; right: 0; bottom: 0; display: none; padding: 9px 14px; background: var(--said-bad); font-size: 14px; }
+.has-fault .shows-pro .gone { display: block; }
+.meter { position: relative; display: flex; gap: 3px; }
+.meter i { flex: 1; position: relative; border-radius: 4px; overflow: hidden; background: linear-gradient(to top, #1f9d59 0 62%, #c9ae32 78%, #d8434f 96%); }
+.meter i::after { content: ""; position: absolute; top: 0; left: 0; right: 0; height: var(--quiet, 40%); background: var(--track); transition: height .18s linear; }
+.keys { display: grid; grid-template-columns: repeat(3, 1fr) 1.15fr .75fr; gap: 12px; margin: 18px 0 16px; }
+.key { display: grid; grid-template-columns: 104px 1fr; align-items: center; gap: 13px; padding: 9px; border-radius: 12px; background: var(--panel); text-align: left; }
+.key svg { display: block; width: 100%; border-radius: 7px; }
+.key strong { display: block; font-size: 20px; font-weight: 700; line-height: 1.15; }
+.key span span { color: var(--muted); font-size: 13px; }
+.key.ready { box-shadow: inset 0 0 0 3px var(--green); }
+.key.ready span span { color: var(--green); }
+.key.air-on { background: var(--hi); }
+.is-live .key.air-on { background: var(--said-bad); }
+.key.air-on span span { color: var(--soft); }
+.is-live .key.air-on span span { color: #ffd9dc; }
+.take { border-radius: 12px; background: var(--hi); font-size: 19px; font-weight: 700; }
+.take small { display: block; font-size: 13px; font-weight: 500; opacity: .8; }
+.take.main { background: var(--accent); color: #001917; }
+.take:disabled { cursor: default; opacity: .4; }
+.boxes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; align-items: start; }
+section { padding: 14px 16px 16px; border-radius: 12px; background: var(--panel); }
+h2 { margin: 0 0 8px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.row { display: flex; align-items: center; gap: 11px; min-height: 34px; font-size: 15px; }
+.row em { margin-left: auto; color: var(--muted); font-style: normal; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--ok); }
+.row.bad .dot { background: var(--red); } .row.bad em { color: var(--red); }
+.row.rest .dot { background: var(--muted); }
+.big { display: flex; align-items: center; justify-content: center; width: 100%; height: 46px; margin-top: 12px; border-radius: 10px; background: var(--hi); font-weight: 650; }
+.big.go { background: var(--accent); color: #001917; }
+.note { max-width: 1360px; margin: 0 auto; padding: 0 20px 28px; color: var(--muted); font-size: 13.5px; }
+.note button { padding: 0; background: none; color: var(--link); text-decoration: underline; }
+@media (hover: hover) { .key:not(.air-on):hover { background: var(--hi); } .big:hover, .take:not(:disabled):hover { filter: brightness(1.12); } }
+@media (max-width: 900px) { .boxes { grid-template-columns: minmax(0, 1fr); } .keys { grid-template-columns: repeat(6, 1fr); } .key { grid-column: span 2; } .take { grid-column: span 4; min-height: 58px; } .take + .take { grid-column: span 2; } }
+@media (max-width: 560px) {
+  header { padding: 0 14px; gap: 10px; } .clock, header small { display: none; } .air { margin-left: auto; }
+  main { padding: 10px 12px 20px; } .two { grid-template-columns: minmax(0, 1fr); gap: 10px; } .tag { margin-bottom: 4px; } .out { grid-template-columns: minmax(0, 1fr) 18px; }
+  .goes-out { order: -1; } .keys { gap: 8px; margin: 12px 0; } .key { display: block; padding: 7px; text-align: center; } .key strong { margin-top: 5px; font-size: 18px; }
+  .key svg { display: none; } .key span span { font-size: 12px; } .row { min-height: 40px; }
+}
+@media (prefers-reduced-motion: reduce) { .goes-out.fades .view, .meter i::after { transition: none; } }
+</style>
+</head>
+<body class="is-live">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="a" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#12324a"/><stop offset="1" stop-color="#2f7f83"/></linearGradient>
+    <linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1a1430"/><stop offset=".65" stop-color="#553163"/><stop offset="1" stop-color="#110d18"/></linearGradient>
+    <linearGradient id="c" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b2413"/><stop offset="1" stop-color="#a0672c"/></linearGradient>
+    <symbol id="pre" viewBox="0 0 320 180"><path fill="url(#a)" d="M0 0h320v180H0z"/><path fill="#fff" opacity=".1" d="M0 130l70-45 60 38 70-60 120 72v45H0z"/><text x="160" y="84" fill="#fff" font-family="Inter,system-ui,sans-serif" font-size="17" text-anchor="middle">Začíname o</text><text x="160" y="122" fill="#fff" font-family="Inter,system-ui,sans-serif" font-size="38" font-weight="700" text-anchor="middle">04:12</text></symbol>
+    <symbol id="pro" viewBox="0 0 320 180"><path fill="url(#b)" d="M0 0h320v180H0z"/><path fill="#fff" opacity=".13" d="M60 0h26l44 120H20zM235 0h26l42 120H192z"/><path fill="#0b0812" d="M0 140h320v40H0z"/><g fill="#0b0812"><circle cx="160" cy="74" r="12"/><path d="M142 140c0-34 4-50 18-50s18 16 18 50z"/><circle cx="92" cy="92" r="8"/><path d="M80 140c0-24 3-36 12-36s12 12 12 36z"/><circle cx="232" cy="92" r="8"/><path d="M220 140c0-24 3-36 12-36s12 12 12 36z"/></g></symbol>
+    <symbol id="post" viewBox="0 0 320 180"><path fill="url(#c)" d="M0 0h320v180H0z"/><circle cx="250" cy="42" r="70" fill="#fff" opacity=".09"/><text x="160" y="88" fill="#fff" font-family="Inter,system-ui,sans-serif" font-size="24" font-weight="700" text-anchor="middle">Ďakujeme,</text><text x="160" y="116" fill="#fff" font-family="Inter,system-ui,sans-serif" font-size="18" text-anchor="middle">že ste boli s nami</text></symbol>
+  </defs>
+</svg>
+
+<header>
+  <b>streamer</b> <small>Spišská · v1.0.0</small>
+  <span class="air" id="air">NAŽIVO 1:23:45</span>
+  <span class="clock">10:23:45</span>
+</header>
+
+<main>
+  <div class="two">
+    <div class="next" id="next">
+      <p class="tag"><b>NÁHĽAD</b><span id="next-name"></span></p>
+      <div class="out">
+        <div class="screen" role="img" aria-label="Náhľad: čo pôjde von po strihu"><svg class="view" data-of="pre"><use href="#pre"/></svg><svg class="view" data-of="pro"><use href="#pro"/></svg><svg class="view on" data-of="post"><use href="#post"/></svg><div class="gone">Obraz zo strihu neprichádza</div></div>
+        <div class="meter" role="img" aria-label="Hlasitosť v náhľade"><i></i><i></i></div>
+      </div>
+    </div>
+    <div class="goes-out" id="goes">
+      <p class="tag goes"><b>IDE VON</b><span id="goes-name"></span></p>
+      <div class="out">
+        <div class="screen" role="img" aria-label="Obraz, ktorý práve ide von"><svg class="view" data-of="pre"><use href="#pre"/></svg><svg class="view on" data-of="pro"><use href="#pro"/></svg><svg class="view" data-of="post"><use href="#post"/></svg><div class="gone">Obraz zo strihu neprichádza 4 s, stojí posledný obrázok, zvuk ide</div></div>
+        <div class="meter" role="img" aria-label="Hlasitosť zvuku, ktorý ide von"><i></i><i></i></div>
+      </div>
+    </div>
+  </div>
+  <div class="keys">
+    <button class="key" data-to="pre"><svg viewBox="0 0 320 180"><use href="#pre"/></svg><span><strong>PRE</strong><span></span></span></button>
+    <button class="key" data-to="pro"><svg viewBox="0 0 320 180"><use href="#pro"/></svg><span><strong>PRO</strong><span></span></span></button>
+    <button class="key" data-to="post"><svg viewBox="0 0 320 180"><use href="#post"/></svg><span><strong>POST</strong><span></span></span></button>
+    <button class="take main" id="fade">Prelínačka<small>2 sekundy</small></button>
+    <button class="take" id="cut">Strih<small>hneď</small></button>
+  </div>
+
+  <div class="boxes">
+    <section>
+      <h2>Vysielanie</h2>
+      <div class="row" id="sent"><i class="dot"></i>Restreamer ho prijíma<em>19 Mbit/s</em></div>
+      <div class="row" id="people"><i class="dot"></i>YouTube a Facebook<em>ide</em></div>
+      <button class="big" id="start">Ukončiť vysielanie</button>
+    </section>
+    <section>
+      <h2>Záznam</h2>
+      <div class="row" id="tape"><i class="dot"></i><span>Nahráva sa</span><em>0:58:10</em></div>
+      <div class="row rest"><i class="dot" style="visibility:hidden"></i>Miesto na disku<em>na 26 hodín</em></div>
+      <button class="big" id="record">Zastaviť záznam</button>
+    </section>
+    <section>
+      <h2>Čo prichádza</h2>
+      <div class="row" id="picture"><i class="dot"></i>Obraz zo strihu<em>ide</em></div>
+      <div class="row"><i class="dot"></i>Zvuk zo smixera<em>ide</em></div>
+      <div class="row"><i class="dot"></i>Stránky PRE a POST<em>pripravené</em></div>
+    </section>
+  </div>
+</main>
+
+<p class="note">Návrh na odklepnutie, nie hotový program. Skús: vyber PRE, PRO alebo POST do náhľadu a potom strihni. Pozri aj <button id="fault">ako vyzerá výpadok obrazu</button>.</p>
+
+<script>
+const by = id => document.getElementById(id), all = q => [...document.querySelectorAll(q)];
+let live = true, tape = true, next = 'post', out = 'pro', fading = 0;
+const NAMES = { pre: 'PRE', pro: 'PRO', post: 'POST' }, WHAT = { pre: 'pred začiatkom', pro: 'obraz zo strihu', post: 'po skončení' };
+function show() {
+  for (const [id, of] of [['next', next], ['goes', out]]) {
+    by(id).querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.dataset.of === of));
+    by(id).classList.toggle('shows-pro', of === 'pro');
+    by(id + '-name').textContent = NAMES[of] + ', ' + WHAT[of];
+  }
+  all('.key').forEach(key => {
+    const of = key.dataset.to;
+    key.classList.toggle('ready', of === next);
+    key.classList.toggle('air-on', of === out);
+    key.querySelector('span span').textContent = of === out ? (live ? 'ide von' : 'na výstupe') : of === next ? 'v náhľade' : WHAT[of];
+  });
+}
+// What is on the air stays there until somebody cuts: a key only puts its picture in the preview.
+all('.key').forEach(key => key.onclick = () => { if (!fading && key.dataset.to !== out) { next = key.dataset.to; show(); } });
+function take(ms) {
+  if (fading) return;
+  by('goes').classList.toggle('fades', ms > 0);
+  [next, out] = [out, next];
+  show();
+  by('fade').disabled = by('cut').disabled = true;
+  fading = setTimeout(() => { fading = 0; by('fade').disabled = by('cut').disabled = false; }, ms);
+}
+by('fade').onclick = () => take(2000);
+by('cut').onclick = () => take(0);
+show();
+function say() {
+  document.body.classList.toggle('is-live', live);
+  by('air').textContent = live ? 'NAŽIVO 1:23:45' : 'NEVYSIELA SA';
+  by('start').textContent = live ? 'Ukončiť vysielanie' : 'Začať vysielanie';
+  by('start').classList.toggle('go', !live);
+  ['sent', 'people'].forEach(id => by(id).classList.toggle('rest', !live));
+  by('sent').lastElementChild.textContent = live ? '19 Mbit/s' : 'čaká';
+  by('people').lastElementChild.textContent = live ? 'ide' : 'nejde';
+  by('tape').classList.toggle('rest', !tape);
+  by('tape').children[1].textContent = tape ? 'Nahráva sa' : 'Nenahráva sa';
+  by('tape').lastElementChild.textContent = tape ? '0:58:10' : '';
+  by('record').textContent = tape ? 'Zastaviť záznam' : 'Nahrávať';
+  document.querySelector('.tag.goes b').textContent = live ? 'IDE VON' : 'VÝSTUP';
+  show();
+}
+by('start').onclick = () => { if (!live || confirm('Naozaj ukončiť vysielanie? Ľudia prestanú vidieť obraz.')) { live = !live; tape = live && tape; say(); } };
+by('record').onclick = () => { tape = !tape; say(); };
+by('fault').onclick = () => {
+  const bad = document.body.classList.toggle('has-fault');
+  by('picture').classList.toggle('bad', bad);
+  by('picture').lastElementChild.textContent = bad ? 'nejde 4 s' : 'ide';
+  by('fault').textContent = bad ? 'ako to vyzerá bez výpadku' : 'ako vyzerá výpadok obrazu';
+};
+setInterval(() => all('.meter i').forEach(i => i.style.setProperty('--quiet', 28 + Math.random() * 22 + '%')), 180);
+</script>
+</body>
+</html>

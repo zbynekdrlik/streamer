@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use clap::Parser;
@@ -68,9 +68,9 @@ struct Args {
     /// How long after it was captured a picture goes out, in ms.
     #[arg(long)]
     latency_ms: u32,
-    /// How long after it was heard the sound goes out, in ms.
+    /// How long after it was heard the sound goes out, in ms, from 55 on.
     #[arg(long)]
-    sound_ms: i32,
+    sound_ms: u32,
     /// The network card of Dante.
     #[arg(long)]
     dante: String,
@@ -153,8 +153,7 @@ fn main() -> anyhow::Result<()> {
     let mut ticks = Ticks::delayed(grid, Duration::from_millis(args.latency_ms.into()));
     let mut tick = ticks.wait();
     let mut engine = Engine::new(desk, requests, live, maker, args.sound_bits, tick.slot.0 as i64, air)?;
-    // Nobody hears it when it was not started by systemd.
-    let _ = sd_notify::notify(&[NotifyState::Ready]);
+    let mut systemd = Systemd::ready();
     info!("the engine runs");
     while !ends.load(Ordering::Relaxed) {
         if tick.missed > 0 {
@@ -165,10 +164,40 @@ fn main() -> anyhow::Result<()> {
             // Without the usual end: letting go of a card that hangs can take for ever. systemd starts it again.
             std::process::exit(1);
         }
-        let _ = sd_notify::notify(&[NotifyState::Watchdog]);
+        systemd.lives();
         tick = ticks.wait();
     }
     Ok(())
+}
+
+/// Who started the program and ends it when it hangs. Nobody hears this when that was not systemd.
+struct Systemd {
+    told: Instant,
+    is_deaf: bool,
+}
+
+impl Systemd {
+    fn ready() -> Self {
+        let mut it = Self { told: Instant::now(), is_deaf: false };
+        it.tell(NotifyState::Ready);
+        it
+    }
+
+    /// Once a second is enough. Each word waits when systemd does not read them.
+    fn lives(&mut self) {
+        if self.told.elapsed() >= Duration::from_secs(1) {
+            self.tell(NotifyState::Watchdog);
+        }
+    }
+
+    fn tell(&mut self, word: NotifyState) {
+        self.told = Instant::now();
+        if let Err(e) = sd_notify::notify(&[word])
+            && !std::mem::replace(&mut self.is_deaf, true)
+        {
+            warn!("systemd does not hear whether the engine lives: {e}");
+        }
+    }
 }
 
 /// It becomes true when the process is asked to end.

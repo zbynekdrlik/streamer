@@ -3,11 +3,12 @@
 
 use std::net::UdpSocket;
 use std::num::NonZeroU32;
+use std::os::unix::net::UnixDatagram;
 use std::process::{Child, Command};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_send::{BppMode, JxsSender, LinkConfig, RawFrame, RawLayout, SenderOptions};
 use grid_source::{Grid, Ticks};
@@ -58,8 +59,11 @@ async fn it_runs_until_it_is_asked_to_end() {
     let mut command = Command::new(env!("CARGO_BIN_EXE_streamer-engine"));
     command.arg("--link").arg(&socket).arg("--keep").arg(folder.path());
     command.args(["--box", "test", "--strih", "strih-test", "--listen", &listen]);
-    command.args(["--hold-ms", "60", "--latency-ms", "600", "--sound-ms", "0"]);
+    command.args(["--hold-ms", "60", "--latency-ms", "600", "--sound-ms", "147"]);
     command.args(["--dante", "no-such-net", "--dante-name", "streamer-test"]);
+    let systemd = UnixDatagram::bind(folder.path().join("systemd.sock")).unwrap();
+    command.env("NOTIFY_SOCKET", folder.path().join("systemd.sock"));
+    let began = Instant::now();
     let mut engine = Engine(command.spawn().unwrap());
     let ends = Arc::new(AtomicBool::new(false));
     let sender = thread::spawn({
@@ -89,6 +93,14 @@ async fn it_runs_until_it_is_asked_to_end() {
     assert_eq!(engine.0.try_wait().unwrap(), None);
     let asked = Command::new("kill").arg(engine.0.id().to_string()).status().unwrap();
     assert!(asked.success() && engine.0.wait().unwrap().success());
+    let seconds = began.elapsed().as_secs_f64().ceil() as usize;
+    systemd.set_nonblocking(true).unwrap();
+    let mut word = [0; 64];
+    let words = std::iter::from_fn(|| systemd.recv(&mut word).ok().map(|n| word[..n].to_vec()));
+    let words: Vec<_> = words.map(|word| String::from_utf8(word).unwrap().trim().to_owned()).collect();
+    assert_eq!(words[0], "READY=1");
+    assert!(words[1..].iter().all(|word| word == "WATCHDOG=1"), "{words:?}");
+    assert!((2..=seconds).contains(&words.len()), "{} words in {seconds} s", words.len());
     ends.store(true, Ordering::Relaxed);
     sender.join().unwrap();
 }

@@ -24,7 +24,11 @@ if ! grep -q 'Insert instance layer.*VK_LAYER_KHRONOS_validation' "$out"; then
   echo "::error::the validation layer is not there (vulkan-validationlayers)"
   exit 1
 fi
-if grep -F 'Validation Error' "$out" | grep -vF VUID-StandaloneSpirv-None-10684; then
+# It is 0 when grep finds none, and then grep says so with an error.
+faults="$(grep -F 'Validation Error' "$out" | grep -cvF VUID-StandaloneSpirv-None-10684 || true)"
+if [ "$faults" != 0 ]; then
+  # What is wrong stands in the lines after the name.
+  grep -FA4 'Validation Error' "$out"
   echo "::error::the validation layer found the faults above"
   exit 1
 fi

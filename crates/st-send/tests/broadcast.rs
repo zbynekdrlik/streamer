@@ -226,6 +226,19 @@ async fn an_outage_is_said_and_it_connects_again() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn what_is_made_in_an_outage_was_not_too_much_for_the_connection() {
+    let rig = Rig::new();
+    rig.wanted.send(Some(1)).unwrap();
+    rig.pass(1000).await;
+    rig.restreamer.be(Mood::Taken);
+    rig.pass(40).await;
+    assert_eq!(rig.told(), [(1, true), (1, false)]);
+    rig.restreamer.be(Mood::Silent);
+    rig.pass(5000).await;
+    assert_eq!(rig.queue.left_out(), 0);
+}
+
+#[tokio::test(start_paused = true)]
 async fn another_broadcast_does_not_wait_for_the_next_try() {
     let rig = Rig::new();
     rig.restreamer.be(Mood::Refuses);

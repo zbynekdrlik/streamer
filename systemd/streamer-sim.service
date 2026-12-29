@@ -1,0 +1,14 @@
+# The simulator on dev1, for the projects that make a client of streamer. A user service of the account `streamer`:
+#   cargo build --release --bin streamer-sim && install -D target/release/streamer-sim ~/.local/bin/streamer-sim
+#   install -Dt ~/.config/systemd/user systemd/streamer-sim.service
+#   systemctl --user daemon-reload && systemctl --user enable --now streamer-sim
+[Unit]
+Description=streamer's simulator: the real API and rules without pictures
+
+[Service]
+ExecStart=%h/.local/bin/streamer-sim --listen 0.0.0.0:8785 --people companion,page,restreamer-page --keep %h/.local/state/streamer-sim/wanted.json
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

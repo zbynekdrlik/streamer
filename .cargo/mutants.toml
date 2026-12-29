@@ -1,1 +1,3 @@
 profile = "mutants"
+# What the server and the types do is tested through the simulator, over the network.
+test_workspace = true

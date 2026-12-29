@@ -128,4 +128,11 @@ fn a_recording_has_the_time_of_its_beginning_for_a_name() {
     assert_eq!(bench.tape(), (Writing::Writing, Some("2026-12-29 17-00-10.mkv")));
     bench.record(false).wait(2_000).record(true);
     assert_eq!(bench.tape(), (Writing::Writing, Some("2026-12-29 17-00-12.mkv")));
+    // Off and on again before the world looks.
+    bench.now = Now { wall_ms: bench.now.wall_ms + 1_000, run_ms: bench.now.run_ms + 1_000 };
+    for on in [false, true] {
+        let command = Command::Recording(OnArgs { on: Switch::Set(on) });
+        bench.streamer.apply(&command, "deck", bench.now).unwrap();
+    }
+    assert_eq!(bench.wait(0).tape(), (Writing::Writing, Some("2026-12-29 17-00-13.mkv")));
 }

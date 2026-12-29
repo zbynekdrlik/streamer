@@ -5,10 +5,30 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "streamer-sim"
+path = "src/main.rs"
+
 [dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
 jiff.workspace = true
+serde.workspace = true
 st-api.workspace = true
 st-core.workspace = true
+st-desk.workspace = true
+st-server.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+wstack-state = { workspace = true, features = ["link"] }
+
+[dev-dependencies]
+futures-util.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio-tungstenite.workspace = true
 
 [lints]
 workspace = true

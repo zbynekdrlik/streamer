@@ -2,15 +2,20 @@
 
 For everything that controls or reads streamer: the Stream Deck (companion-updater), the operator's page, restreamer, dcontroller, mediabox, presenter. Nothing in it comes from obs-websocket. Its words, messages and answers are those of vswitcher's API, so a client of one is quickly a client of the other.
 
-**As of 0.1.0 there are the types (`crates/st-api`) and the rules (`crates/st-core`). The server and the simulator come next (zbynekdrlik/streamer#3).** The tests read the examples below.
+The exact description is made from the code and served by streamer itself: a page to read at `/api/v1/docs`, OpenAPI at `/api/v1/openapi.json`, and JSON Schema of the WebSocket messages at `/api/v1/messages.json`. This file explains the ideas. The tests read the examples below.
+
+**As of 0.2.0 there is the [simulator](#the-simulator), with the real server and the real rules, and no streamer with pictures yet** (zbynekdrlik/streamer#4).
 
 ## Basics
 
+- HTTP at `/api/v1/...` and a WebSocket at `/api/v1/ws`, on one port. JSON everywhere.
+- **WebSocket** is for a program that shows something: the whole state at connect, every change at once, commands on the same connection. **HTTP** has the same state and the same commands, for scripts and simple buttons.
 - **Ids, not names.** `pre`, `pro`, `post`, `test`. There are no other pictures and nobody adds any.
 - **Commands say the wanted result** (`"on": true`), so sending one twice does no harm. `"toggle"` exists for simple buttons. The exception is `take`, which swaps preview and program each time.
 - **v1 only grows.** New fields, commands and words may come; a client passes over what it does not know. The published schema has the words of its own version, so a client must not refuse others because of it.
 - **Times** are whole ms since 1970, by the computer's clock. It can be set back; what streamer waits for is measured apart from it.
-- Each client says its name. It decides what the client may do, see [PRO is for people](#pro-is-for-people).
+- Each client says its name: `hello` over the WebSocket, the header `x-client` over HTTP. It decides what the client may do, see [PRO is for people](#pro-is-for-people), and it is in the log with every command. There is no password inside the house's network.
+- A web page may use the API only from the computer that it talks to; a page from elsewhere is refused (`foreign_page`).
 
 ## State
 
@@ -37,12 +42,42 @@ For everything that controls or reads streamer: the Stream Deck (companion-updat
 }
 ```
 
+- The first start has PRE on the air and POST in the preview, and so does one after which streamer does not know what was on. Every other start goes on with what was on.
 - `rev` grows by one with each change and begins at 0 when streamer starts anew. A client that connects takes the state it gets, whatever its number.
 - `program` goes out, `preview` goes out next. They are never the same. During a fade `program` is the new source from the first picture on, and `transition.from` the one that fades away.
 - `signal` is `ok`, `lost` (the last picture stays), or `off` (none since the start).
 - **`broadcast`: `on` is what was asked for, `state` what is.** `on: false` is a wanted end, and `by` says who wanted it. `on: true` with a `state` other than `live` is no end: `connecting` was not live yet, `retrying` is an outage, and streamer connects again by itself.
 - `recording.state` is `off`, `starting` (nothing is in the file yet), `writing`, with the name of the `file`, or `failed` (streamer tries again by itself). `by` is missing when streamer began or ended it by its own rule. `endsAtMs` says when it ends by itself.
-- `alerts` are for the operator, in Slovak. Their codes: `no_picture` (of what is on the air or in the preview), `broadcast_down` (an outage, or 10 s without restreamer taking it), `recording_failed`, `forgotten` (after a start streamer does not know what was on before; until a person does something), `not_kept` (what is wanted does not get to the disk, so a restart would not go on with it).
+- `alerts` are for the operator, in Slovak. Their codes: `no_picture` (of what is on the air or in the preview), `broadcast_down` (an outage, or 10 s without restreamer taking it), `recording_failed`, `forgotten` (streamer does not know what was on before its start; until a person does something, also over another start), `not_kept` (what is wanted does not get to the disk, so a restart would not go on with it).
+
+## Messages
+
+`GET /api/v1/state` answers with the state. Over the WebSocket the client sends:
+
+```json client
+[
+  { "type": "hello", "client": "companion" },
+  { "type": "command", "id": "7", "name": "take", "args": { "kind": "fade" } },
+  { "type": "state" }
+]
+```
+
+and streamer:
+
+```json server
+[
+  { "type": "change", "rev": 1843, "atMs": 1797932514033, "set": { "transition": { "active": false, "kind": "fade", "durationMs": 2000 } } },
+  { "type": "result", "id": "7", "ok": true, "rev": 1843 },
+  { "type": "result", "id": "8", "ok": true, "rev": 1844, "warning": "no_signal" },
+  { "type": "result", "id": "9", "ok": false, "error": { "code": "people_only", "message": "this client is a tool" } },
+  { "type": "error", "error": { "code": "bad_request", "message": "it is no JSON" } },
+  { "type": "alive", "rev": 1844 }
+]
+```
+
+- The first message is `{ "type": "state", "state": … }` with the whole state. A `change` has the new values of the fields of the state that are different, each of them whole. Its `rev` is one more than the one before; when it is not, something was missed, and the client asks for the `state` again.
+- The change that a command made comes before its `result`. The `id` is the client's own.
+- `alive` comes every second. After three seconds without a message the connection is dead and the client connects anew. A client that is not heard for three seconds, not even with the answer to a ping, is let go.
 
 ## Commands
 
@@ -56,6 +91,12 @@ For everything that controls or reads streamer: the Stream Deck (companion-updat
   { "name": "broadcast", "args": { "on": true } },
   { "name": "recording", "args": { "on": "toggle" } }
 ]
+```
+
+Over HTTP each has an address of its own, with the `args` for a body:
+
+```
+curl -X POST http://<streamer>/api/v1/take -H 'x-client: companion' -H 'content-type: application/json' -d '{"kind": "fade"}'
 ```
 
 - `preview` puts a source into the preview, `take` puts the preview on the air, `program` puts a source straight on the air. What was on the air goes into the preview.
@@ -97,10 +138,30 @@ By hand it begins and ends at any time. Without a broadcast only a hand ends it.
 
 ## Refusals
 
-| Code | When |
-|---|---|
-| `bad_request` | it cannot be read, or a value is wrong (a fade longer than 10 s) |
-| `unknown_source` | there is no such source |
-| `people_only` | a tool touches PRO or a service |
-| `in_service` | TEST during a service |
-| `transition_active` | a fade is running; a cut ends it |
+| Code | HTTP | When |
+|---|---|---|
+| `bad_request` | 400 | it cannot be read, or a value is wrong (a fade longer than 10 s). An address that is asked in another way, such as `GET /take`, has it with 405 |
+| `unknown_source` | 404 | there is no such source |
+| `people_only` | 403 | a tool touches PRO or a service |
+| `in_service` | 409 | TEST during a service |
+| `transition_active` | 409 | a fade is running; a cut ends it |
+| `foreign_page` | 403 | a web page from another computer asks |
+| `not_found` | 404 | nothing is at this address |
+| `not_supported` | 501 | this streamer does not have what is needed; it is of no use to ask again |
+| `unavailable` | 503 | the part that makes the picture does not answer; it is started again by itself |
+
+## The simulator
+
+`streamer-sim` is for making and testing a client: the real server and the real rules, with pictures, restreamer and a disk that are only pretended. It touches nothing on the rig. One runs all the time on dev1: `http://dev1.lan:8785`, to read at http://dev1.lan:8785/api/v1/docs. Everybody uses the same one, so for the tests of a CI take one of your own:
+
+```
+cargo run --release --bin streamer-sim -- --listen 0.0.0.0:8785
+```
+
+People are `companion` and `page`; `--people` says others. `--box` is the name of the computer that it pretends to be. With `--keep <file>` a new start goes on with what was on, as the real one does. What a test makes happen is outside of the API and only here:
+
+| `PUT` | Body | What happens |
+|---|---|---|
+| `/sim/sources/{id}/signal` | `{"signal": "ok"}`, `lost`, `off` | a picture comes or is lost |
+| `/sim/restreamer` | `{"works": false}` | an outage of the broadcast |
+| `/sim/disk` | `{"works": false}` | the recording cannot be written |

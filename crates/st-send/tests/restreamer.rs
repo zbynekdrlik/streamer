@@ -174,7 +174,8 @@ async fn what_the_library_cannot_read_ends_only_the_connection() {
 
 #[test]
 fn an_address_has_all_its_parts() {
-    assert!("rtmp://127.0.0.1:1234/live/stream-snv".parse::<Restreamer>().is_ok());
+    let restreamer: Restreamer = "rtmp://127.0.0.1:1234/live/stream-snv".parse().unwrap();
+    assert_eq!(restreamer.address(), "127.0.0.1:1234", "and never the key");
     let wrong = [
         "127.0.0.1:1234/live/x",
         "rtmp://127.0.0.1/live/x",

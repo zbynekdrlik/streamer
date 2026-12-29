@@ -25,6 +25,9 @@ pub struct Offer {
 }
 
 impl Offer {
+    /// So many pictures of the sources it holds until it draws again.
+    pub const HOLDS: usize = 3;
+
     /// Draws on this lane of the card. `sharing` is of the same one.
     pub(crate) fn new(
         card: &Arc<Card>,
@@ -47,8 +50,9 @@ impl Offer {
         self.writer.readers() > 0
     }
 
-    /// Draws the picture of this time, unless the card is still busy with the last one. Says whether it did.
-    pub fn show(&mut self, shown: Shown, preview: Held, grid_ns: i64) -> Result<bool, NoPage> {
+    /// Draws the picture that is due at this time, in ns since 1970, unless the card is still busy with the last one.
+    /// Says whether it did.
+    pub fn show(&mut self, shown: Shown, preview: Held, due_ns: i64) -> Result<bool, NoPage> {
         let Self { writer, pager } = self;
         let drawing = writer.begin();
         let family = pager.card().family();
@@ -58,7 +62,7 @@ impl Offer {
         // for this drawing.
         let is_drawn = unsafe { pager.draw(shown, preview, copied, &signals)? }.is_some();
         if is_drawn {
-            writer.commit(drawing, grid_ns)?;
+            writer.commit(drawing, due_ns)?;
         }
         Ok(is_drawn)
     }

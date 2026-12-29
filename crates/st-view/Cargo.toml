@@ -1,0 +1,20 @@
+[package]
+name = "st-view"
+description = "Gives the picture of streamer to the pages in browsers"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "streamer-view"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+tracing-subscriber.workspace = true
+wstack-view = { workspace = true, features = ["card"] }
+
+[lints]
+workspace = true

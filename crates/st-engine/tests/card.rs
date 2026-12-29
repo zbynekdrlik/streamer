@@ -2,10 +2,12 @@
 //! `cargo nextest run -p st-engine --test card`.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use openh264::decoder::Decoder;
 use openh264::formats::YUVSource;
 use st_card::card_compute::Choice;
+use st_card::card_share::{ShareName, ShareReader};
 use st_card::{Both, Held, Shelf};
 use st_engine::{Fade, Maker, OnCard, Shown};
 use st_picture::{Picture, Size};
@@ -23,7 +25,7 @@ async fn what_is_shown_comes_out_of_the_queue() {
     let (dark, bright) = (flat(60), flat(180));
     let queue = Arc::new(Queue::default());
     queue.open();
-    let mut maker = OnCard::new(&both, size, 2_000_000, Arc::clone(&queue)).unwrap();
+    let mut maker = OnCard::new(&both, size, 2_000_000, Arc::clone(&queue), None).unwrap();
     let fade = |passed| Some(Fade { to: Some(bright.clone()), passed, all: 4 });
     let shown = [
         (Shown::only(None), 16),
@@ -35,7 +37,7 @@ async fn what_is_shown_comes_out_of_the_queue() {
     ];
     let greys = shown.each_ref().map(|(_, grey)| *grey);
     for (n, (shown, _)) in shown.into_iter().enumerate() {
-        maker.make(700 + n as i64, shown, n % 4 == 0).unwrap();
+        maker.make(700 + n as i64, shown, None, n % 4 == 0).unwrap();
     }
     let mut decoder = Decoder::new().unwrap();
     for (n, grey) in greys.into_iter().enumerate() {
@@ -46,4 +48,32 @@ async fn what_is_shown_comes_out_of_the_queue() {
         let seen = decoded.y()[180 * decoded.strides().0 + 320];
         assert!(seen.abs_diff(grey) <= 2, "{n}: {seen} and not {grey}");
     }
+}
+
+/// The picture itself is compared in st-card (`--test offer`).
+#[test]
+fn the_page_has_a_picture_while_somebody_takes_it() {
+    let size = Size::new(300, 180).unwrap();
+    let both = Both::open(&Choice::Best).expect("a card that computes and encodes H.264");
+    let folder = tempfile::tempdir().unwrap();
+    let name = ShareName::under(folder.path(), "page").unwrap();
+    let offer = both.offer(size, &name, None).unwrap();
+    let queue = Arc::new(Queue::default());
+    let mut maker = OnCard::new(&both, size, 2_000_000, queue, Some(offer)).unwrap();
+    maker.make(1, Shown::only(None), None, true).unwrap();
+    let seen = ShareReader::connect(&name).unwrap();
+    assert_eq!(seen.offered(), 0, "nobody was there for the first one");
+    let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() as i64;
+    let end = Instant::now() + Duration::from_secs(20);
+    for number in 2.. {
+        maker.make(number, Shown::only(None), None, false).unwrap();
+        if seen.offered() >= 3 {
+            break;
+        }
+        assert!(Instant::now() < end, "only {} pictures", seen.offered());
+    }
+    let due = seen.newest().unwrap().grid_ns;
+    assert!((0..30_000_000_000).contains(&(due - before)), "{due} is not a time soon after {before}");
+    drop(maker);
+    assert!(ShareReader::connect(&name).is_err(), "it goes with the maker");
 }

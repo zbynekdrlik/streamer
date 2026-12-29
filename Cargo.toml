@@ -24,7 +24,8 @@ card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.8.0", fe
 dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.6.0" }
 grid-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.8.0" }
 rig-service = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.8.0" }
-wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.20.0" }
+wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.21.0" }
+wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.21.0" }
 aide = { version = "0.15", features = ["axum", "axum-json"] }
 anyhow = "1"
 axum = "0.8"

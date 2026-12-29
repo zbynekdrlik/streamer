@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, ensure};
 use card_encode::vulkan::EncodeError;
-use st_card::{Both, Encoded, Encoder, Held, Shelf};
+use st_card::{Both, Encoded, Encoder, Held, Offer, Shelf};
 use st_picture::{Picture, Share, Size};
 use st_send::{Packet, Queue};
 use tracing::error;
@@ -22,27 +22,54 @@ pub struct OnCard {
     // It goes first, and that ends the thread.
     encoder: Encoder,
     taking: Taking,
+    /// The small picture for the page. The broadcast goes on without it.
+    page: Option<Offer>,
     black: Held,
 }
 
 impl OnCard {
     /// For sources of this size and a broadcast with so many bits a second.
-    pub fn new(both: &Both, size: Size, bits: u32, queue: Arc<Queue>) -> anyhow::Result<Self> {
+    pub fn new(
+        both: &Both,
+        size: Size,
+        bits: u32,
+        queue: Arc<Queue>,
+        page: Option<Offer>,
+    ) -> anyhow::Result<Self> {
         let (y, c) = (vec![16; size.width() * size.height()], vec![128; size.width() / 2 * size.height()]);
         let black = Shelf::new(both.card(), size, 1)?.keep(&Picture::new(size, &y, &c, &c)?)?;
         let (encoder, encoded) = both.encoder(size, bits)?;
         let taking = thread::Builder::new().name("packets".into()).spawn(move || take(encoded, &queue))?;
-        Ok(Self { encoder, taking: Taking(Some(taking)), black })
+        Ok(Self { encoder, taking: Taking(Some(taking)), page, black })
+    }
+
+    fn show(&mut self, shown: st_card::Shown, preview: Option<Held>) {
+        let Some(page) = self.page.as_mut().filter(|page| page.is_seen()) else { return };
+        let due = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos() as i64);
+        if let Err(e) = page.show(shown, preview.unwrap_or_else(|| self.black.clone()), due) {
+            error!("the page has no picture any more: {e}");
+            self.page = None;
+        }
     }
 }
 
 impl Maker<Held> for OnCard {
-    fn make(&mut self, number: i64, shown: Shown<Option<Held>>, is_key: bool) -> anyhow::Result<()> {
+    fn make(
+        &mut self,
+        number: i64,
+        shown: Shown<Option<Held>>,
+        preview: Option<Held>,
+        is_key: bool,
+    ) -> anyhow::Result<()> {
         ensure!(self.taking.goes_on(), "nobody takes the encoded pictures any more");
         let Shown { first, fade } = shown.map(|picture| picture.unwrap_or_else(|| self.black.clone()));
         let fade = fade.map(|Fade { to, passed, all }| (to, Share::of(passed, all)));
-        let made = self.encoder.make(number, st_card::Shown { first, fade }, is_key);
-        made.with_context(|| format!("picture {number}"))
+        let shown = st_card::Shown { first, fade };
+        let made = self.encoder.make(number, shown.clone(), is_key);
+        made.with_context(|| format!("picture {number}"))?;
+        // The broadcast comes first on the card.
+        self.show(shown, preview);
+        Ok(())
     }
 }
 

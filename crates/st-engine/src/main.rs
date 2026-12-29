@@ -12,7 +12,8 @@ use dlink::{Config, Place};
 use grid_source::{Arrived, Decoded, Grid, Ticks};
 use sd_notify::NotifyState;
 use st_card::card_compute::Choice;
-use st_card::{Both, Encoder, Shelf};
+use st_card::card_share::ShareName;
+use st_card::{Both, Encoder, Offer, Shelf};
 use st_core::Setup;
 use st_desk::{Clock, Desk};
 use st_engine::{Air, Dante, Engine, Line, Live, OnCard, Strih, Timing};
@@ -28,8 +29,12 @@ use wstack_state::Link;
 /// Slots of the grid in a second.
 const RATE: u32 = 30;
 
-/// Besides those that wait for their turn: what the encoder holds, what is shown, and what comes just now.
-const HELD: usize = Encoder::HOLDS + 4;
+/// Besides those that wait for their turn: what the encoder and the small picture hold, what is shown, and what comes
+/// just now.
+const HELD: usize = Encoder::HOLDS + Offer::HOLDS + 4;
+
+/// The name of the small picture, where `streamer-view` finds it.
+const PAGE: &str = "streamer/page";
 
 /// The engine of streamer: takes the program of the strih, and makes and encodes the picture and the sound of the
 /// broadcast.
@@ -75,6 +80,9 @@ struct Args {
     /// The rate of the Dante network.
     #[arg(long, default_value_t = 96_000)]
     dante_rate: u32,
+    /// The folder where programs offer their pictures on the card. Without it the page has no picture.
+    #[arg(long)]
+    share: Option<PathBuf>,
     /// Bits a second of the picture.
     #[arg(long, default_value_t = 19_000_000)]
     picture_bits: u32,
@@ -136,7 +144,12 @@ fn main() -> anyhow::Result<()> {
     // Nobody is at the other end yet: the connection comes with the next version of restreamer (#4).
     let (queue, wanted) = (Arc::new(Queue::default()), watch::channel(None).0);
     let air = Air { queue: Arc::clone(&queue), wanted, told: mpsc::unbounded_channel().1 };
-    let maker = OnCard::new(&both, size, args.picture_bits, queue)?;
+    let page = args.share.and_then(|folder| {
+        let offer = ShareName::under(folder, PAGE).map_err(anyhow::Error::from);
+        let offer = offer.and_then(|name| Ok(both.offer(size, &name, None)?));
+        offer.inspect_err(|e| error!("the page has no picture: {e:#}")).ok()
+    });
+    let maker = OnCard::new(&both, size, args.picture_bits, queue, page)?;
     let mut ticks = Ticks::delayed(grid, Duration::from_millis(args.latency_ms.into()));
     let mut tick = ticks.wait();
     let mut engine = Engine::new(desk, requests, live, maker, args.sound_bits, tick.slot.0 as i64, air)?;

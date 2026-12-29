@@ -18,7 +18,7 @@ const KEY: u64 = 60;
 /// Where the pictures and the sound come from.
 pub trait Sources {
     /// A picture as it waits for its turn.
-    type Picture;
+    type Picture: Clone;
 
     /// The picture for a slot, or the last one again. None as long as none has come. It is asked for every slot that gets
     /// a picture, also of a source that nobody sees.
@@ -46,9 +46,15 @@ pub struct Air {
 
 /// Makes the picture of the broadcast and encodes it. What is encoded goes into the queue by itself.
 pub trait Maker<P> {
-    /// `number` is that of the picture in the broadcast. A source without a picture is black. After an error it is of
-    /// no use any more.
-    fn make(&mut self, number: i64, shown: Shown<Option<P>>, is_key: bool) -> anyhow::Result<()>;
+    /// `number` is that of the picture in the broadcast. The preview is only for who works here. A source without a
+    /// picture is black. After an error it is of no use any more.
+    fn make(
+        &mut self,
+        number: i64,
+        shown: Shown<Option<P>>,
+        preview: Option<P>,
+        is_key: bool,
+    ) -> anyhow::Result<()>;
 }
 
 pub struct Engine<S, M> {
@@ -132,18 +138,18 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
     }
 
     fn picture(&mut self, shown: Shown<SourceId>, slot: Slot, now: Now) -> anyhow::Result<()> {
-        let mut pictures = SourceId::ALL.map(|source| (source, self.sources.picture(source, slot)));
+        let pictures = SourceId::ALL.map(|source| (source, self.sources.picture(source, slot)));
         for source in SourceId::ALL {
             self.desk.hear(News::Signal(source, self.sources.signal(source)), now);
         }
-        // The two sources of a fade are never the same.
-        let shown = shown.map(|wanted| {
-            let found = pictures.iter_mut().find(|(source, _)| *source == wanted);
-            found.and_then(|(_, picture)| picture.take())
-        });
+        let picture = |wanted| {
+            let found = pictures.iter().find(|(source, _)| *source == wanted);
+            found.and_then(|(_, picture)| picture.clone())
+        };
+        let preview = picture(self.desk.state().preview);
         let is_key = self.air.queue.wants_key() || self.since_key >= KEY;
         self.since_key = if is_key { 1 } else { self.since_key + 1 };
-        self.maker.make(self.first + self.passed as i64, shown, is_key)
+        self.maker.make(self.first + self.passed as i64, shown.map(picture), preview, is_key)
     }
 
     fn sound(&mut self, shown: Shown<SourceId>, slot: Slot) {

@@ -46,6 +46,8 @@ struct Rig {
     dark: Vec<SourceId>,
     pictures: Vec<(SourceId, u64)>,
     sound: Vec<(SourceId, u64)>,
+    /// The last one that was given as the preview.
+    preview: Option<u8>,
 }
 
 #[derive(Clone, Default)]
@@ -78,10 +80,18 @@ impl Sources for Shared {
 struct Small {
     encoder: Encoder,
     queue: Arc<Queue>,
+    rig: Shared,
 }
 
 impl Maker<u8> for Small {
-    fn make(&mut self, number: i64, shown: Shown<Option<u8>>, is_key: bool) -> anyhow::Result<()> {
+    fn make(
+        &mut self,
+        number: i64,
+        shown: Shown<Option<u8>>,
+        preview: Option<u8>,
+        is_key: bool,
+    ) -> anyhow::Result<()> {
+        self.rig.0.lock().unwrap().preview = preview;
         let size = Size::new(WIDTH, HEIGHT)?;
         let share = shown.fade.map(|fade| Share::of(fade.passed, fade.all));
         let greys = [Some(shown.first), shown.fade.map(|fade| fade.to)];
@@ -140,7 +150,7 @@ impl Bench {
         let (rig, queue) = (Shared::default(), Arc::new(Queue::default()));
         let config = EncoderConfig::new().rate_control_mode(RateControlMode::Off).skip_frames(false);
         let encoder = Encoder::with_api_config(OpenH264API::from_source(), config).unwrap();
-        let maker = Small { encoder, queue: Arc::clone(&queue) };
+        let maker = Small { encoder, queue: Arc::clone(&queue), rig: rig.clone() };
         let first = FIRST as i64;
         let ((want, wanted), (tell, told)) = (watch::channel(None), mpsc::unbounded_channel());
         let air = Air { queue: Arc::clone(&queue), wanted: want, told };
@@ -289,6 +299,24 @@ fn picture_and_sound_fade_together() {
             "{n}: {pre} {pro}, not {share}"
         );
     }
+}
+
+/// Of a fade the preview shows the picture that goes, and that one goes out as well.
+#[test]
+fn the_preview_is_what_the_state_says() {
+    let mut bench = Bench::new();
+    let below = |bench: &Bench| bench.rig.0.lock().unwrap().preview;
+    let _post = bench.ask("preview", json!({"source": "post"}));
+    bench.beats(1);
+    assert_eq!(below(&bench), Some(120));
+    let _take = bench.ask("take", json!({"kind": "fade"}));
+    bench.beats(5);
+    assert_eq!(below(&bench), Some(60));
+    assert!((bench.seen()[5].1 - 76).abs() <= 1, "{:?}", bench.seen());
+    bench.rig.0.lock().unwrap().dark = vec![SourceId::Pre];
+    bench.beats(20);
+    assert_eq!(below(&bench), None, "it has no picture");
+    assert!((bench.seen()[25].1 - 120).abs() <= 1, "{:?}", bench.seen());
 }
 
 #[test]

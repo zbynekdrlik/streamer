@@ -293,12 +293,35 @@ dependencies = [
 
 [[package]]
 name = "card-encode"
+version = "2.3.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.3.0#c9606f676bb5c740248b2e831ce3f5f77fb8e922"
+dependencies = [
+ "card-share 2.3.0",
+ "pixelforge 0.16.0 (git+https://github.com/zbynekdrlik/vstack?tag=v2.3.0)",
+ "pixelforge-ash",
+ "rustix",
+ "tracing",
+]
+
+[[package]]
+name = "card-encode"
 version = "2.8.0"
 source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.8.0#849b5f9265b2154b1eb28195a62363840fdf46ab"
 dependencies = [
- "card-share",
- "pixelforge",
+ "card-share 2.8.0",
+ "pixelforge 0.16.0 (git+https://github.com/zbynekdrlik/vstack?tag=v2.8.0)",
  "pixelforge-ash",
+ "rustix",
+ "tracing",
+]
+
+[[package]]
+name = "card-share"
+version = "2.3.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.3.0#c9606f676bb5c740248b2e831ce3f5f77fb8e922"
+dependencies = [
+ "ash",
+ "libc",
  "rustix",
  "tracing",
 ]
@@ -1186,6 +1209,18 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 [[package]]
 name = "pixelforge"
 version = "0.16.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.3.0#c9606f676bb5c740248b2e831ce3f5f77fb8e922"
+dependencies = [
+ "futures-channel",
+ "futures-core",
+ "pixelforge-ash",
+ "thiserror",
+ "tracing",
+]
+
+[[package]]
+name = "pixelforge"
+version = "0.16.0"
 source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.8.0#849b5f9265b2154b1eb28195a62363840fdf46ab"
 dependencies = [
  "futures-channel",
@@ -1657,8 +1692,8 @@ name = "st-card"
 version = "0.6.0"
 dependencies = [
  "card-compute",
- "card-encode",
- "card-share",
+ "card-encode 2.8.0",
+ "card-share 2.8.0",
  "naga",
  "st-picture",
  "tempfile",
@@ -1697,7 +1732,7 @@ version = "0.6.0"
 dependencies = [
  "anyhow",
  "camera-box-jxs",
- "card-encode",
+ "card-encode 2.8.0",
  "clap",
  "dlink",
  "futures-util",
@@ -1790,6 +1825,16 @@ dependencies = [
  "symphonia-codec-aac",
  "symphonia-core",
  "thiserror",
+]
+
+[[package]]
+name = "st-view"
+version = "0.6.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "tracing-subscriber",
+ "wstack-view",
 ]
 
 [[package]]
@@ -2369,8 +2414,8 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wstack-state"
-version = "0.20.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.20.0#78c89f93c0559a18125b9f78af621f43be72f313"
+version = "0.21.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.21.0#b63c5436e237fa9ff1065a55237069d168f2fcb2"
 dependencies = [
  "aide",
  "axum",
@@ -2378,6 +2423,17 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "wstack-view"
+version = "0.21.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.21.0#b63c5436e237fa9ff1065a55237069d168f2fcb2"
+dependencies = [
+ "card-encode 2.3.0",
+ "card-share 2.3.0",
+ "sd-notify",
  "tracing",
 ]
 

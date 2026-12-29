@@ -3,6 +3,14 @@
 [profile.default]
 slow-timeout = { period = "10s", terminate-after = 3 }
 
+# These have a real card and go by the clock, so each of them needs the computer for itself.
+[test-groups]
+alone = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = 'binary(card) | (package(st-engine) & binary(program))'
+test-group = 'alone'
+
 # These two compute whole pictures in 4K on the processor, to compare them with those of a real card.
 [[profile.default.overrides]]
 filter = 'binary(encoder) | binary(offer)'

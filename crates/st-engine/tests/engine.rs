@@ -309,6 +309,18 @@ fn what_there_is_to_hear_is_given_while_somebody_listens() {
     assert_eq!(asked, [SourceId::Pre; 2]);
 }
 
+/// Each of them says once that it needs a key picture.
+#[test]
+fn one_key_picture_is_enough_for_both() {
+    let mut bench = Bench::new();
+    bench.beats(10);
+    bench.queue.open();
+    bench.reel.open();
+    bench.beats(5);
+    let is_key: Vec<_> = bench.pictures[10..].iter().map(|picture| picture.is_key).collect();
+    assert_eq!(is_key, [true, false, false, false, false]);
+}
+
 /// However much comes at once, the slot has its time: the rest is done with the next ones.
 #[test]
 fn a_flood_does_not_hold_up_a_slot() {

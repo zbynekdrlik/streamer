@@ -1,12 +1,14 @@
 use std::io;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use recording_file::{Begun, Folder, Room};
 
 use crate::Error;
+use crate::coming::Coming;
 
 /// Where the files go.
-pub trait Disk {
+pub trait Disk: Send + Sync + 'static {
     /// Begins a file and tells its name, which has this time in it (ns since 1970).
     fn begin(&self, start_ns: i64) -> io::Result<(Begun, String)>;
 
@@ -26,7 +28,7 @@ impl Disk for Folder {
 
 /// A disk on which something stays free, because others need it too.
 pub struct Space<D> {
-    disk: D,
+    disk: Arc<D>,
     /// So many bytes.
     kept: u64,
     room: Room,
@@ -34,16 +36,14 @@ pub struct Space<D> {
 
 impl<D: Disk> Space<D> {
     pub fn new(disk: D, kept: u64) -> Self {
-        Self { disk, kept, room: Room::default() }
+        Self { disk: Arc::new(disk), kept, room: Room::default() }
     }
 
-    /// Begins a file now, and gives this time and the name too.
-    pub fn begin(&mut self) -> Result<(Begun, i64, String), Error> {
+    /// Begins a file without waiting for it.
+    pub fn begin(&mut self) -> Result<Coming, Error> {
         self.check()?;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        let start_ns = now.as_nanos() as i64;
-        let (begun, name) = self.disk.begin(start_ns)?;
-        Ok((begun, start_ns, name))
+        Ok(Coming::new(Arc::clone(&self.disk), now.as_nanos() as i64)?)
     }
 
     /// Whether a recording may go on.

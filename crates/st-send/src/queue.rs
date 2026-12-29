@@ -70,11 +70,11 @@ impl Queue {
         *line = Line { state: State::Begins, is_key_wanted: true, left_out, ..Line::default() };
     }
 
-    /// The connection is gone. What waits for it is of no use to the next one.
-    pub fn close(&self) {
+    /// Nothing is wanted any more. Gives what still waits: when the connection is gone, it is of no use to the next one.
+    pub fn close(&self) -> VecDeque<Packet> {
         let mut line = self.line();
         let left_out = line.left_out;
-        *line = Line { left_out, ..Line::default() };
+        std::mem::replace(&mut *line, Line { left_out, ..Line::default() }).packets
     }
 
     /// Whether the next picture has to be a key picture. To be asked before each picture; it says so once.

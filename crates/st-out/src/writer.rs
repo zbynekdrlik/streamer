@@ -13,9 +13,6 @@ use crate::space::{Disk, Space};
 /// After an error the next file begins so much later. A broken disk would else get one with every key picture.
 const PAUSE: Duration = Duration::from_secs(10);
 
-/// Pictures between two looks at the room on the disk, a second of them.
-const LOOK: u32 = 30;
-
 /// So many pieces of the sound wait for the first picture, some two seconds of it.
 const EARLY: usize = 100;
 
@@ -38,8 +35,6 @@ struct Recording {
     early: VecDeque<Packet>,
     /// No file is begun before this time.
     pauses: Option<Instant>,
-    /// Pictures until the next look at the room.
-    looks_in: u32,
 }
 
 impl<D: Disk> Writer<D> {
@@ -55,7 +50,7 @@ impl<D: Disk> Writer<D> {
             Message::Begin { run, config } => {
                 self.end();
                 let (file, early, pauses) = (None, VecDeque::new(), None);
-                self.recording = Some(Recording { run, config, file, early, pauses, looks_in: LOOK });
+                self.recording = Some(Recording { run, config, file, early, pauses });
                 None
             }
             Message::Packet(packet) => self.write(packet, now),
@@ -85,14 +80,14 @@ impl<D: Disk> Writer<D> {
 
     fn write(&mut self, packet: Packet, now: Instant) -> Option<Answer> {
         let recording = self.recording.as_mut()?;
-        let (run, had_file) = (recording.run, recording.file.is_some());
-        let written = match had_file {
-            true => recording.go_on(&packet, &mut self.space),
-            false => recording.begin(packet, &mut self.space, self.size, now),
+        let run = recording.run;
+        let written = match recording.file {
+            Some(_) => recording.go_on(&packet, &mut self.space),
+            None => recording.begin(packet, &mut self.space, self.size, now).map(|()| None),
         };
         let file = match written {
-            Ok(()) if had_file => return None,
-            Ok(()) => Some(recording.file.as_ref()?.name.clone()),
+            Ok(None) => return None,
+            Ok(name) => name,
             Err(e) => {
                 warn!("recording {run} is not written: {e}");
                 recording.pauses = Some(now + PAUSE);
@@ -139,14 +134,14 @@ impl Recording {
         self.early.drain(..).try_for_each(|sound| file.put(&sound))
     }
 
-    fn go_on<D: Disk>(&mut self, packet: &Packet, space: &mut Space<D>) -> Result<(), Error> {
+    /// Gives the name of the file once there is one.
+    fn go_on(&mut self, packet: &Packet, space: &mut Space<impl Disk>) -> Result<Option<String>, Error> {
+        let Some(file) = &mut self.file else { return Ok(None) };
         if matches!(packet, Packet::Picture(_)) {
-            self.looks_in -= 1;
-            if self.looks_in == 0 {
-                self.looks_in = LOOK;
-                space.check()?;
-            }
+            space.check()?;
         }
-        self.file.as_mut().map_or(Ok(()), |file| file.put(packet))
+        let name = file.begun()?;
+        file.put(packet)?;
+        Ok(name)
     }
 }

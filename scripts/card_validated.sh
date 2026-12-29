@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# st-card's tests under Vulkan's validation layer. The Vulkan on the processor forgives a missing barrier and a wrong
+# layout; the layer names them, but only prints it.
+#
+# A layer newer than Ubuntu 24.04's (VK_LAYER_PATH, LD_LIBRARY_PATH) also names VUID-StandaloneSpirv-None-10684, a known
+# fault of the shader's compiler (gfx-rs/wgpu#11034) that no driver minds.
+set -euo pipefail
+
+out="$(mktemp)"
+trap 'rm -f "$out"' EXIT
+# The first two names are for layers of 2024 and before, the others for later ones.
+if ! VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation \
+  VK_LAYER_ENABLES=VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT \
+  VK_LAYER_VALIDATE_SYNC=1 VK_LAYER_SYNCVAL_SHADER_ACCESSES_HEURISTIC=1 VK_LOADER_DEBUG=layer \
+  cargo nextest run --locked -p st-card --success-output immediate >"$out" 2>&1; then
+  cat "$out"
+  exit 1
+fi
+if ! grep -q 'Insert instance layer.*VK_LAYER_KHRONOS_validation' "$out"; then
+  echo "::error::the validation layer is not there (vulkan-validationlayers)"
+  exit 1
+fi
+if grep -F 'Validation Error' -A 4 "$out"; then
+  echo "::error::the validation layer found the faults above"
+  exit 1
+fi
+grep -F Summary "$out"
+echo "the validation layer found nothing"

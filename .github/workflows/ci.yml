@@ -41,9 +41,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
-      # For the assembler code of SVT-JPEG-XS, which `grid-source` builds.
-      - name: nasm
-        run: sudo apt-get update -q && sudo apt-get install -y -q nasm
+      # nasm builds SVT-JPEG-XS for `grid-source`; the others are a Vulkan that computes on the processor.
+      - name: Packages
+        run: sudo apt-get update -q && sudo apt-get install -y -q nasm libvulkan1 mesa-vulkan-drivers
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
@@ -54,6 +54,8 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Tests
         run: cargo nextest run --locked --workspace
+      - name: The card's work under Vulkan's validation layer
+        run: sudo apt-get install -y -q vulkan-validationlayers && scripts/card_validated.sh
 
   # The threshold is the first measured value minus 2; it only goes up.
   coverage:
@@ -65,15 +67,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: llvm-tools-preview
-      # For the assembler code of SVT-JPEG-XS, which `grid-source` builds.
-      - name: nasm
-        run: sudo apt-get update -q && sudo apt-get install -y -q nasm
+      # nasm builds SVT-JPEG-XS for `grid-source`; the others are a Vulkan that computes on the processor.
+      - name: Packages
+        run: sudo apt-get update -q && sudo apt-get install -y -q nasm libvulkan1 mesa-vulkan-drivers
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-llvm-cov,cargo-nextest
       - name: Coverage
-        run: cargo llvm-cov nextest --locked --workspace --fail-under-lines 97
+        run: |
+          # Only a card that encodes can test these three, see .cargo/mutants.toml.
+          cargo llvm-cov nextest --locked --workspace --fail-under-lines 97 \
+            --ignore-filename-regex 'st-card/src/encoder\.rs|st-engine/src/(card|main)\.rs'
 
   deny:
     name: cargo deny
@@ -99,9 +104,9 @@ jobs:
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
-      # For the assembler code of SVT-JPEG-XS, which `grid-source` builds.
-      - name: nasm
-        run: sudo apt-get update -q && sudo apt-get install -y -q nasm
+      # nasm builds SVT-JPEG-XS for `grid-source`; the others are a Vulkan that computes on the processor.
+      - name: Packages
+        run: sudo apt-get update -q && sudo apt-get install -y -q nasm libvulkan1 mesa-vulkan-drivers
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:

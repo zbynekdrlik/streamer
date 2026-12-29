@@ -36,8 +36,8 @@ fn seen(plan: &Plan, plane: usize) -> Vec<u8> {
 /// A plane with all of its rows. In 4:2:0 a row of colour stands between two of the brightness, as the old samples of
 /// the brightness stand between the new ones.
 fn whole(picture: &Picture, plane: usize) -> Vec<u8> {
-    let old = picture.planes[plane];
-    if plane == 0 || !picture.is_halved {
+    let old = picture.planes()[plane];
+    if plane == 0 || !picture.is_halved() {
         return old.to_vec();
     }
     let (width, height) = (picture.size().width() / 2, picture.size().height());

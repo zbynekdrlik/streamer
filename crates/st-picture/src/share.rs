@@ -17,6 +17,11 @@ impl Share {
         Self(share as u32)
     }
 
+    /// Out of 65,536.
+    pub fn part(self) -> u32 {
+        self.0
+    }
+
     /// Both samples together, the second one with its share.
     pub(crate) fn mix(self, first: u8, second: u8) -> u8 {
         let sum = u32::from(first) * (Self::WHOLE - self.0) + u32::from(second) * self.0;

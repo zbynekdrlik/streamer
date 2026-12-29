@@ -9,8 +9,17 @@ unsound = "all"
 
 [licenses]
 allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
-# matchit finds the address of a request for axum. The licence only asks for its text beside a program that is given away.
-exceptions = [{ crate = "matchit", allow = ["MIT", "BSD-3-Clause"] }]
+# These licences only ask for their text beside a program that is given away.
+exceptions = [
+    # Finds the address of a request for axum.
+    { crate = "matchit", allow = ["MIT", "BSD-3-Clause"] },
+    # Opens the system's Vulkan.
+    { crate = "libloading", allow = ["ISC"] },
+    # Encodes on the graphics card, inside of vstack's card-encode.
+    { crate = "pixelforge", allow = ["MIT", "BSD-2-Clause"] },
+    # Only while building, for the compiler of the shader.
+    { crate = "foldhash", allow = ["Zlib"] },
+]
 confidence-threshold = 0.9
 
 [licenses.private]

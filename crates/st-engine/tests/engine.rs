@@ -260,8 +260,11 @@ fn picture_and_sound_fade_together() {
     let mut bench = Bench::new();
     bench.beats(5);
     let mut answer = bench.ask("program", json!({"source": "pro", "kind": "fade"}));
-    bench.beats(25);
+    bench.beats(15);
     assert!(matches!(answer.try_recv().unwrap(), Outcome::Done(_)));
+    // The state is that from before the slot in which it is asked for.
+    assert_eq!([(); 2].map(|()| bench.state().transition.active), [true, false]);
+    bench.beats(8);
     // 500 ms are 15 pictures, and the line begins with the one after the command.
     let share = |n: u64| (n.saturating_sub(5) as f64 / 15.0).min(1.0);
     let seen = bench.seen();

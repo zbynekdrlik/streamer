@@ -49,8 +49,11 @@ pub struct Engine<S, M> {
     aac: Aac,
     queue: Arc<Queue>,
     watcher: Watcher,
-    /// The number of the next picture. It goes on by one for each slot that passes, also when the clock is set.
-    next: i64,
+    /// The number of the first picture, and when it was made.
+    first: i64,
+    began_ms: Option<u64>,
+    /// The slots since then. Also when the clock is set, it goes on by one for each.
+    passed: u64,
     /// Pictures since the last key picture.
     since_key: u64,
 }
@@ -68,7 +71,19 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
     ) -> anyhow::Result<Self> {
         let aac = Aac::new(bits, first * PICTURE as i64)?;
         let watcher = Watcher::default();
-        Ok(Self { desk, requests, sources, maker, aac, queue, watcher, next: first, since_key: KEY })
+        Ok(Self {
+            desk,
+            requests,
+            sources,
+            maker,
+            aac,
+            queue,
+            watcher,
+            first,
+            began_ms: None,
+            passed: 0,
+            since_key: KEY,
+        })
     }
 
     /// What a decoder of the sound has to know first.
@@ -82,9 +97,13 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         for missed in (1..=tick.missed).rev() {
             let shown = self.watcher.next(self.desk.state());
             self.sound(shown, tick.slot.back(missed));
-            self.next += 1;
+            self.passed += 1;
             self.since_key += 1;
         }
+        // The rules go by the time of the slots. A thread that was woken late would else end a fade before the slots
+        // that it missed, because only the next tick tells of them.
+        let began_ms = *self.began_ms.get_or_insert(now.run_ms);
+        let now = Now { run_ms: began_ms + self.passed * 100 / 3, ..now };
         while let Ok(request) = self.requests.try_recv() {
             self.desk.serve(request, now, || self.sources.inputs());
         }
@@ -92,7 +111,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         let shown = self.watcher.next(self.desk.state());
         self.picture(shown, tick.slot, now)?;
         self.sound(shown, tick.slot);
-        self.next += 1;
+        self.passed += 1;
         Ok(())
     }
 
@@ -108,7 +127,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         });
         let is_key = self.queue.wants_key() || self.since_key >= KEY;
         self.since_key = if is_key { 1 } else { self.since_key + 1 };
-        self.maker.make(self.next, shown, is_key)
+        self.maker.make(self.first + self.passed as i64, shown, is_key)
     }
 
     fn sound(&mut self, shown: Shown<SourceId>, slot: Slot) {

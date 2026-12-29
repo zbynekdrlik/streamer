@@ -7,7 +7,7 @@ use std::process::{Child, Command};
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{Played, files, read};
+use common::{Played, files, has_index, read};
 use st_beside::reel::offer;
 use st_send::Queue;
 use tempfile::TempDir;
@@ -138,7 +138,7 @@ async fn a_file_is_whole_when_the_engine_is_gone_and_when_the_program_ends() {
         let _ = timeout(SOON, engine.offers).await;
         let file = folder.path().join(names.last().unwrap());
         let is_whole = async {
-            while !shown(&file).1 {
+            while !has_index(&file) {
                 sleep(Duration::from_millis(50)).await;
             }
         };

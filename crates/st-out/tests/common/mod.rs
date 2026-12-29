@@ -75,12 +75,17 @@ pub struct Read {
     pub has_index: bool,
 }
 
-/// Also of a file that was cut.
-pub fn read(path: &Path) -> Read {
+/// Whether a file was ended. It can be one that is still written.
+pub fn has_index(path: &Path) -> bool {
     let bytes = fs::read(path).unwrap();
     let last = |id: [u8; 4]| bytes.windows(4).rposition(|four| four == id);
     // The index comes after the last block. At the beginning only its place is kept.
-    let has_index = last([0x1c, 0x53, 0xbb, 0x6b]) > last([0x1f, 0x43, 0xb6, 0x75]);
+    last([0x1c, 0x53, 0xbb, 0x6b]) > last([0x1f, 0x43, 0xb6, 0x75])
+}
+
+/// Also of a file that was cut.
+pub fn read(path: &Path) -> Read {
+    let has_index = has_index(path);
     let stream = MediaSourceStream::new(Box::new(File::open(path).unwrap()), Default::default());
     let mut reader = MkvReader::try_new(stream, FormatOptions::default()).unwrap();
     let track = |kind| reader.first_track(kind).map(|track| track.id);

@@ -20,7 +20,7 @@ const SECOND: i64 = 1_000_000_000;
 /// A file that is being written.
 pub struct File {
     /// Its name, as soon as the disk has begun it.
-    begins: Receiver<io::Result<String>>,
+    begins: Receiver<Result<String, Error>>,
     name: Option<String>,
     film: Film,
     writing: Writing,
@@ -44,10 +44,14 @@ impl File {
     }
 
     /// Its name, once, when the disk has begun it.
-    pub fn begun(&mut self) -> io::Result<Option<String>> {
+    pub fn begun(&mut self) -> Result<Option<String>, Error> {
         let Ok(name) = self.begins.try_recv() else { return Ok(None) };
         self.name = Some(name?);
         Ok(self.name.clone())
+    }
+
+    pub fn is_begun(&self) -> bool {
+        self.name.is_some()
     }
 
     pub fn put(&mut self, packet: &Packet) -> Result<(), Error> {

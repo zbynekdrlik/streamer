@@ -1,17 +1,12 @@
 use std::path::Path;
 use std::pin::pin;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use st_beside::{hear, say};
-use tokio::net::UnixStream;
-use tokio::time::sleep;
+use st_beside::{connected, hear, say};
 use tracing::{info, warn};
 
 use crate::space::Disk;
 use crate::writer::Writer;
-
-/// Between two tries to reach the engine.
-const TURN: Duration = Duration::from_millis(100);
 
 /// Writes what the engine at this socket records, until `ends`. When the engine is gone, its file ends and the next one
 /// begins with the next engine.
@@ -44,16 +39,4 @@ pub async fn run<D: Disk>(socket: &Path, mut writer: Writer<D>, ends: impl Futur
         writer.end();
     }
     writer.close();
-}
-
-async fn connected(socket: &Path) -> UnixStream {
-    let mut is_told = false;
-    loop {
-        match UnixStream::connect(socket).await {
-            Ok(engine) => return engine,
-            Err(e) if !std::mem::replace(&mut is_told, true) => warn!("the engine is not there: {e}"),
-            Err(_) => {}
-        }
-        sleep(TURN).await;
-    }
 }

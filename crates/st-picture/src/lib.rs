@@ -10,12 +10,14 @@
 //!
 //! Everything is counted in whole numbers. [`cpu`] and [`Page::draw`] say what the right picture is, to the byte.
 
+mod bgra;
 pub mod cpu;
 mod lanczos;
 mod page;
 mod picture;
 mod share;
 
+pub use bgra::of_a_page;
 pub use page::Page;
 pub use picture::{Error, Picture, Program, Size};
 pub use share::Share;

@@ -20,17 +20,27 @@ fn begin(played: &Played, run: u64) -> Message {
     Message::Begin { run, config: played.config() }
 }
 
+/// The number of a recording and its file.
+type File = (u64, Option<String>);
+
+fn file(answer: Answer) -> Option<File> {
+    match answer {
+        Answer::File { run, name } => Some((run, name)),
+        Answer::Room(_) => None,
+    }
+}
+
 /// What is said to all of it.
-fn write(writer: &mut Writer<impl Disk>, packets: Vec<Packet>, now: Instant) -> Vec<Answer> {
-    packets.into_iter().filter_map(|packet| writer.hear(Message::Packet(packet), now)).collect()
+fn write(writer: &mut Writer<impl Disk>, packets: Vec<Packet>, now: Instant) -> Vec<File> {
+    packets.into_iter().filter_map(|packet| file(writer.hear(Message::Packet(packet), now)?)).collect()
 }
 
 /// The next word about the file, which can take a moment. The sound that asks for it is from before the recording.
-fn answer(writer: &mut Writer<impl Disk>, now: Instant) -> Answer {
+fn answer(writer: &mut Writer<impl Disk>, now: Instant) -> File {
     let began = Instant::now();
     loop {
         let early = Sound { at: (FIRST - 100) * 1600, data: vec![0; 8] };
-        if let Some(answer) = writer.hear(Message::Packet(Packet::Sound(early)), now) {
+        if let Some(answer) = writer.hear(Message::Packet(Packet::Sound(early)), now).and_then(file) {
             return answer;
         }
         assert!(began.elapsed() < Duration::from_secs(20), "it says nothing");
@@ -39,7 +49,7 @@ fn answer(writer: &mut Writer<impl Disk>, now: Instant) -> Answer {
 }
 
 /// Writes this and gives the one word about the file, which can come meanwhile or later.
-fn told(writer: &mut Writer<impl Disk>, packets: Vec<Packet>, now: Instant) -> Answer {
+fn told(writer: &mut Writer<impl Disk>, packets: Vec<Packet>, now: Instant) -> File {
     let answers = write(writer, packets, now);
     assert!(answers.len() <= 1, "{answers:?}");
     answers.into_iter().next().unwrap_or_else(|| answer(writer, now))
@@ -87,7 +97,7 @@ fn a_recording_is_one_file_with_all_of_it() {
 
     let [file] = &files(folder.path())[..] else { panic!("one file") };
     let name = file.file_name().unwrap().to_str().unwrap().to_owned();
-    assert_eq!(answers, [Answer { run: 7, file: Some(name) }]);
+    assert_eq!(answers, [(7, Some(name))]);
     let read = read(file);
     assert!(read.has_index);
     assert_shows(&read, 7, 7 + pictures);
@@ -137,9 +147,9 @@ struct Mine {
 }
 
 /// With its number.
-struct File(Begun, Mine, usize);
+struct Counted(Begun, Mine, usize);
 
-impl Target for File {
+impl Target for Counted {
     fn put(&self, bytes: &[u8], at: u64) -> io::Result<()> {
         let _stands = (self.2 == 0).then(|| self.1.stands.read().unwrap());
         match self.1.is_broken.load(Ordering::Relaxed) {
@@ -159,7 +169,7 @@ impl Disk for Mine {
         let number = self.begun.fetch_add(1, Ordering::Relaxed);
         let _waits = self.waits.read().unwrap();
         let (file, name) = Disk::begin(&self.folder, start_ns)?;
-        Ok((Box::new(File(file, self.clone(), number)), name))
+        Ok((Box::new(Counted(file, self.clone(), number)), name))
     }
 
     fn left(&self) -> io::Result<u64> {
@@ -209,7 +219,7 @@ fn nothing_is_lost_while_the_disk_begins_a_file() {
     assert!(write(&mut writer, packets.clone(), now).is_empty(), "there is no file yet");
     goes.send(()).unwrap();
     holds.join().unwrap();
-    assert!(answer(&mut writer, now).file.is_some());
+    assert!(answer(&mut writer, now).1.is_some());
 
     // Also when the recording is over before there is a file.
     writer.hear(begin(&played, 2), now);
@@ -235,7 +245,7 @@ fn after_an_error_it_goes_on_with_another_file() {
     let (mut writer, now) = (Writer::new(disk.clone(), 5 * GB, SIZE), Instant::now());
     let mut played = Played::new();
     writer.hear(begin(&played, 1), now);
-    assert!(told(&mut writer, played.slots(40, 40), now).file.is_some());
+    assert!(told(&mut writer, played.slots(40, 40), now).1.is_some());
 
     disk.is_broken.store(true, Ordering::Relaxed);
     let mut answers = Vec::new();
@@ -244,7 +254,7 @@ fn after_an_error_it_goes_on_with_another_file() {
         answers.extend(write(&mut writer, played.slots(5, 5), now));
         sleep(Duration::from_millis(5));
     }
-    assert_eq!(answers, [Answer { run: 1, file: None }]);
+    assert_eq!(answers, [(1, None)]);
     disk.is_broken.store(false, Ordering::Relaxed);
     let soon = now + Duration::from_millis(9900);
     assert!(write(&mut writer, played.slots(5, 1), soon).is_empty());
@@ -253,7 +263,7 @@ fn after_an_error_it_goes_on_with_another_file() {
     let later = now + Duration::from_secs(10);
     let not_key = played.next(false);
     assert!(write(&mut writer, not_key, later).is_empty());
-    assert!(told(&mut writer, played.slots(30, 30), later).file.is_some());
+    assert!(told(&mut writer, played.slots(30, 30), later).1.is_some());
     writer.close();
     let second = read(&files(folder.path())[1]);
     assert!(second.has_index && second.pictures.len() == 30, "{second:?}");
@@ -268,12 +278,12 @@ fn a_folder_that_is_not_there_is_tried_again() {
     let (mut writer, now) = (Writer::new(mine, 0, SIZE), Instant::now());
     let mut played = Played::new();
     writer.hear(begin(&played, 1), now);
-    assert_eq!(told(&mut writer, played.slots(1, 1), now), Answer { run: 1, file: None });
+    assert_eq!(told(&mut writer, played.slots(1, 1), now), (1, None));
     std::fs::create_dir(&disk).unwrap();
     write(&mut writer, played.slots(5, 1), now + Duration::from_millis(9900));
     assert!(files(&disk).is_empty(), "not with each key picture");
     let later = now + Duration::from_secs(10);
-    assert!(told(&mut writer, played.slots(5, 5), later).file.is_some());
+    assert!(told(&mut writer, played.slots(5, 5), later).1.is_some());
     writer.close();
     assert_eq!(read(&files(&disk)[0]).pictures.len(), 5);
 }
@@ -285,24 +295,27 @@ fn the_disk_is_not_filled() {
     let (mut writer, now) = (Writer::new(disk.clone(), 5 * GB, SIZE), Instant::now());
     let mut played = Played::new();
     let left = |bytes| disk.left.store(bytes, Ordering::Relaxed);
+    left(7 * GB);
+    assert_eq!(writer.room()(), Answer::Room(2 * GB));
     left(5 * GB - 1);
+    assert_eq!(writer.room()(), Answer::Room(0));
     writer.hear(begin(&played, 1), now);
     // One word, though each picture is a key picture.
-    assert_eq!(told(&mut writer, played.slots(1, 1), now), Answer { run: 1, file: None });
+    assert_eq!(told(&mut writer, played.slots(1, 1), now), (1, None));
     assert!(write(&mut writer, played.slots(5, 1), now).is_empty());
     assert!(files(folder.path()).is_empty());
 
     // Not at once again when there is a little more.
     let mut at = now + Duration::from_secs(10);
     left(5 * GB);
-    assert_eq!(told(&mut writer, played.slots(5, 5), at), Answer { run: 1, file: None });
+    assert_eq!(told(&mut writer, played.slots(5, 5), at), (1, None));
     left(6 * GB);
     at += Duration::from_secs(10);
-    assert!(told(&mut writer, played.slots(35, 35), at).file.is_some());
+    assert!(told(&mut writer, played.slots(35, 35), at).1.is_some());
     left(5 * GB);
     assert!(write(&mut writer, played.slots(30, 40), at).is_empty());
     left(5 * GB - 1);
-    assert_eq!(write(&mut writer, played.slots(30, 40), at), [Answer { run: 1, file: None }]);
+    assert_eq!(write(&mut writer, played.slots(30, 40), at), [(1, None)]);
     writer.close();
     let [file] = &files(folder.path())[..] else { panic!("one file") };
     let read = read(file);
@@ -320,7 +333,7 @@ fn a_recording_does_not_wait_for_the_end_of_the_last_one() {
     for run in 1..=2 {
         writer.hear(begin(&played, run), now);
         let answer = told(&mut writer, played.slots(40, 40), now);
-        assert_eq!((answer.run, answer.file.is_some()), (run, true));
+        assert_eq!((answer.0, answer.1.is_some()), (run, true));
     }
     // The second one is whole long before the first.
     writer.end();

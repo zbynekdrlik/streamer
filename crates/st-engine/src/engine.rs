@@ -61,12 +61,20 @@ impl<T: Clone> Way<T> {
     }
 }
 
+/// How many whole hours of a broadcast with so many bits a second are in so many bytes.
+pub fn hours(bytes: u64, bits: u32) -> u32 {
+    let hour = (u64::from(bits) * 3600 / 8).max(1);
+    (bytes / hour).try_into().unwrap_or(u32::MAX)
+}
+
 /// Where all that is made goes. The broadcast and the recording are the same bits.
 pub struct Out {
     /// `st_send::broadcast` is at its other end, and says whether it goes out.
     pub air: Way<bool>,
     /// `st_beside::reel::offer` is at its other end, and names the file that is written.
     pub reel: Way<Option<String>>,
+    /// So many whole hours of a recording still fit on the disk. None while nobody knows it.
+    pub room: watch::Receiver<Option<u32>>,
     /// `st_beside::sound::serve` is at its other end.
     pub sounds: Sounds,
 }
@@ -180,6 +188,10 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         if let Some((run, file)) = self.out.reel.news() {
             self.desk.hear(News::Recorded { run, file }, now);
         }
+        if self.out.room.has_changed().unwrap_or_default() {
+            let hours = *self.out.room.borrow_and_update();
+            self.desk.hear(News::Room(hours), now);
+        }
         self.desk.step(now);
         let Wanted { broadcast, recording, .. } = self.desk.wanted();
         self.out.air.want(broadcast.on.then_some(broadcast.run));
@@ -226,5 +238,20 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
                 Err(e) => error!("a piece of the sound is missing: {e}"),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_disk_takes_only_whole_hours() {
+        // 8.694 GB an hour.
+        assert_eq!(
+            [8_693_999_999, 8_694_000_000, 100_000_000_000].map(|left| hours(left, 19_320_000)),
+            [0, 1, 11]
+        );
+        assert_eq!(hours(u64::MAX, 0), u32::MAX);
     }
 }

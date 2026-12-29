@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use st_beside::reel::{Answer, Message, offer};
+use st_beside::reel::{Answer, Message, Told as Now, offer};
 use st_beside::{hear, say};
 use st_send::{Packet, Picture, Queue, Sound};
 use tempfile::TempDir;
@@ -31,6 +31,8 @@ struct Rig {
     wanted: watch::Sender<Option<u64>>,
     queue: Arc<Queue>,
     told: Told,
+    /// How much can still be recorded.
+    left: Arc<Mutex<Vec<Option<u64>>>>,
     task: JoinHandle<()>,
     path: PathBuf,
     _folder: TempDir,
@@ -43,14 +45,18 @@ impl Rig {
         let socket = UnixListener::bind(&path).unwrap();
         let (wanted, wants) = watch::channel(None);
         let (queue, told) = (Arc::<Queue>::default(), Told::default());
+        let left = Arc::<Mutex<Vec<Option<u64>>>>::default();
         let task = tokio::spawn({
-            let (queue, told) = (Arc::clone(&queue), Arc::clone(&told));
+            let (queue, told, left) = (Arc::clone(&queue), Arc::clone(&told), Arc::clone(&left));
             async move {
-                offer(socket, &CONFIG, &queue, wants, |run, file| told.lock().unwrap().push((run, file)))
-                    .await;
+                let tell = |now| match now {
+                    Now::File(run, file) => told.lock().unwrap().push((run, file)),
+                    Now::Room(bytes) => left.lock().unwrap().push(bytes),
+                };
+                offer(socket, &CONFIG, &queue, wants, tell).await;
             }
         });
-        Self { wanted, queue, told, task, path, _folder: folder }
+        Self { wanted, queue, told, left, task, path, _folder: folder }
     }
 
     async fn out(&self) -> UnixStream {
@@ -88,7 +94,7 @@ impl Rig {
 }
 
 async fn writes(out: &mut UnixStream, run: u64, name: &str) {
-    say(out, &Answer { run, file: Some(name.into()) }).await.unwrap();
+    say(out, &Answer::File { run, name: Some(name.into()) }).await.unwrap();
 }
 
 async fn next(out: &mut UnixStream) -> Option<Message> {
@@ -110,8 +116,8 @@ async fn a_recording_begins_with_a_key_picture_and_ends() {
     for packet in [sound, picture(3, true), picture(4, false)] {
         assert_eq!(next(&mut out).await, Some(Message::Packet(packet)));
     }
-    say(&mut out, &Answer { run: 7, file: Some("a ž.mkv".into()) }).await.unwrap();
-    say(&mut out, &Answer { run: 7, file: None }).await.unwrap();
+    say(&mut out, &Answer::File { run: 7, name: Some("a ž.mkv".into()) }).await.unwrap();
+    say(&mut out, &Answer::File { run: 7, name: None }).await.unwrap();
     assert_eq!(rig.told(2).await, [(7, Some("a ž.mkv".into())), (7, None)]);
 
     // What waited until the end belongs to it.
@@ -271,4 +277,22 @@ async fn whoever_takes_nothing_is_let_go() {
     drop(stuck);
     let mut out = rig.out().await;
     assert_eq!(next(&mut out).await, Some(begin(1)));
+}
+
+#[tokio::test]
+async fn it_is_known_how_much_fits_while_somebody_is_there() {
+    let rig = Rig::new();
+    let mut out = rig.out().await;
+    for left in [5, 4] {
+        say(&mut out, &Answer::Room(left)).await.unwrap();
+    }
+    drop(out);
+    let is_told = async {
+        while rig.left.lock().unwrap().len() < 3 {
+            sleep(Duration::from_millis(1)).await;
+        }
+    };
+    timeout(SOON, is_told).await.expect("it is not said");
+    assert_eq!(*rig.left.lock().unwrap(), [Some(5), Some(4), None]);
+    assert_eq!(rig.told(0).await, [], "nobody wants a recording");
 }

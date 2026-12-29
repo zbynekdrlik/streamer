@@ -135,6 +135,7 @@ struct Bench {
     reel: Arc<Queue>,
     to_record: watch::Receiver<Option<u64>>,
     tell_file: watch::Sender<Option<(u64, Option<String>)>>,
+    room: watch::Sender<Option<u32>>,
     sounds: Sounds,
     slot: u64,
     /// Slots since the start, also those that were missed.
@@ -163,8 +164,9 @@ impl Bench {
         let air = Way { queue: Arc::clone(&queue), wanted: want, told };
         let ((want, to_record), (tell_file, told)) = (watch::channel(None), watch::channel(None));
         let sounds = sounds();
-        let out =
-            Out { air, reel: Way { queue: Arc::clone(&reel), wanted: want, told }, sounds: sounds.clone() };
+        let reel_way = Way { queue: Arc::clone(&reel), wanted: want, told };
+        let (room, told) = watch::channel(None);
+        let out = Out { air, reel: reel_way, room: told, sounds: sounds.clone() };
         let maker = Small { encoder, queues: out.queues(), rig: rig.clone() };
         let engine = Engine::new(desk, taken, rig.clone(), maker, 320_000, FIRST as i64, out).unwrap();
         queue.open();
@@ -178,6 +180,7 @@ impl Bench {
             reel,
             to_record,
             tell_file,
+            room,
             sounds,
             slot: FIRST,
             passed: 0,
@@ -608,4 +611,9 @@ fn a_recording_is_wanted_and_its_file_said() {
     let _answer = bench.ask("recording", json!({"on": false}));
     bench.beat(0);
     assert_eq!(*bench.to_record.borrow_and_update(), None);
+    for hours in [Some(9), None] {
+        bench.room.send(hours).unwrap();
+        bench.beat(0);
+        assert_eq!(bench.state().recording.fits_hours, hours);
+    }
 }

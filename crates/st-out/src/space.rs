@@ -49,6 +49,11 @@ impl<D: Disk> Space<D> {
         })
     }
 
+    /// So many bytes can still be recorded: none when the disk is away. It may wait for the disk.
+    pub fn left(&self) -> u64 {
+        self.disk.left().map_or(0, |left| left.saturating_sub(self.kept))
+    }
+
     /// Whether a recording may go on. While one is written this waits for no disk of this computer: what it needs is in
     /// the memory then.
     pub fn check(&self) -> Result<(), Error> {

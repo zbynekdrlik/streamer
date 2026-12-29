@@ -99,3 +99,20 @@ fn settings_that_are_lost_are_told_until_some_are_saved() {
     bench.streamer.change(&same, TOOL, bench.now).unwrap();
     assert_eq!(alerts(&bench), []);
 }
+
+#[test]
+fn it_is_said_before_the_disk_is_full() {
+    let mut bench = Bench::new();
+    assert_eq!(bench.state().recording.fits_hours, None, "nobody knows it yet");
+    let mut told = |hours| {
+        bench.hear(News::Room(hours));
+        assert_eq!(bench.state().recording.fits_hours, hours);
+        let alert = bench.state().alerts.first();
+        alert.map(|alert| (alert.code, alert.text.clone()))
+    };
+    assert_eq!([told(Some(8)), told(None)], [None, None]);
+    let few = "Na záznam ostáva miesto už len na 7 h".to_owned();
+    assert_eq!(told(Some(7)), Some((AlertCode::DiskLow, few)));
+    let none = "Záznam sa nemá kam zapísať, disk je plný alebo chýba".to_owned();
+    assert_eq!(told(Some(0)), Some((AlertCode::DiskLow, none)));
+}

@@ -44,6 +44,12 @@ impl<D: Disk> Writer<D> {
         Self { space: Arc::new(Space::new(disk, kept)), size, recording: None, ending: Vec::new() }
     }
 
+    /// How much can still be recorded, by a question that may wait for the disk.
+    pub fn room(&self) -> impl Fn() -> Answer + Send + Clone + 'static {
+        let space = Arc::clone(&self.space);
+        move || Answer::Room(space.left())
+    }
+
     /// Does what the engine says, and gives what it has to know of the recording. It waits for the disk only when that has
     /// stood for many seconds.
     pub fn hear(&mut self, message: Message, now: Instant) -> Option<Answer> {
@@ -98,7 +104,7 @@ impl<D: Disk> Writer<D> {
                 None
             }
         };
-        Some(Answer { run, file })
+        Some(Answer::File { run, name: file })
     }
 
     fn finish(&mut self, file: File) {

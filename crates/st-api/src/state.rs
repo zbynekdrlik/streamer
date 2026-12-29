@@ -162,6 +162,10 @@ pub struct Recording {
     /// The file that is being written. Only in the state `writing`.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub file: Option<String>,
+    /// How many whole hours of a recording the disk still takes, also while nothing is recorded. Missing while nobody
+    /// knows it.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub fits_hours: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -198,6 +202,8 @@ pub enum AlertCode {
     BroadcastDown,
     /// It is to be recorded and nothing is written.
     RecordingFailed,
+    /// The disk takes only a few more hours of a recording.
+    DiskLow,
     /// What was wanted before the start is not known. A person has to look what is on the air.
     Forgotten,
     /// What is wanted now does not get to the disk, and a restart would not go on with it.

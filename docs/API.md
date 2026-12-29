@@ -37,7 +37,7 @@ The exact description is made from the code and served by streamer itself: a pag
     { "id": "test", "name": "TEST", "signal": "off" }
   ],
   "broadcast": { "on": true, "by": "companion", "sinceMs": 1797931800000, "state": "retrying" },
-  "recording": { "on": true, "sinceMs": 1797932100000, "endsAtMs": 1797932542033, "state": "writing", "file": "2026-12-22 10-00-00.mkv" },
+  "recording": { "on": true, "sinceMs": 1797932100000, "endsAtMs": 1797932542033, "state": "writing", "file": "2026-12-22 10-00-00.mkv", "fitsHours": 61 },
   "alerts": [ { "code": "broadcast_down", "text": "Vysielanie nejde von, streamer sa pripája znova" } ]
 }
 ```
@@ -47,8 +47,8 @@ The exact description is made from the code and served by streamer itself: a pag
 - `program` goes out, `preview` goes out next. They are never the same. During a fade `program` is the new source from the first picture on, and `transition.from` the one that fades away.
 - `signal` is `ok`, `late` (pictures come, but too late for their place), `lost` (they stopped), or `off` (none since the start). With `late` and `lost` the last picture stays.
 - **`broadcast`: `on` is what was asked for, `state` what is.** `on: false` is a wanted end, and `by` says who wanted it. `on: true` with a `state` other than `live` is no end: `connecting` was not live yet, `retrying` is an outage, and streamer connects again by itself.
-- `recording.state` is `off`, `starting` (nothing is in the file yet), `writing`, with the name of the `file`, or `failed` (streamer tries again by itself). `by` is missing when streamer began or ended it by its own rule. `sinceMs` says since when it is on, `endsAtMs` when it ends by itself.
-- `alerts` are for the operator, in Slovak. Their codes: `no_picture` (of what is on the air or in the preview), `broadcast_down` (an outage, or 10 s without restreamer taking it), `recording_failed`, `forgotten` (streamer does not know what was on before its start; until a person does something, also over another start), `not_kept` (what is wanted, or a saved setting, does not get to the disk, so a restart would not go on with it), `settings_lost` (the settings on the disk are damaged; the usual ones hold until somebody saves some, also over another start).
+- `recording.state` is `off`, `starting` (nothing is in the file yet), `writing`, with the name of the `file`, or `failed` (streamer tries again by itself). `by` is missing when streamer began or ended it by its own rule. `sinceMs` says since when it is on, `endsAtMs` when it ends by itself. `fitsHours` is how many whole hours the disk still takes, also while nothing is recorded; it is missing while nobody knows it.
+- `alerts` are for the operator, in Slovak. Their codes: `no_picture` (of what is on the air or in the preview), `broadcast_down` (an outage, or 10 s without restreamer taking it), `recording_failed`, `disk_low` (less than 8 hours of a recording fit on the disk), `forgotten` (streamer does not know what was on before its start; until a person does something, also over another start), `not_kept` (what is wanted, or a saved setting, does not get to the disk, so a restart would not go on with it), `settings_lost` (the settings on the disk are damaged; the usual ones hold until somebody saves some, also over another start).
 
 ## What comes from the strih
 
@@ -227,3 +227,4 @@ People are `companion` and `page`; `--people` says others. `--box` is the name o
 | `/sim/inputs` | `{"picture": {"lost": 3}, "sound": {"lost": 480, "signal": "lost"}}`, or a part of it | so many of the next pictures and samples are lost, less than half a second of them, and the sound comes (`ok`) or not. An outage of the picture is the `signal` above, one of the sound the `signal` here |
 | `/sim/restreamer` | `{"works": false}` | an outage of the broadcast |
 | `/sim/disk` | `{"works": false}` | the recording cannot be written |
+| `/sim/disk/room` | `{"hours": 5}` | so many hours of a recording still fit |

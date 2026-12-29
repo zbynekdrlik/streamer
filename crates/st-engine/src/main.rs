@@ -11,13 +11,14 @@ use clap::Parser;
 use dlink::{Config, Place};
 use grid_source::{Arrived, Decoded, Grid, Ticks};
 use sd_notify::NotifyState;
+use st_beside::reel::Told;
 use st_beside::sound;
 use st_card::card_compute::Choice;
 use st_card::card_share::ShareName;
 use st_card::{Both, Encoder, Held, Offer, Shelf};
 use st_core::Setup;
 use st_desk::{Clock, Desk};
-use st_engine::{Dante, Engine, Line, Live, OnCard, Out, Pages, Strih, Timing, Way};
+use st_engine::{Dante, Engine, Line, Live, OnCard, Out, Pages, Strih, Timing, Way, hours};
 use st_picture::{Picture, Size};
 use st_send::Queue;
 use tokio::runtime::Runtime;
@@ -168,7 +169,8 @@ fn main() -> anyhow::Result<()> {
     // Nobody is at the other end yet: the connection comes with the next version of restreamer (#4).
     let air = way().0;
     let (reel, (reel_wanted, reel_tell)) = way();
-    let out = Out { air, reel, sounds };
+    let (room, room_told) = watch::channel(None);
+    let out = Out { air, reel, room: room_told, sounds };
     let reel_queue = Arc::clone(&out.reel.queue);
     let page = args.share.and_then(|folder| {
         let offer = ShareName::under(folder, PAGE).map_err(anyhow::Error::from);
@@ -180,9 +182,13 @@ fn main() -> anyhow::Result<()> {
     let mut tick = ticks.wait();
     let mut engine = Engine::new(desk, requests, live, maker, args.sound_bits, tick.slot.0 as i64, out)?;
     let config = engine.config().to_vec();
+    let bits = args.picture_bits + args.sound_bits;
     runtime.spawn(async move {
         // The engine is gone when nobody hears it.
-        let tell = |run, file| drop(reel_tell.send(Some((run, file))));
+        let tell = |told| match told {
+            Told::File(run, file) => drop(reel_tell.send(Some((run, file)))),
+            Told::Room(left) => drop(room.send(left.map(|left| hours(left, bits)))),
+        };
         st_beside::reel::offer(reel_socket, &config, &reel_queue, reel_wanted, tell).await;
     });
     let mut systemd = Systemd::ready();

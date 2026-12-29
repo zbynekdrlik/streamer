@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use common::{Played, files, has_index, read};
 use st_beside::reel::offer;
-use st_send::Queue;
+use st_send::{Packet, Queue};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 use tokio::sync::{mpsc, watch};
@@ -45,6 +45,8 @@ impl Drop for Out {
 struct Engine {
     played: Played,
     queue: Arc<Queue>,
+    /// So many bytes of picture and sound.
+    made: u64,
     wanted: watch::Sender<Option<u64>>,
     told: mpsc::UnboundedReceiver<(u64, Option<String>)>,
     offers: JoinHandle<()>,
@@ -62,7 +64,7 @@ impl Engine {
             let tell = |run, file| drop(tell.send((run, file)));
             offer(socket, &config, &theirs, wants, tell).await;
         });
-        Self { played, queue, wanted, told, offers }
+        Self { played, queue, made: 0, wanted, told, offers }
     }
 
     /// Makes picture after picture until a file is begun, and gives its name.
@@ -79,7 +81,13 @@ impl Engine {
     async fn goes_on(&mut self, slots: usize) {
         for _ in 0..slots {
             let is_key = self.queue.wants_key();
-            self.played.next(is_key).into_iter().for_each(|packet| self.queue.put(packet));
+            for packet in self.played.next(is_key) {
+                self.made += match &packet {
+                    Packet::Picture(picture) => picture.data.len(),
+                    Packet::Sound(sound) => sound.data.len(),
+                } as u64;
+                self.queue.put(packet);
+            }
             sleep(Duration::from_millis(5)).await;
         }
     }
@@ -105,8 +113,16 @@ async fn a_recording_goes_on_after_a_crash_of_the_program() {
     let mut out = Out::start(folder.path(), folder.path());
     engine.wanted.send(Some(1)).unwrap();
     let first = engine.begins().await;
-    // A second of it is a block of the file, and each second it is made sure of.
-    engine.goes_on(400).await;
+    let first = folder.path().join(first);
+    engine.goes_on(250).await;
+    let made = engine.made;
+    // It comes onto the disk while more is made, however slow that disk is.
+    let grows = async {
+        while std::fs::metadata(&first).unwrap().len() < made {
+            engine.goes_on(20).await;
+        }
+    };
+    timeout(SOON, grows).await.expect("nothing comes onto the disk");
     drop(out);
     out = Out::start(folder.path(), folder.path());
     let second = engine.begins().await;
@@ -114,7 +130,7 @@ async fn a_recording_goes_on_after_a_crash_of_the_program() {
     engine.wanted.send(None).unwrap();
     sleep(Duration::from_millis(200)).await;
     out.stop();
-    let (pictures, has_index) = shown(&folder.path().join(first));
+    let (pictures, has_index) = shown(&first);
     assert!(pictures > 200 && !has_index, "{pictures} pictures of the one that was cut");
     let (pictures, has_index) = shown(&folder.path().join(second));
     assert!(pictures >= 50 && has_index, "{pictures} pictures of the one after it");

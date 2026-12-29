@@ -67,7 +67,10 @@ fn the_picture_of_a_slot_is_the_one_that_the_strih_sent_for_it() {
     };
     let strih = Strih::start(line.clone(), grid(), keep).unwrap();
     assert_eq!((strih.signal(), strih.picture(Slot(1))), (Signal::Off, None));
-    assert!(Strih::start(line, grid(), keep).is_err(), "somebody else listens there");
+    assert!(Strih::start(line.clone(), grid(), keep).is_err(), "somebody else listens there");
+
+    let short = Line { listen: free_port(), latency_ms: 50, ..line };
+    assert!(Strih::start(short, grid(), keep).is_err(), "it waits longer than that");
 
     let sender = sender(listen);
     let (mut ticks, mut exact) = (Ticks::new(grid()), 0);

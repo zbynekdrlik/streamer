@@ -117,6 +117,8 @@ struct Bench {
     slot: u64,
     /// Slots since the start, also those that were missed.
     passed: u64,
+    /// So much later than its slot it is woken.
+    late_ms: u64,
     /// What was made until now.
     pictures: Vec<st_send::Picture>,
     sound: Vec<st_send::Sound>,
@@ -140,14 +142,24 @@ impl Bench {
         let engine =
             Engine::new(desk, taken, rig.clone(), maker, 320_000, first, Arc::clone(&queue)).unwrap();
         queue.open();
-        Self { engine, rig, requests, queue, slot: FIRST, passed: 0, pictures: Vec::new(), sound: Vec::new() }
+        Self {
+            engine,
+            rig,
+            requests,
+            queue,
+            slot: FIRST,
+            passed: 0,
+            late_ms: 0,
+            pictures: Vec::new(),
+            sound: Vec::new(),
+        }
     }
 
     /// The next slot, after `missed` others.
     fn beat(&mut self, missed: u64) {
         self.slot += missed;
         self.passed += missed + 1;
-        let run_ms = self.passed * 100 / 3;
+        let run_ms = self.passed * 100 / 3 + self.late_ms;
         let now = Now { wall_ms: 1_000 + run_ms, run_ms };
         self.engine.beat(Tick { slot: Slot(self.slot), missed }, now).unwrap();
         self.slot += 1;
@@ -320,6 +332,26 @@ fn the_sound_has_no_leap_when_a_fade_ends_in_a_stall() {
     bench.beat(12);
     bench.beats(5);
     assert_eq!(bench.seen()[9..11], [(21, 180), (22, 180)]);
+    let pro = bench.heard(SourceId::Pro);
+    assert!(pro.len() >= 25);
+    for (n, pro) in pro.into_iter().enumerate() {
+        let share = ((n as f64 - 3.5) / 15.0).clamp(0.0, 1.0);
+        assert!((pro - share).abs() < 0.04, "{n}: {pro}, not {share}");
+    }
+}
+
+/// The slots that were missed meanwhile are told only with the next one.
+#[test]
+fn a_late_wake_up_does_not_end_a_fade() {
+    let mut bench = Bench::new();
+    bench.beats(4);
+    let _pro = bench.ask("program", json!({"source": "pro", "kind": "fade"}));
+    bench.beats(8);
+    bench.late_ms = 300;
+    bench.beat(0);
+    bench.late_ms = 0;
+    bench.beat(8);
+    bench.beats(5);
     let pro = bench.heard(SourceId::Pro);
     assert!(pro.len() >= 25);
     for (n, pro) in pro.into_iter().enumerate() {

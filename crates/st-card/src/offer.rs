@@ -11,9 +11,9 @@ use crate::{Held, Pager, Shown};
 /// The page has no picture any more. The broadcast does not need it.
 #[derive(Debug, thiserror::Error)]
 pub enum NoPage {
-    #[error("{0}")]
+    #[error(transparent)]
     Drawing(#[from] card_compute::Error),
-    #[error("{0}")]
+    #[error(transparent)]
     Sharing(#[from] CardError),
 }
 

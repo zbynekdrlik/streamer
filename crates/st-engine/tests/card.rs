@@ -2,6 +2,7 @@
 //! `cargo nextest run -p st-engine --test card`.
 
 use std::sync::Arc;
+use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use openh264::decoder::Decoder;
@@ -70,9 +71,33 @@ fn the_page_has_a_picture_while_somebody_takes_it() {
             break;
         }
         assert!(Instant::now() < end, "only {} pictures", seen.offered());
+        sleep(Duration::from_millis(33));
     }
     let due = seen.newest().unwrap().grid_ns;
     assert!((0..30_000_000_000).contains(&(due - before)), "{due} is not a time soon after {before}");
     drop(maker);
     assert!(ShareReader::connect(&name).is_err(), "it goes with the maker");
+}
+
+/// The page's pictures are encoded on the same card.
+#[test]
+fn the_page_gets_nothing_while_the_broadcast_is_behind() {
+    let size = Size::new(1920, 1080).unwrap();
+    let both = Both::open(&Choice::Best).expect("a card that computes and encodes H.264");
+    let folder = tempfile::tempdir().unwrap();
+    let name = ShareName::under(folder.path(), "page").unwrap();
+    let offer = both.offer(size, &name, None).unwrap();
+    let mut maker = OnCard::new(&both, size, 19_000_000, Default::default(), Some(offer)).unwrap();
+    let seen = ShareReader::connect(&name).unwrap();
+    let mut offered = Vec::new();
+    for number in 0..12 {
+        maker.make(number, Shown::only(None), None, number == 0).unwrap();
+        offered.push(seen.offered());
+        // After each third one there is time enough to encode them all.
+        if number % 3 == 2 {
+            sleep(Duration::from_millis(200));
+        }
+    }
+    let expected: Vec<_> = (0..12).map(|number| number / 3 + 1).collect();
+    assert_eq!(offered, expected);
 }

@@ -19,6 +19,7 @@ wstack-view = { workspace = true, features = ["card"] }
 [dev-dependencies]
 openh264 = "0.9"
 st-card.workspace = true
+st-engine.workspace = true
 st-picture.workspace = true
 tempfile.workspace = true
 

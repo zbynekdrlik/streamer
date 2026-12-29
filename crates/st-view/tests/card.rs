@@ -1,5 +1,4 @@
-//! From the engine's picture on the card to what a browser gets, with this test in the place of the engine and of the
-//! server. It needs a card that encodes H.264: `cargo nextest run -p st-view --test card`.
+//! From the engine's maker of the picture to what a browser gets, with this test in the place of the server. It needs a card that encodes H.264: `cargo nextest run -p st-view --test card`.
 
 use std::io::{ErrorKind, Read};
 use std::os::unix::net::UnixStream;
@@ -11,7 +10,8 @@ use openh264::decoder::Decoder;
 use openh264::formats::YUVSource;
 use st_card::card_compute::Choice;
 use st_card::card_share::ShareName;
-use st_card::{Both, Held, Shelf, Shown};
+use st_card::{Both, Held, Shelf};
+use st_engine::{Maker, OnCard, Shown};
 use st_picture::{Picture, Size};
 use wstack_view::message::Message;
 
@@ -45,7 +45,8 @@ fn a_page_gets_what_goes_out_and_the_preview() {
     let name = ShareName::under(folder.path(), "streamer/page").unwrap();
     let size = Size::new(1920, 1080).unwrap();
     let both = Both::open(&Choice::Best).expect("a card that computes and encodes H.264");
-    let mut offer = both.offer(size, &name, None).unwrap();
+    let offer = both.offer(size, &name, None).unwrap();
+    let mut maker = OnCard::new(&both, size, 19_000_000, Default::default(), Some(offer)).unwrap();
     let shelf = Shelf::new(both.card(), size, 2).unwrap();
     let flat = |grey: u8| -> Held {
         let (y, c) = (vec![grey; 1920 * 1080], vec![128; 960 * 1080]);
@@ -66,11 +67,11 @@ fn a_page_gets_what_goes_out_and_the_preview() {
     };
     server.set_nonblocking(true).unwrap();
 
-    let (mut rest, mut decoder, mut seen) = (Vec::new(), Decoder::new().unwrap(), 0);
+    let (mut rest, mut decoder, mut number, mut seen) = (Vec::new(), Decoder::new().unwrap(), 0, 0);
     while seen < 30 {
         assert!(Instant::now() < end, "only {seen} pictures");
-        let shown = Shown { first: first.clone(), fade: None };
-        offer.show(shown, preview.clone(), wstack_view::unix_ns()).unwrap();
+        maker.make(number, Shown::only(Some(first.clone())), Some(preview.clone()), number == 0).unwrap();
+        number += 1;
         while let Some(message) = message(&mut server, &mut rest) {
             let Message::Picture(head, stream) = Message::decode(&message).unwrap() else { continue };
             assert_eq!((head.width, head.height, head.key), (1280, 1440, seen == 0));

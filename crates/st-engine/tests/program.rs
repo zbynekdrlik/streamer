@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use st_api::{Ask, Inputs, Signal, SourceId, StreamerApi};
 use st_beside::reel::Message;
 use st_beside::{hear, pages, say};
+use st_card::card_share::{ShareName, ShareReader};
 use st_send::{Packet, Picture};
 use tempfile::TempDir;
 use tokio::net::UnixStream;
@@ -85,6 +86,7 @@ impl Rig {
         command.arg("--link").arg(folder.join("engine.sock")).arg("--keep").arg(folder);
         command.args(["--box", "test", "--strih", "strih-test", "--listen", &self.listen]);
         command.args(["--hold-ms", "60", "--latency-ms", "600", "--sound-ms", "147"]);
+        command.arg("--share").arg(folder);
         command.args(["--dante", "no-such-net", "--dante-name", "streamer-test"]);
         command
     }
@@ -161,6 +163,7 @@ async fn it_runs_until_it_is_asked_to_end() {
     let picture = timeout(SOON, shows).await.expect("it shows nothing");
     let right = ("strih-test", Signal::Ok);
     assert_eq!((picture.from.as_str(), picture.signal), right, "{picture:?}");
+    let page = ShareReader::connect(&ShareName::under(rig.folder.path(), "streamer/page").unwrap()).unwrap();
     rig.done(json!({"name": "program", "args": {"source": "test", "kind": "fade"}})).await;
     let state = link.watch().await.unwrap().state;
     assert_eq!((state.program, state.box_name.as_str()), (SourceId::Test, "test"));
@@ -170,6 +173,7 @@ async fn it_runs_until_it_is_asked_to_end() {
     assert!(matches!(&begin, Message::Begin { config, .. } if !config.is_empty()), "{begin:?}");
     assert!(picture.is_key && picture.data.len() > 1000, "{} bytes", picture.data.len());
 
+    assert!(page.offered() > 0, "the page has no picture");
     assert_eq!(engine.0.try_wait().unwrap(), None);
     let asked = Command::new("kill").arg(engine.0.id().to_string()).status().unwrap();
     assert!(asked.success() && engine.0.wait().unwrap().success());

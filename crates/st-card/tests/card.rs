@@ -213,6 +213,23 @@ impl Drop for Gate {
     }
 }
 
+/// The only room of the shelf is held, and free when the gate is open. Until then the card is hung up.
+fn is_held_until(gate: Gate, card: &Arc<Card>, shelf: Shelf, planes: &Planes) {
+    assert_eq!(shelf.keep(&planes.picture()).err(), Some(Full::NoRoom));
+    gate.open();
+    let end = Instant::now() + LIMIT;
+    while shelf.keep(&planes.picture()).is_err() {
+        assert!(Instant::now() < end, "it is never given back");
+        sleep(Duration::from_millis(5));
+    }
+    // The thread that waited has the card until its end, and a test must not end before it.
+    drop((shelf, gate));
+    while Arc::strong_count(card) > 1 {
+        assert!(Instant::now() < end, "somebody still has the card");
+        sleep(Duration::from_millis(5));
+    }
+}
+
 /// The card may hang when a broadcast ends, and it must not lose what it still reads.
 #[test]
 fn what_the_card_still_needs_outlives_the_drawer() {
@@ -227,20 +244,29 @@ fn what_the_card_still_needs_outlives_the_drawer() {
     // SAFETY: nobody else reads the images, and the semaphore is of this card.
     unsafe { drawer.draw(0, Shown { first, fade: None }, &[gate.opened()], LIMIT) }.unwrap();
     drop(drawer);
-    assert_eq!(shelf.keep(&planes.picture()).err(), Some(Full::NoRoom));
+    is_held_until(gate, &card, shelf, &planes);
+}
 
-    gate.open();
-    let end = Instant::now() + LIMIT;
-    while shelf.keep(&planes.picture()).is_err() {
-        assert!(Instant::now() < end, "it is never given back");
-        sleep(Duration::from_millis(5));
-    }
-    // The thread that waited has the card until its end, and a test must not end before it.
-    drop((shelf, gate));
-    while Arc::strong_count(&card) > 1 {
-        assert!(Instant::now() < end, "somebody still has the card");
-        sleep(Duration::from_millis(5));
-    }
+#[test]
+fn what_the_card_still_needs_outlives_the_pager() {
+    let card = card();
+    let size = Size::new(12, 6).unwrap();
+    let [shelf, other] = [(); 2].map(|()| Shelf::new(&card, size, 1).unwrap());
+    let planes = Planes::new(size, false, 1);
+    let mut drawer = Drawer::new(&card, 0, size, 1, &[]).unwrap();
+    let mut pager = Pager::new(&card, 0, size).unwrap();
+
+    let gate = Gate::new(&card);
+    let before = Shown { first: other.keep(&planes.picture()).unwrap(), fade: None };
+    // SAFETY: nobody else reads the images, and the semaphore is of this card.
+    unsafe { drawer.draw(0, before, &[gate.opened()], LIMIT) }.unwrap();
+    let first = shelf.keep(&planes.picture()).unwrap();
+    let shown = Shown { first: first.clone(), fade: None };
+    // SAFETY: nobody uses the images.
+    unsafe { pager.draw(shown, first, |_, _| (), &[]) }.unwrap().expect("the first one");
+    assert_eq!(shelf.keep(&planes.picture()).err(), Some(Full::NoRoom), "the pager has it");
+    drop((drawer, pager, other));
+    is_held_until(gate, &card, shelf, &planes);
 }
 
 /// The broadcast comes first: while the card is busy the page keeps the picture that it has.

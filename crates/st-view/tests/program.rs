@@ -1,4 +1,4 @@
-//! The program as systemd starts it. What it does on a card is tested where it comes from (`wstack-view`) and on the rig.
+//! The program as systemd starts it. What it does on a card is in `card.rs`.
 
 use std::process::Command;
 

@@ -1,6 +1,7 @@
 //! The broadcast made on the graphics card. CI has none that encodes, so `tests/card.rs` is run by hand.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -25,6 +26,8 @@ pub struct OnCard {
     /// The small picture for the page. The broadcast goes on without it.
     page: Option<Offer>,
     black: Held,
+    /// The number of the picture that was made last.
+    last: Option<i64>,
 }
 
 impl OnCard {
@@ -39,8 +42,8 @@ impl OnCard {
         let (y, c) = (vec![16; size.width() * size.height()], vec![128; size.width() / 2 * size.height()]);
         let black = Shelf::new(both.card(), size, 1)?.keep(&Picture::new(size, &y, &c, &c)?)?;
         let (encoder, encoded) = both.encoder(size, bits)?;
-        let taking = thread::Builder::new().name("packets".into()).spawn(move || take(encoded, &queues))?;
-        Ok(Self { encoder, taking: Taking(Some(taking)), page, black })
+        let taking = Taking::start(encoded, queues)?;
+        Ok(Self { encoder, taking, page, black, last: None })
     }
 
     fn show(&mut self, shown: st_card::Shown, preview: Option<Held>) {
@@ -48,7 +51,9 @@ impl OnCard {
         let due = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos() as i64);
         if let Err(e) = page.show(shown, preview.unwrap_or_else(|| self.black.clone()), due) {
             error!("the page has no picture any more: {e}");
-            self.page = None;
+            // Its end waits for the card, and the broadcast does not.
+            let page = self.page.take();
+            thread::spawn(move || drop(page));
         }
     }
 }
@@ -62,23 +67,28 @@ impl Maker<Held> for OnCard {
         is_key: bool,
     ) -> anyhow::Result<()> {
         ensure!(self.taking.goes_on(), "nobody takes the encoded pictures any more");
+        // The page's pictures are encoded on the same card. It gets none while the last one of the broadcast is not done.
+        let is_in_time = self.last.replace(number).is_none_or(|last| self.taking.has(last));
         let Shown { first, fade } = shown.map(|picture| picture.unwrap_or_else(|| self.black.clone()));
         let fade = fade.map(|Fade { to, passed, all }| (to, Share::of(passed, all)));
         let shown = st_card::Shown { first, fade };
         let made = self.encoder.make(number, shown.clone(), is_key);
         made.with_context(|| format!("picture {number}"))?;
         // The broadcast comes first on the card.
-        self.show(shown, preview);
+        if is_in_time {
+            self.show(shown, preview);
+        }
         Ok(())
     }
 }
 
-/// Until the encoder is gone.
-fn take(mut encoded: Encoded, queues: &[Arc<Queue>]) {
+/// Until the encoder is gone. `newest` is the number of the last one.
+fn take(mut encoded: Encoded, queues: &[Arc<Queue>], newest: &AtomicI64) {
     loop {
         match encoded.next(TURN) {
             Ok(Some(packet)) => {
                 let (slot, is_key, data) = (packet.grid_ns, packet.key, packet.data);
+                newest.store(slot, Ordering::Relaxed);
                 let packet = Packet::Picture(st_send::Picture { slot, is_key, data });
                 queues.iter().for_each(|queue| queue.put(packet.clone()));
             }
@@ -89,18 +99,36 @@ fn take(mut encoded: Encoded, queues: &[Arc<Queue>]) {
     }
 }
 
-struct Taking(Option<JoinHandle<()>>);
+/// The thread that takes the packets.
+struct Taking {
+    /// Always there until the end.
+    thread: Option<JoinHandle<()>>,
+    newest: Arc<AtomicI64>,
+}
 
 impl Taking {
+    fn start(encoded: Encoded, queues: [Arc<Queue>; 2]) -> std::io::Result<Self> {
+        let newest = Arc::new(AtomicI64::new(i64::MIN));
+        let theirs = Arc::clone(&newest);
+        let thread = thread::Builder::new().name("packets".into());
+        let thread = thread.spawn(move || take(encoded, &queues, &theirs))?;
+        Ok(Self { thread: Some(thread), newest })
+    }
+
     fn goes_on(&self) -> bool {
-        self.0.as_ref().is_some_and(|thread| !thread.is_finished())
+        self.thread.as_ref().is_some_and(|thread| !thread.is_finished())
+    }
+
+    /// Whether the picture with this number is encoded.
+    fn has(&self, number: i64) -> bool {
+        self.newest.load(Ordering::Relaxed) >= number
     }
 }
 
 impl Drop for Taking {
     /// A program that ends while this thread lets go of the card can crash in the driver.
     fn drop(&mut self) {
-        if self.0.take().is_some_and(|thread| thread.join().is_err()) {
+        if self.thread.take().is_some_and(|thread| thread.join().is_err()) {
             error!("the thread of the packets broke down");
         }
     }

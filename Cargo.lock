@@ -1846,6 +1846,7 @@ dependencies = [
  "clap",
  "openh264",
  "st-card",
+ "st-engine",
  "st-picture",
  "tempfile",
  "tracing-subscriber",

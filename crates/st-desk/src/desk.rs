@@ -1,9 +1,10 @@
 use std::io;
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use st_api::{Ask, Changed, Command, Failed, Outcome, Settings, State, StreamerApi};
-use st_core::{News, Now, Setup, Streamer, Wanted, check};
+use st_core::{News, Now, Refused, Setup, Streamer, Wanted, check};
 use tokio::sync::broadcast;
 use tracing::warn;
 use wstack_state::{Change, Done, Request, Watch};
@@ -27,7 +28,20 @@ struct Kept {
     wanted: Memory<Wanted>,
     /// Gets only what somebody has saved. So what comes with streamer can be another value in a newer one.
     /// None stands there when they were damaged and nobody has saved any since.
-    settings: Memory<Option<Settings>>,
+    settings: Memory<Option<Usable>>,
+}
+
+/// Settings that streamer would take from a client. A file with others is a damaged one.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Settings")]
+struct Usable(Settings);
+
+impl TryFrom<Settings> for Usable {
+    type Error = Refused;
+
+    fn try_from(settings: Settings) -> Result<Self, Refused> {
+        check(&settings).map(|()| Self(settings))
+    }
 }
 
 impl Desk {
@@ -47,16 +61,10 @@ impl Desk {
         };
         let are_lost = match settings {
             Remembered::Nothing => false,
-            Remembered::Kept(Some(settings)) => match check(&settings) {
-                Ok(()) => {
-                    setup.fade_ms = settings.fade_ms;
-                    false
-                }
-                Err(e) => {
-                    warn!("the settings on the disk cannot be used: {e}");
-                    true
-                }
-            },
+            Remembered::Kept(Some(Usable(settings))) => {
+                setup.fade_ms = settings.fade_ms;
+                false
+            }
             Remembered::Kept(None) | Remembered::Lost => true,
         };
         let mut streamer = Streamer::new(setup, wanted, now);
@@ -133,7 +141,7 @@ impl Desk {
         }
         self.tell();
         if let Some(kept) = &mut self.kept {
-            kept.settings.keep(Some(new), now);
+            kept.settings.keep(Some(Usable(new)), now);
         }
         Changed::Done
     }

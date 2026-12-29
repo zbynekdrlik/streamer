@@ -258,7 +258,9 @@ async fn damaged_settings_are_told_until_somebody_saves_some() {
     ];
     for damage in damages {
         damage(&file);
+        let text = fs::read(&file).ok();
         damaged(&path).await;
+        assert_eq!(fs::read(path.join("settings.damaged")).ok(), text, "somebody may still need it");
         fs::remove_file(&file).unwrap();
     }
 }

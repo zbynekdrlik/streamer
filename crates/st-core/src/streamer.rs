@@ -359,12 +359,12 @@ fn show(
     }
 }
 
-/// What is wrong and is not seen in the state itself.
 /// Whether the settings can be used.
 pub fn check(settings: &Settings) -> Result<(), Refused> {
     if settings.fade_ms > MAX_FADE_MS { Err(Refused::TooLong(settings.fade_ms)) } else { Ok(()) }
 }
 
+/// What is wrong and is not seen in the state itself.
 #[derive(Clone, Copy, Debug, Default)]
 struct Faults {
     is_down: bool,

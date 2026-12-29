@@ -10,10 +10,10 @@ use openh264::decoder::Decoder;
 use openh264::encoder::{Encoder, EncoderConfig, RateControlMode};
 use openh264::formats::{YUVSlices, YUVSource};
 use serde_json::{Value, json};
-use st_api::{Inputs, OnAir, Outcome, Signal, SourceId, State, StreamerApi};
+use st_api::{Inputs, OnAir, Outcome, Signal, SourceId, State, StreamerApi, Writing};
 use st_core::{Now, Setup};
 use st_desk::Desk;
-use st_engine::{Air, Engine, Maker, Shown, Sources};
+use st_engine::{Engine, Maker, Out, Shown, Sources, Way};
 use st_picture::{Picture, Plan, Program, Share, Size, cpu};
 use st_send::{Packet, Queue};
 use st_sound::{Frame, PICTURE};
@@ -79,7 +79,7 @@ impl Sources for Shared {
 /// As the card does it, but on the processor and small.
 struct Small {
     encoder: Encoder,
-    queue: Arc<Queue>,
+    queues: [Arc<Queue>; 2],
     rig: Shared,
 }
 
@@ -114,7 +114,8 @@ impl Maker<u8> for Small {
             self.encoder.force_intra_frame();
         }
         let data = self.encoder.encode(&yuv)?.to_vec();
-        self.queue.put(Packet::Picture(st_send::Picture { slot: number, is_key, data }));
+        let packet = Packet::Picture(st_send::Picture { slot: number, is_key, data });
+        self.queues.iter().for_each(|queue| queue.put(packet.clone()));
         Ok(())
     }
 }
@@ -127,6 +128,10 @@ struct Bench {
     /// The broadcast that is wanted, and what is said about it.
     wanted: watch::Receiver<Option<u64>>,
     tell: mpsc::UnboundedSender<(u64, bool)>,
+    /// The same of the recording.
+    reel: Arc<Queue>,
+    to_record: watch::Receiver<Option<u64>>,
+    tell_file: mpsc::UnboundedSender<(u64, Option<String>)>,
     slot: u64,
     /// Slots since the start, also those that were missed.
     passed: u64,
@@ -147,14 +152,15 @@ impl Bench {
         };
         let desk = Desk::open(setup, None, Now { wall_ms: 1_000, run_ms: 0 }).unwrap();
         let (requests, taken) = mpsc::channel(8);
-        let (rig, queue) = (Shared::default(), Arc::new(Queue::default()));
+        let (rig, queue, reel) = (Shared::default(), Arc::<Queue>::default(), Arc::<Queue>::default());
         let config = EncoderConfig::new().rate_control_mode(RateControlMode::Off).skip_frames(false);
         let encoder = Encoder::with_api_config(OpenH264API::from_source(), config).unwrap();
-        let maker = Small { encoder, queue: Arc::clone(&queue), rig: rig.clone() };
-        let first = FIRST as i64;
         let ((want, wanted), (tell, told)) = (watch::channel(None), mpsc::unbounded_channel());
-        let air = Air { queue: Arc::clone(&queue), wanted: want, told };
-        let engine = Engine::new(desk, taken, rig.clone(), maker, 320_000, first, air).unwrap();
+        let air = Way { queue: Arc::clone(&queue), wanted: want, told };
+        let ((want, to_record), (tell_file, told)) = (watch::channel(None), mpsc::unbounded_channel());
+        let out = Out { air, reel: Way { queue: Arc::clone(&reel), wanted: want, told } };
+        let maker = Small { encoder, queues: out.queues(), rig: rig.clone() };
+        let engine = Engine::new(desk, taken, rig.clone(), maker, 320_000, FIRST as i64, out).unwrap();
         queue.open();
         Self {
             engine,
@@ -163,6 +169,9 @@ impl Bench {
             queue,
             wanted,
             tell,
+            reel,
+            to_record,
+            tell_file,
             slot: FIRST,
             passed: 0,
             late_ms: 0,
@@ -494,4 +503,40 @@ fn a_broadcast_is_wanted_and_its_connection_said() {
     let _answer = bench.ask("broadcast", json!({"on": false}));
     bench.beat(0);
     assert_eq!(*bench.wanted.borrow_and_update(), None);
+}
+
+/// The same bits as the broadcast, and each of the two begins with a key picture when it wants to.
+#[test]
+fn a_recording_is_wanted_and_its_file_said() {
+    let mut bench = Bench::new();
+    bench.beats(10);
+    assert!(!bench.to_record.has_changed().unwrap(), "nobody asked for one");
+    let _answer = bench.ask("recording", json!({"on": true}));
+    bench.beat(0);
+    let run = bench.to_record.borrow_and_update().expect("it is wanted");
+    assert_eq!((bench.state().recording.state, *bench.wanted.borrow()), (Writing::Starting, None));
+    bench.reel.open();
+    let (pictures, sounds) = (bench.pictures.len(), bench.sound.len());
+    bench.beats(5);
+    let mut recorded = (Vec::new(), Vec::new());
+    while let Some(packet) = bench.reel.take().now_or_never() {
+        match packet {
+            Packet::Picture(picture) => recorded.0.push(picture),
+            Packet::Sound(sound) => recorded.1.push(sound),
+        }
+    }
+    assert_eq!(recorded, (bench.pictures[pictures..].to_vec(), bench.sound[sounds..].to_vec()));
+    let keys: Vec<_> =
+        bench.pictures.iter().filter(|it| it.is_key).map(|it| it.slot as u64 - FIRST).collect();
+    assert_eq!(keys, [0, pictures as u64]);
+
+    for (file, state) in [(Some("a.mkv"), Writing::Writing), (None, Writing::Failed)] {
+        bench.tell_file.send((run, file.map(Into::into))).unwrap();
+        bench.beat(0);
+        let recording = bench.state().recording;
+        assert_eq!((recording.file.as_deref(), recording.state), (file, state));
+    }
+    let _answer = bench.ask("recording", json!({"on": false}));
+    bench.beat(0);
+    assert_eq!(*bench.to_record.borrow_and_update(), None);
 }

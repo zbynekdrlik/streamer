@@ -21,6 +21,7 @@ st-card.workspace = true
 st-core.workspace = true
 st-desk.workspace = true
 st-picture.workspace = true
+st-reel.workspace = true
 st-send.workspace = true
 st-sound.workspace = true
 tokio.workspace = true

@@ -14,6 +14,9 @@ use camera_box_jxs::jxs_send::{BppMode, JxsSender, LinkConfig, RawFrame, RawLayo
 use grid_source::{Grid, Ticks};
 use serde_json::json;
 use st_api::{Ask, Inputs, Signal, SourceId, StreamerApi};
+use st_reel::{Message, hear};
+use st_send::Packet;
+use tokio::net::UnixStream;
 use tokio::time::{sleep, timeout};
 use wstack_state::{Link, Outcome};
 
@@ -57,6 +60,7 @@ async fn it_runs_until_it_is_asked_to_end() {
     let socket = folder.path().join("engine.sock");
     let listen = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
     let mut command = Command::new(env!("CARGO_BIN_EXE_streamer-engine"));
+    command.arg("--out").arg(folder.path().join("out.sock"));
     command.arg("--link").arg(&socket).arg("--keep").arg(folder.path());
     command.args(["--box", "test", "--strih", "strih-test", "--listen", &listen]);
     command.args(["--hold-ms", "60", "--latency-ms", "600", "--sound-ms", "147"]);
@@ -89,6 +93,24 @@ async fn it_runs_until_it_is_asked_to_end() {
     assert!(matches!(done, Outcome::Done(_)), "{done:?}");
     let state = link.watch().await.unwrap().state;
     assert_eq!((state.program, state.box_name.as_str()), (SourceId::Test, "test"));
+
+    let record = serde_json::from_value(json!({"name": "recording", "args": {"on": true}})).unwrap();
+    let done = link.command_of(Some("page".into()), record).await;
+    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    let first = async {
+        let mut out = UnixStream::connect(folder.path().join("out.sock")).await.unwrap();
+        let begin = hear(&mut out).await.unwrap().unwrap();
+        // The sound of the first picture can come before it.
+        while let Some(message) = hear(&mut out).await.unwrap() {
+            if let Message::Packet(Packet::Picture(picture)) = message {
+                return (begin, picture);
+            }
+        }
+        panic!("it hung up");
+    };
+    let (begin, picture) = timeout(SOON, first).await.expect("nothing to record");
+    assert!(matches!(&begin, Message::Begin { config, .. } if !config.is_empty()), "{begin:?}");
+    assert!(picture.is_key && picture.data.len() > 1000, "{} bytes", picture.data.len());
 
     assert_eq!(engine.0.try_wait().unwrap(), None);
     let asked = Command::new("kill").arg(engine.0.id().to_string()).status().unwrap();

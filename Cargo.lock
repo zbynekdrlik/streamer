@@ -1745,6 +1745,7 @@ dependencies = [
  "st-core",
  "st-desk",
  "st-picture",
+ "st-reel",
  "st-send",
  "st-sound",
  "symphonia-codec-aac",

@@ -25,7 +25,7 @@ async fn what_is_shown_comes_out_of_the_queue() {
     let (dark, bright) = (flat(60), flat(180));
     let queue = Arc::new(Queue::default());
     queue.open();
-    let mut maker = OnCard::new(&both, size, 2_000_000, Arc::clone(&queue), None).unwrap();
+    let mut maker = OnCard::new(&both, size, 2_000_000, [Arc::clone(&queue), Arc::default()], None).unwrap();
     let fade = |passed| Some(Fade { to: Some(bright.clone()), passed, all: 4 });
     let shown = [
         (Shown::only(None), 16),
@@ -58,8 +58,7 @@ fn the_page_has_a_picture_while_somebody_takes_it() {
     let folder = tempfile::tempdir().unwrap();
     let name = ShareName::under(folder.path(), "page").unwrap();
     let offer = both.offer(size, &name, None).unwrap();
-    let queue = Arc::new(Queue::default());
-    let mut maker = OnCard::new(&both, size, 2_000_000, queue, Some(offer)).unwrap();
+    let mut maker = OnCard::new(&both, size, 2_000_000, Default::default(), Some(offer)).unwrap();
     maker.make(1, Shown::only(None), None, true).unwrap();
     let seen = ShareReader::connect(&name).unwrap();
     assert_eq!(seen.offered(), 0, "nobody was there for the first one");

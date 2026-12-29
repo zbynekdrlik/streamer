@@ -12,7 +12,7 @@ mod strih;
 
 pub use card::OnCard;
 pub use dante::{Dante, Timing};
-pub use engine::{Air, Engine, Maker, Sources};
+pub use engine::{Engine, Maker, Out, Sources, Way};
 pub use live::Live;
 pub use shown::{Fade, Shown};
 pub use strih::{Line, Strih};

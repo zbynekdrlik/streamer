@@ -17,7 +17,7 @@ use crate::shown::{Fade, Shown};
 /// So long the thread of the packets waits at once.
 const TURN: Duration = Duration::from_secs(1);
 
-/// Draws and encodes, and a thread of its own takes what is encoded to the queue.
+/// Draws and encodes, and a thread of its own takes what is encoded to the queues.
 pub struct OnCard {
     // It goes first, and that ends the thread.
     encoder: Encoder,
@@ -33,13 +33,13 @@ impl OnCard {
         both: &Both,
         size: Size,
         bits: u32,
-        queue: Arc<Queue>,
+        queues: [Arc<Queue>; 2],
         page: Option<Offer>,
     ) -> anyhow::Result<Self> {
         let (y, c) = (vec![16; size.width() * size.height()], vec![128; size.width() / 2 * size.height()]);
         let black = Shelf::new(both.card(), size, 1)?.keep(&Picture::new(size, &y, &c, &c)?)?;
         let (encoder, encoded) = both.encoder(size, bits)?;
-        let taking = thread::Builder::new().name("packets".into()).spawn(move || take(encoded, &queue))?;
+        let taking = thread::Builder::new().name("packets".into()).spawn(move || take(encoded, &queues))?;
         Ok(Self { encoder, taking: Taking(Some(taking)), page, black })
     }
 
@@ -74,12 +74,13 @@ impl Maker<Held> for OnCard {
 }
 
 /// Until the encoder is gone.
-fn take(mut encoded: Encoded, queue: &Queue) {
+fn take(mut encoded: Encoded, queues: &[Arc<Queue>]) {
     loop {
         match encoded.next(TURN) {
             Ok(Some(packet)) => {
                 let (slot, is_key, data) = (packet.grid_ns, packet.key, packet.data);
-                queue.put(Packet::Picture(st_send::Picture { slot, is_key, data }));
+                let packet = Packet::Picture(st_send::Picture { slot, is_key, data });
+                queues.iter().for_each(|queue| queue.put(packet.clone()));
             }
             Ok(None) => {}
             Err(EncodeError::Ended) => return,

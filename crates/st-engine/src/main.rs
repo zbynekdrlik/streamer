@@ -16,7 +16,7 @@ use st_card::card_share::ShareName;
 use st_card::{Both, Encoder, Offer, Shelf};
 use st_core::Setup;
 use st_desk::{Clock, Desk};
-use st_engine::{Air, Dante, Engine, Line, Live, OnCard, Strih, Timing};
+use st_engine::{Dante, Engine, Line, Live, OnCard, Out, Strih, Timing, Way};
 use st_picture::{Picture, Size};
 use st_send::Queue;
 use tokio::runtime::Runtime;
@@ -44,6 +44,9 @@ struct Args {
     /// The unix socket where `streamer-server` finds it.
     #[arg(long)]
     link: PathBuf,
+    /// The unix socket where `streamer-out` takes a recording and writes it.
+    #[arg(long)]
+    out: PathBuf,
     /// The name of this computer.
     #[arg(long = "box")]
     box_name: String,
@@ -139,20 +142,29 @@ fn main() -> anyhow::Result<()> {
     let inside = runtime.enter();
     let socket = wstack_state::bind(&args.link).context("the socket")?;
     runtime.spawn(wstack_state::serve_socket(socket, link));
+    let reel_socket = wstack_state::bind(&args.out).context("the socket for a recording")?;
     drop(inside);
 
     // Nobody is at the other end yet: the connection comes with the next version of restreamer (#4).
-    let (queue, wanted) = (Arc::new(Queue::default()), watch::channel(None).0);
-    let air = Air { queue: Arc::clone(&queue), wanted, told: mpsc::unbounded_channel().1 };
+    let air = way().0;
+    let (reel, (reel_wanted, reel_tell)) = way();
+    let out = Out { air, reel };
+    let reel_queue = Arc::clone(&out.reel.queue);
     let page = args.share.and_then(|folder| {
         let offer = ShareName::under(folder, PAGE).map_err(anyhow::Error::from);
         let offer = offer.and_then(|name| Ok(both.offer(size, &name, None)?));
         offer.inspect_err(|e| error!("the page has no picture: {e:#}")).ok()
     });
-    let maker = OnCard::new(&both, size, args.picture_bits, queue, page)?;
+    let maker = OnCard::new(&both, size, args.picture_bits, out.queues(), page)?;
     let mut ticks = Ticks::delayed(grid, Duration::from_millis(args.latency_ms.into()));
     let mut tick = ticks.wait();
-    let mut engine = Engine::new(desk, requests, live, maker, args.sound_bits, tick.slot.0 as i64, air)?;
+    let mut engine = Engine::new(desk, requests, live, maker, args.sound_bits, tick.slot.0 as i64, out)?;
+    let config = engine.config().to_vec();
+    runtime.spawn(async move {
+        // The engine is gone when nobody hears it.
+        let tell = |run, file| drop(reel_tell.send((run, file)));
+        st_reel::offer(reel_socket, &config, &reel_queue, reel_wanted, tell).await;
+    });
     let mut systemd = Systemd::ready();
     info!("the engine runs");
     while !ends.load(Ordering::Relaxed) {
@@ -168,6 +180,14 @@ fn main() -> anyhow::Result<()> {
         tick = ticks.wait();
     }
     Ok(())
+}
+
+/// What is at the other end of a [`Way`]: what is wanted, and where it is said how it stands.
+type Beyond<T> = (watch::Receiver<Option<u64>>, mpsc::UnboundedSender<(u64, T)>);
+
+fn way<T>() -> (Way<T>, Beyond<T>) {
+    let ((wanted, wants), (tell, told)) = (watch::channel(None), mpsc::unbounded_channel());
+    (Way { queue: Arc::new(Queue::default()), wanted, told }, (wants, tell))
 }
 
 /// Who started the program and ends it when it hangs. Nobody hears this when that was not systemd.

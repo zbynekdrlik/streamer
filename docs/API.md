@@ -4,7 +4,7 @@ For everything that controls or reads streamer: the Stream Deck (companion-updat
 
 The exact description is made from the code and served by streamer itself: a page to read at `/api/v1/docs`, OpenAPI at `/api/v1/openapi.json`, and JSON Schema of the WebSocket messages at `/api/v1/messages.json`. This file explains the ideas. The tests read the examples below.
 
-**As of 0.3.0 there is the [simulator](#the-simulator), with the real server and the real rules, and no streamer with pictures yet** (zbynekdrlik/streamer#4).
+**As of 0.4.0 there is the [simulator](#the-simulator), with the real server and the real rules, and no streamer with pictures yet** (zbynekdrlik/streamer#4).
 
 ## Basics
 
@@ -45,10 +45,32 @@ The exact description is made from the code and served by streamer itself: a pag
 - The first start has PRE on the air and POST in the preview, and so does one after which streamer does not know what was on. Every other start goes on with what was on.
 - `rev` grows by one with each change and begins at 0 when streamer starts anew. A client that connects takes the state it gets, whatever its number.
 - `program` goes out, `preview` goes out next. They are never the same. During a fade `program` is the new source from the first picture on, and `transition.from` the one that fades away.
-- `signal` is `ok`, `lost` (the last picture stays), or `off` (none since the start).
+- `signal` is `ok`, `late` (pictures come, but too late for their place), `lost` (they stopped), or `off` (none since the start). With `late` and `lost` the last picture stays.
 - **`broadcast`: `on` is what was asked for, `state` what is.** `on: false` is a wanted end, and `by` says who wanted it. `on: true` with a `state` other than `live` is no end: `connecting` was not live yet, `retrying` is an outage, and streamer connects again by itself.
 - `recording.state` is `off`, `starting` (nothing is in the file yet), `writing`, with the name of the `file`, or `failed` (streamer tries again by itself). `by` is missing when streamer began or ended it by its own rule. `endsAtMs` says when it ends by itself.
 - `alerts` are for the operator, in Slovak. Their codes: `no_picture` (of what is on the air or in the preview), `broadcast_down` (an outage, or 10 s without restreamer taking it), `recording_failed`, `forgotten` (streamer does not know what was on before its start; until a person does something, also over another start), `not_kept` (what is wanted, or a saved setting, does not get to the disk, so a restart would not go on with it), `settings_lost` (the settings on the disk are damaged; the usual ones hold until somebody saves some, also over another start).
+
+## What comes from the strih
+
+`GET /api/v1/inputs` has the counts of the strih's picture and of its sound. They are not in the state, because they change all the time. The words are those of vswitcher's `/api/v1/cameras` and `/api/v1/sound`.
+
+```json inputs
+{
+  "sinceMs": 1798560000000,
+  "picture": {
+    "from": "strih-snv", "way": "jpeg-xs", "signal": "ok",
+    "received": 90000, "damaged": 0, "lost": 0,
+    "shown": 90000, "repeated": 0, "dropped": 0, "offClock": 0, "latencyMs": 910,
+    "resendHoldMs": 893, "asked": 12, "askedSlices": 30, "recovered": 12, "tooLate": 0
+  },
+  "sound": { "signal": "ok", "delayMs": 147, "packets": 900000, "lost": 0, "gaps": 0, "underruns": 0 }
+}
+```
+
+- **The numbers count since `sinceMs`** and only grow. With another `sinceMs` they began at 0 again: the part of streamer that makes the picture was started anew, which the `run_id` of `/api/status` does not say.
+- Of the pictures, `received` came and could be read, `damaged` of them with a part missing, `lost` never came or could not be read, `dropped` came too late or gave their place to another one. `repeated` are the places on the grid that had to show the last picture again. There can also be `leftOut` (of the lost ones, those that the sender did not send) and `surplus` (of the dropped ones, those for which there was no place).
+- Of the sound, `lost` are samples, 48,000 for a second.
+- What nobody knows is left out and never 0. While the part that makes the picture does not answer, the answer is 503 (`unavailable`).
 
 ## Messages
 
@@ -176,6 +198,7 @@ People are `companion` and `page`; `--people` says others. `--box` is the name o
 
 | `PUT` | Body | What happens |
 |---|---|---|
-| `/sim/sources/{id}/signal` | `{"signal": "ok"}`, `lost`, `off` | a picture comes or is lost |
+| `/sim/sources/{id}/signal` | `{"signal": "ok"}`, `late`, `lost`, `off` | a picture comes, too late, or not at all; with `pro` its counts go that way too |
+| `/sim/inputs` | `{"picture": {"lost": 3}, "sound": {"lost": 480, "signal": "lost"}}`, or a part of it | so many pictures and samples more are lost, and the sound comes (`ok`) or not |
 | `/sim/restreamer` | `{"works": false}` | an outage of the broadcast |
 | `/sim/disk` | `{"works": false}` | the recording cannot be written |

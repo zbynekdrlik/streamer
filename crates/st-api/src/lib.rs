@@ -5,11 +5,13 @@
 
 mod command;
 mod door;
+mod inputs;
 mod settings;
 mod state;
 
 pub use command::*;
 pub use door::*;
+pub use inputs::*;
 pub use settings::*;
 pub use state::*;
 

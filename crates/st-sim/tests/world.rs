@@ -1,9 +1,9 @@
 //! The pretended surroundings with the real rules.
 
 use jiff::tz::TimeZone;
-use st_api::{Command, OnAir, OnArgs, Signal, SourceId, State, Switch, Writing};
+use st_api::{Command, OnAir, OnArgs, PictureInput, Signal, SoundInput, SourceId, State, Switch, Writing};
 use st_core::{Now, Setup, Streamer, Wanted};
-use st_sim::{Pretended, World};
+use st_sim::{Missing, Pretended, World};
 
 struct Bench {
     streamer: Streamer,
@@ -17,7 +17,7 @@ impl Bench {
         let now = Now { wall_ms: 1_798_560_000_000, run_ms: 50 };
         let setup =
             Setup { version: "0".into(), box_name: "sim".into(), fade_ms: 0, people: vec!["deck".into()] };
-        let world = World::new(TimeZone::get("Europe/Bratislava").unwrap());
+        let world = World::new("stream-snv", TimeZone::get("Europe/Bratislava").unwrap(), now);
         let mut bench = Self { streamer: Streamer::new(setup, Wanted::default(), now), world, now };
         bench.wait(0);
         bench
@@ -56,6 +56,14 @@ impl Bench {
 
     fn state(&self) -> &State {
         self.streamer.state()
+    }
+
+    fn picture(&self) -> PictureInput {
+        self.world.inputs().picture.unwrap()
+    }
+
+    fn sound(&self) -> SoundInput {
+        self.world.inputs().sound.unwrap()
     }
 
     fn on_air(&self) -> OnAir {
@@ -135,4 +143,51 @@ fn a_recording_has_the_time_of_its_beginning_for_a_name() {
         bench.streamer.apply(&command, "deck", bench.now).unwrap();
     }
     assert_eq!(bench.wait(0).tape(), (Writing::Writing, Some("2026-12-29 17-00-13.mkv")));
+}
+
+#[test]
+fn the_pictures_of_the_strih_are_counted() {
+    let mut bench = Bench::new();
+    assert_eq!(bench.world.inputs().since_ms, 1_798_560_000_000);
+    let counts = |bench: &Bench| {
+        let p = bench.picture();
+        (p.signal, p.received, p.shown, p.repeated, p.dropped, p.lost)
+    };
+    assert_eq!(bench.picture().from, "strih-snv");
+    assert_eq!(counts(&bench), (Signal::Ok, 0, 0, 0, 0, Some(0)));
+    bench.wait(2_000);
+    assert_eq!(counts(&bench), (Signal::Ok, 60, 60, 0, 0, Some(0)));
+    bench.pretend(Pretended::Signal(SourceId::Pro, Signal::Late)).wait(1_000);
+    assert_eq!(counts(&bench), (Signal::Late, 90, 60, 30, 30, Some(0)));
+    bench.pretend(Pretended::Signal(SourceId::Pro, Signal::Lost)).wait(1_000);
+    assert_eq!(counts(&bench), (Signal::Lost, 90, 60, 60, 30, Some(0)));
+    bench.pretend(Pretended::Signal(SourceId::Pro, Signal::Off)).wait(1_000);
+    assert_eq!(counts(&bench), (Signal::Off, 90, 60, 60, 30, Some(0)));
+    bench.pretend(Pretended::Signal(SourceId::Pro, Signal::Ok));
+    bench.pretend(Pretended::Signal(SourceId::Post, Signal::Lost)).wait(1_000);
+    assert_eq!(counts(&bench), (Signal::Ok, 120, 90, 60, 30, Some(0)), "POST does not come from the strih");
+    bench.pretend(Pretended::Missing(Missing { pictures: 3, ..Missing::default() }));
+    assert_eq!(counts(&bench), (Signal::Ok, 120, 90, 63, 30, Some(3)));
+    assert_eq!((bench.sound().lost, bench.sound().signal), (0, Signal::Ok));
+}
+
+#[test]
+fn the_sound_of_the_strih_is_counted() {
+    let mut bench = Bench::new();
+    let counts = |bench: &Bench| {
+        let s = bench.sound();
+        (s.signal, s.packets, s.lost)
+    };
+    bench.wait(1_000);
+    assert_eq!(counts(&bench), (Signal::Ok, 3_000, 0));
+    let missing = Missing { samples: 480, ..Missing::default() };
+    bench.pretend(Pretended::Missing(missing)).pretend(Pretended::Missing(missing));
+    assert_eq!(counts(&bench), (Signal::Ok, 3_000, 960));
+    let silent = Missing { sound: Some(Signal::Lost), ..Missing::default() };
+    bench.pretend(Pretended::Missing(silent)).wait(1_000);
+    assert_eq!(counts(&bench), (Signal::Lost, 3_000, 48_960), "all the time without sound is lost");
+    let back = Missing { sound: Some(Signal::Ok), ..Missing::default() };
+    bench.pretend(Pretended::Missing(back)).wait(1_000);
+    assert_eq!(counts(&bench), (Signal::Ok, 6_000, 48_960));
+    assert_eq!(bench.picture().lost, Some(0));
 }

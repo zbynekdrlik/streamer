@@ -15,6 +15,8 @@ pub struct Settings {
 pub enum Ask {
     /// The answer is [`Settings`].
     Settings,
+    /// The answer is [`Inputs`](crate::Inputs).
+    Inputs,
     /// `was` is what the client has read, and `client` how it calls itself. The answer is [`Changed`].
     Change { was: Settings, new: Settings, client: Option<String> },
 }

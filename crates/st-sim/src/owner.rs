@@ -27,27 +27,28 @@ pub struct Simulator {
 /// Starts it. What is wanted and the settings are kept in `folder`, or nowhere without one. Has to be called inside of tokio.
 pub fn start(setup: Setup, folder: Option<PathBuf>) -> io::Result<Simulator> {
     let clock = Clock::start();
+    let world = World::new(&setup.box_name, TimeZone::system(), clock.now());
     let desk = Desk::open(setup, folder, clock.now())?;
     let (link, requests) = Link::new();
     let (pretend, pretended) = mpsc::channel(8);
-    tokio::spawn(own(desk, clock, requests, pretended));
+    tokio::spawn(own(desk, world, clock, requests, pretended));
     Ok(Simulator { link, pretend })
 }
 
 async fn own(
     mut desk: Desk,
+    mut world: World,
     clock: Clock,
     mut requests: mpsc::Receiver<Request<StreamerApi>>,
     mut pretended: mpsc::Receiver<Pretended>,
 ) {
-    let mut world = World::new(TimeZone::system());
     let mut pictures = interval(PICTURE);
     pictures.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         tokio::select! {
             _ = pictures.tick() => {}
             request = requests.recv() => match request {
-                Some(request) => desk.serve(request, clock.now()),
+                Some(request) => desk.serve(request, clock.now(), || world.inputs()),
                 None => return,
             },
             Some(what) = pretended.recv() => world.pretend(what),

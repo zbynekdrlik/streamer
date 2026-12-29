@@ -3,7 +3,7 @@ use st_api::SourceId::{self, Post, Pre, Pro, Test};
 use st_api::TransitionKind::{Cut, Fade};
 use st_api::{Command, State, Switch, TransitionKind};
 use st_ui::control::{
-    self, Hand, Key, Mood, Row, Side, broadcast, fade, film, keys, on_air, recording, turned,
+    self, Hand, Key, Mood, Row, Shown, Side, broadcast, fade, film, keys, on_air, recording, turned,
 };
 
 const NOW: u64 = 1_798_000_000_000;
@@ -75,9 +75,14 @@ fn program(source: &str, kind: &str) -> Value {
     json!({"name": "program", "args": {"source": source, "kind": kind}})
 }
 
+/// What the page shows: PRO goes out and POST comes next, but for this.
+fn shown(but: Value) -> Shown {
+    Shown::of(&state(but))
+}
+
 /// What a press of one of the two keys asks for.
-fn changed(hand: &mut Hand, state: &State, kind: TransitionKind, now_ms: u64) -> Option<Value> {
-    hand.change(state, kind, now_ms).map(asked)
+fn changed(hand: &mut Hand, shown: Shown, kind: TransitionKind, now_ms: u64) -> Value {
+    asked(hand.change(shown, kind, now_ms))
 }
 
 #[test]
@@ -87,52 +92,96 @@ fn a_key_changes_only_the_preview() {
 }
 
 #[test]
+fn what_is_in_the_preview_goes_out() {
+    let mut hand = Hand::default();
+    assert_eq!(changed(&mut hand, shown(json!({})), Cut, 0), program("post", "cut"));
+    assert_eq!(changed(&mut hand, shown(json!({})), Fade, 0), program("post", "fade"));
+}
+
+#[test]
 fn what_was_chosen_goes_out_also_before_the_page_shows_it() {
-    let (mut hand, state) = (Hand::default(), state(json!({})));
+    let mut hand = Hand::default();
     let (_, first) = hand.choose(Pre);
     let (_, second) = hand.choose(Test);
     // It is about the choice before this one.
-    hand.is_heard(first);
-    assert_eq!(changed(&mut hand, &state, Cut, 0), Some(program("test", "cut")));
-    // From here on the state is right.
-    hand.is_heard(second);
-    assert_eq!(changed(&mut hand, &state, Fade, 5000), Some(program("post", "fade")));
+    hand.is_heard(first, 0);
+    assert_eq!(changed(&mut hand, shown(json!({})), Cut, 9000), program("test", "cut"));
+    // It was not put there, being on the air already for example. Whoever is as quick as this means it all the same.
+    hand.is_heard(second, 9000);
+    assert_eq!(changed(&mut hand, shown(json!({})), Fade, 9499), program("test", "fade"));
+    assert_eq!(changed(&mut hand, shown(json!({})), Fade, 9500), program("post", "fade"));
 }
 
 #[test]
 fn a_double_click_is_one_press() {
-    let state = state(json!({}));
     let mut hand = Hand::default();
-    assert_eq!(changed(&mut hand, &state, Cut, 1000), Some(program("post", "cut")));
-    assert_eq!(changed(&mut hand, &state, Cut, 1499), None);
-    assert!(changed(&mut hand, &state, Fade, 1499).is_some(), "it is another key");
-    assert_eq!(changed(&mut hand, &state, Fade, 1998), None);
-    assert!(changed(&mut hand, &state, Fade, 1999).is_some());
-    // Whoever chose something meanwhile means it, once.
-    hand.choose(Pre);
-    assert_eq!(changed(&mut hand, &state, Fade, 2000), Some(program("pre", "fade")));
-    assert_eq!(changed(&mut hand, &state, Fade, 2001), None);
+    let (before, after) = (shown(json!({})), shown(json!({"program": "post", "preview": "pro"})));
+    assert_eq!(changed(&mut hand, before, Cut, 1000), program("post", "cut"));
+    assert_eq!(changed(&mut hand, before, Cut, 1200), program("post", "cut"));
+    hand.sees(after, 1300);
+    assert_eq!(changed(&mut hand, after, Cut, 1799), program("post", "cut"));
+    assert_eq!(changed(&mut hand, after, Cut, 1800), program("pro", "cut"));
+}
+
+/// The press can come before the page has told the hand what it shows.
+#[test]
+fn what_just_came_is_not_what_was_meant() {
+    let mut hand = Hand::default();
+    hand.sees(shown(json!({})), 0);
+    let other = shown(json!({"preview": "pre"}));
+    assert_eq!(changed(&mut hand, other, Cut, 5000), program("post", "cut"));
+    assert_eq!(changed(&mut hand, other, Cut, 5500), program("pre", "cut"));
+}
+
+#[test]
+fn of_several_changes_none_was_seen() {
+    let mut hand = Hand::default();
+    for (preview, now) in [("post", 0), ("pre", 1000), ("test", 1400)] {
+        hand.sees(shown(json!({"preview": preview})), now);
+    }
+    let last = shown(json!({"preview": "test"}));
+    assert_eq!(changed(&mut hand, last, Cut, 1899), program("post", "cut"));
+    assert_eq!(changed(&mut hand, last, Cut, 1900), program("test", "cut"));
+}
+
+#[test]
+fn of_two_people_who_cut_to_the_same_source_the_second_one_does_not_take_it_back() {
+    let mut hand = Hand::default();
+    hand.sees(shown(json!({"preview": "pre"})), 0);
+    let (_, turn) = hand.choose(Post);
+    hand.sees(shown(json!({})), 100);
+    hand.is_heard(turn, 110);
+    let after = shown(json!({"program": "post", "preview": "pro"}));
+    hand.sees(after, 5000);
+    assert_eq!(changed(&mut hand, after, Cut, 5100), program("post", "cut"));
 }
 
 #[test]
 fn a_cut_ends_the_fade_and_does_not_come_after_it() {
-    let fades = state(json!({"transition": {"active": true, "kind": "fade", "durationMs": 2000}}));
+    let fades = |but| {
+        let mut state = state(json!({"transition": {"active": true, "kind": "fade", "durationMs": 2000}}));
+        state.preview = but;
+        Shown::of(&state)
+    };
     let mut hand = Hand::default();
-    assert_eq!(changed(&mut hand, &fades, Fade, 0), Some(program("post", "fade")));
-    for now in [1, 2] {
-        assert_eq!(
-            changed(&mut hand, &fades, Cut, now),
-            Some(program("pro", "cut")),
-            "it does no harm twice"
-        );
-    }
-    let rests = state(json!({}));
-    hand.choose(Pre);
-    assert_eq!(changed(&mut hand, &fades, Cut, 1000), Some(program("pro", "cut")));
-    assert_eq!(changed(&mut hand, &rests, Cut, 1200), None, "it is the same press");
-    hand.sees_change(2000);
-    assert_eq!([Cut, Fade].map(|kind| changed(&mut hand, &rests, kind, 2499)), [None, None]);
-    assert_eq!(changed(&mut hand, &rests, Cut, 2500), Some(program("pre", "cut")));
+    hand.sees(fades(Post), 0);
+    assert_eq!(changed(&mut hand, fades(Post), Cut, 1000), program("pro", "cut"));
+    // Also when the next one was chosen during the fade.
+    let (_, turn) = hand.choose(Pre);
+    hand.sees(fades(Pre), 1100);
+    hand.is_heard(turn, 1100);
+    let rests = shown(json!({"preview": "pre"}));
+    hand.sees(rests, 2000);
+    assert_eq!(changed(&mut hand, rests, Cut, 2499), program("pro", "cut"));
+    // This key did nothing before.
+    assert_eq!(changed(&mut hand, rests, Fade, 2000), program("pre", "fade"));
+    assert_eq!(changed(&mut hand, rests, Cut, 2500), program("pre", "cut"));
+
+    // What is chosen after the fade is not meant for it.
+    hand.sees(fades(Pre), 5000);
+    hand.sees(rests, 6000);
+    hand.choose(Post);
+    assert_eq!(changed(&mut hand, rests, Cut, 6200), program("post", "cut"));
 }
 
 #[test]

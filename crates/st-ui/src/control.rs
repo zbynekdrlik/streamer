@@ -95,20 +95,37 @@ pub fn keys(state: &State) -> Vec<Key> {
     SourceId::ALL.into_iter().filter(is_shown).map(key).collect()
 }
 
-/// Two presses within this time are one: a double click, or a cut that was meant for the fade that just ended.
-const ONE_PRESS_MS: u64 = 500;
+/// Nobody has seen yet what changed less than this time ago, and answers it with a press.
+const UNSEEN_MS: u64 = 500;
 
-/// What a person does at the keys, so that each press means what this person saw. The times are of any clock, in ms.
+/// What the keys of a change are about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shown {
+    program: SourceId,
+    preview: SourceId,
+    is_fading: bool,
+}
+
+impl Shown {
+    pub fn of(state: &State) -> Self {
+        Self { program: state.program, preview: state.preview, is_fading: fade(state).is_some() }
+    }
+}
+
+/// What a person does at the keys. Each press means what this person saw, and not what came while the finger was on its
+/// way: the own change at a double click, or that of somebody else. The times are of a clock that never goes back, in
+/// ms.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Hand {
-    /// The source that was chosen last, until the page has heard of it and shows it in the preview.
+    shown: Option<Shown>,
+    /// The source that was chosen last, until the answer is there.
     chosen: Option<SourceId>,
     /// How many times something was chosen.
     turn: u32,
-    /// Something was chosen after the last change.
-    is_meant: bool,
-    /// When what goes out changed the last time, and with which key. Without one the page only saw it.
-    changed: Option<(u64, Option<TransitionKind>)>,
+    /// What a change was about before the preview became another one, and when it did.
+    before: Option<(SourceId, u64)>,
+    /// When the last fade ended.
+    ended_ms: Option<u64>,
 }
 
 impl Hand {
@@ -118,41 +135,48 @@ impl Hand {
     /// nothing. The number is for [`Hand::is_heard`].
     pub fn choose(&mut self, source: SourceId) -> (Command, u32) {
         self.turn = self.turn.wrapping_add(1);
-        (self.chosen, self.is_meant) = (Some(source), true);
+        (self.chosen, self.ended_ms) = (Some(source), None);
         (Command::Preview(PreviewArgs { source }), self.turn)
     }
 
     /// The answer to this choice is here, so the page shows what came of it.
-    pub fn is_heard(&mut self, turn: u32) {
+    pub fn is_heard(&mut self, turn: u32, now_ms: u64) {
         if turn == self.turn {
-            self.chosen = None;
+            self.before = self.chosen.take().map(|chosen| (chosen, now_ms));
         }
     }
 
-    /// The page shows that another source goes out, or that a fade is over.
-    pub fn sees_change(&mut self, now_ms: u64) {
-        self.changed = Some((now_ms, None));
+    /// The page shows this from now on.
+    pub fn sees(&mut self, shown: Shown, now_ms: u64) {
+        let was = self.shown.replace(shown).unwrap_or(shown);
+        if was.preview != shown.preview {
+            self.before = Some((self.next(was, now_ms), now_ms));
+        }
+        if was.is_fading && !shown.is_fading {
+            self.ended_ms = Some(now_ms);
+        }
     }
 
-    /// What the two keys of a change ask for: the source that was chosen or that the page shows in the preview, by its
-    /// name. [`Command::Take`] would exchange the two, whatever they are when it comes. None for a press that belongs to
-    /// the one before it.
-    pub fn change(&mut self, state: &State, kind: TransitionKind, now_ms: u64) -> Option<Command> {
-        let program = |source| Some(Command::Program(ProgramArgs { source, kind, duration_ms: None }));
-        if kind == TransitionKind::Cut && fade(state).is_some() {
-            // A cut to what goes out already ends the fade. Its second press must not bring what waits in the preview.
-            (self.is_meant, self.changed) = (false, Some((now_ms, Some(kind))));
-            return program(state.program);
-        }
-        let is_one = |(at, key): (u64, Option<TransitionKind>)| {
-            now_ms.saturating_sub(at) < ONE_PRESS_MS && key.is_none_or(|key| key == kind)
-        };
-        if !self.is_meant && self.changed.is_some_and(is_one) {
-            return None;
-        }
-        (self.is_meant, self.changed) = (false, Some((now_ms, Some(kind))));
-        program(self.chosen.unwrap_or(state.preview))
+    /// What the two keys of a change ask for: a source by its name. [`Command::Take`] would exchange the two, whatever
+    /// they are when it comes. To ask for the one that is on the air changes nothing, it only ends a fade.
+    pub fn change(&mut self, shown: Shown, kind: TransitionKind, now_ms: u64) -> Command {
+        self.sees(shown, now_ms);
+        let ended = self.ended_ms.is_some_and(|at| is_unseen(at, now_ms));
+        // During a fade the other key does nothing, so only this one can have been meant for it.
+        let ends_fade = kind == TransitionKind::Cut && (shown.is_fading || ended);
+        let source = if ends_fade { shown.program } else { self.next(shown, now_ms) };
+        Command::Program(ProgramArgs { source, kind, duration_ms: None })
     }
+
+    /// The source that goes out next, as far as this person knows.
+    fn next(&self, shown: Shown, now_ms: u64) -> SourceId {
+        let before = self.before.filter(|&(_, at)| is_unseen(at, now_ms));
+        self.chosen.or(before.map(|it| it.0)).unwrap_or(shown.preview)
+    }
+}
+
+fn is_unseen(at_ms: u64, now_ms: u64) -> bool {
+    now_ms.saturating_sub(at_ms) < UNSEEN_MS
 }
 
 /// The fade that runs.

@@ -46,6 +46,8 @@ fn no_tool_takes_pro_off_the_air() {
 fn no_tool_cuts_into_a_fade_from_pro() {
     let mut bench = Bench::new();
     bench.deck(&cut_to(Pro)).deck(&fade_to(Post)).deck(&preview(Pre));
+    assert_eq!(bench.ask(TOOL, &cut_to(Post)), Err(Refused::PeopleOnly), "it would end the fade");
+    bench.ask(TOOL, &preview(Pre)).unwrap();
     assert_eq!(bench.ask(TOOL, &cut_to(Test)), Err(Refused::PeopleOnly));
     bench.wait(2_000).ask(TOOL, &cut_to(Test)).unwrap();
 }
@@ -94,6 +96,11 @@ fn a_tool_changes_no_picture_while_its_test_runs() {
             assert_eq!(bench.ask(TOOL, &command), Err(Refused::PeopleOnly), "{begin:?} {command:?}");
         }
         assert_eq!(bench.both(), (Test, Pro));
+        let rev = bench.state().rev;
+        for command in [cut_to(Test), fade_to(Test), preview(Test)] {
+            assert_eq!(bench.ask(TOOL, &command).unwrap().rev, rev, "the same again: {command:?}");
+        }
+        assert_eq!(bench.ask(TOOL, &preview(Pro)), Err(Refused::PeopleOnly), "PRO never");
         bench.ask(TOOL, &end).unwrap();
         bench.ask(TOOL, &cut_to(Post)).unwrap();
     }

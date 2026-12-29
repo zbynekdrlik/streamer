@@ -154,13 +154,14 @@ impl Streamer {
     fn work(&mut self, command: &Command, client: &str) -> Result<bool, Refused> {
         match *command {
             Command::Preview(a) => {
-                self.may_cut(a.source, client)?;
+                let is_there = self.switch.program == a.source || self.switch.preview == a.source;
+                self.may_cut(a.source, !is_there, client)?;
                 self.may_go_out(a.source)?;
                 self.switch.show_next(a.source);
                 Ok(false)
             }
             Command::Take(a) if a.kind == TransitionKind::Cut && self.switch.is_fading() => {
-                self.may_cut(self.switch.program, client)?;
+                self.may_cut(self.switch.program, true, client)?;
                 self.switch.end_fade();
                 Ok(false)
             }
@@ -193,10 +194,10 @@ impl Streamer {
         wanted_ms: Option<u32>,
         client: &str,
     ) -> Result<bool, Refused> {
-        self.may_cut(source, client)?;
+        let is_there = source == self.switch.program;
+        self.may_cut(source, !is_there || self.switch.is_fading(), client)?;
         self.may_go_out(source)?;
         let fade_ms = length(kind, wanted_ms, self.setup.fade_ms)?;
-        let is_there = source == self.switch.program;
         if fade_ms.is_some() && self.switch.is_fading() {
             // Asked for the same again, all is well already.
             return if is_there { Ok(false) } else { Err(Refused::TransitionActive) };
@@ -212,12 +213,13 @@ impl Streamer {
     /// No tool ever selects PRO (the owner's rule for OBS, 27.9.2026), and none takes it off the air. While anything
     /// is broadcast or recorded no tool changes the picture, not even in its own test: it could not end after that
     /// what it began. After a service PRO stays in the preview, and that does not stop a test of the rig.
-    fn may_cut(&self, source: SourceId, client: &str) -> Result<(), Refused> {
+    fn may_cut(&self, source: SourceId, is_change: bool, client: &str) -> Result<(), Refused> {
         if !SourceId::ALL.contains(&source) {
             return Err(Refused::UnknownSource);
         }
         let is_running = self.air.wanted.on || self.tape.wanted.on;
-        let is_for_people = source == SourceId::Pro || self.is_seen(SourceId::Pro) || is_running;
+        let is_held = self.is_seen(SourceId::Pro) || is_running;
+        let is_for_people = source == SourceId::Pro || is_change && is_held;
         if is_for_people && !self.is_person(client) { Err(Refused::PeopleOnly) } else { Ok(()) }
     }
 

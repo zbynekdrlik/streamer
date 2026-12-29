@@ -342,6 +342,7 @@ fn a_recording_does_not_wait_for_the_end_of_the_last_one() {
     let folder = tempfile::tempdir().unwrap();
     let disk = Mine::new(&folder);
     let (mut writer, now) = (Writer::new(disk.clone(), 0, SIZE), Instant::now());
+    let mut finished = writer.finished();
     let mut played = Played::new();
     let (goes, slow) = hold(&disk.stands, 300);
     for run in 1..=2 {
@@ -357,6 +358,8 @@ fn a_recording_does_not_wait_for_the_end_of_the_last_one() {
     assert!(slow.is_finished(), "it did not wait for the first one");
     let files = files(folder.path());
     assert_eq!(files.len(), 2);
+    let last = Answer::Finished(files[1].to_str().unwrap().into());
+    assert_eq!((finished.try_recv(), finished.try_recv().ok()), (Ok(last), None), "never an older one again");
     for (n, file) in (0..).zip(&files) {
         let read = read(file);
         assert!(read.has_index);

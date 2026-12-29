@@ -92,6 +92,11 @@ impl Engine {
         timeout(SOON, self.room.recv()).await.expect("it is not said").unwrap().expect("nobody is there")
     }
 
+    /// The next file that is complete.
+    async fn hears_finished(&mut self) -> String {
+        timeout(SOON, self.finished.recv()).await.expect("it is not said").unwrap()
+    }
+
     async fn goes_on(&mut self, slots: usize) {
         for _ in 0..slots {
             let is_key = self.queue.wants_key();
@@ -162,13 +167,14 @@ async fn a_file_is_whole_when_the_engine_is_gone_and_when_the_program_ends() {
         engine.wanted.send(Some(run)).unwrap();
         names.push(engine.begins().await);
         if let [.., last, _] = &names[..] {
-            let heard =
-                timeout(SOON, engine.finished.recv()).await.expect("the next engine does not hear of it");
-            assert_eq!(heard.unwrap(), folder.path().join(last).to_str().unwrap());
+            // The one before was gone when it was complete.
+            assert_eq!(engine.hears_finished().await, folder.path().join(last).to_str().unwrap());
         }
         engine.goes_on(40).await;
         if run == 2 {
             out.stop();
+            let last = folder.path().join(&names[2]);
+            assert_eq!(engine.hears_finished().await, last.to_str().unwrap(), "it ends without a word");
         }
         engine.offers.abort();
         let _ = timeout(SOON, engine.offers).await;

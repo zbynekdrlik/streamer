@@ -23,8 +23,12 @@ struct Server {
 impl Server {
     /// Gives it once it listens.
     fn start(folder: &Path) -> Self {
+        Self::of(&mut Self::command(folder))
+    }
+
+    fn of(command: &mut Command) -> Self {
         // Whoever stops reading must not stop the program.
-        Self::spawn(&mut Self::command(folder), |lines| {
+        Self::spawn(command, |lines| {
             std::thread::spawn(move || lines.for_each(drop));
         })
     }
@@ -227,6 +231,13 @@ fn a_public_name_that_does_not_work_is_told_and_the_rest_goes_on() {
         format!("Stránka sa na adrese https://{NAME} neotvorí: v súbore token nie je kľúč ku Cloudflare");
     let is_told = |status: &Value| status["problems"].as_array().unwrap().contains(&json!(expected));
     server.until("/api/status", |_, status| is_told(status));
+    server.until("/api/v1/state", |status, _| status == 200);
+
+    // Whoever writes the options has forgotten the name itself.
+    let mut command = Server::command(folder.path());
+    command.args(["--token", "token", "--certificate", "tls", "--secure", "127.0.0.1:0", "--site"]);
+    let server = Server::of(&mut command);
+    server.until("/api/status", |_, status| status["https"]["error"].is_string());
     server.until("/api/v1/state", |status, _| status == 200);
 
     // Without a public name nothing is said of it.

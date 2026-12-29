@@ -16,7 +16,7 @@ pub fn notice(notice: Notice<'_, StreamerApi>) -> String {
             ErrorCode::PeopleOnly => "Táto stránka nesmie meniť program.",
             // It may have been done all the same.
             ErrorCode::Unavailable => {
-                "streamer neodpovedal. Pozri, čo je v programe, a až potom to skús znova."
+                "streamer neodpovedal. Najprv sa pozri, či sa to nestalo, až potom to skús znova."
             }
             _ => return format!("Nedá sa to urobiť: {}", error.message),
         },

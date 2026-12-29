@@ -85,6 +85,8 @@ impl Levels {
 pub struct Hearing {
     rules: RwSignal<Listen>,
     side: RwSignal<Side>,
+    /// How often a key was pressed.
+    presses: RwSignal<u32>,
     connection: StoredValue<Option<AbortHandle>>,
     remote: Streamer,
 }
@@ -95,6 +97,7 @@ impl Hearing {
         let hearing = Self {
             rules: RwSignal::default(),
             side: RwSignal::new(Side::Program),
+            presses: RwSignal::new(0),
             connection: StoredValue::default(),
             remote: expect_context(),
         };
@@ -106,10 +109,12 @@ impl Hearing {
             touches.into_iter().for_each(WindowListenerHandle::remove);
             hearing.act(vec![Act::Close, Act::Silence]);
         });
-        // It is tried again and again, and told once.
-        let trouble = Memo::new(move |_| hearing.rules.with(|rules| words::unheard(rules.phase())));
+        // It is tried again and again, and told once for each press.
+        let trouble = Memo::new(move |_| {
+            (hearing.presses.get(), hearing.rules.with(|rules| words::unheard(rules.phase())))
+        });
         Effect::new(move |_| {
-            if let Some(trouble) = trouble.get() {
+            if let (_, Some(trouble)) = trouble.get() {
                 hearing.remote.tell(trouble);
             }
         });
@@ -125,6 +130,7 @@ impl Hearing {
             false => rules.press(play::can()),
         });
         self.act(acts.unwrap_or_default());
+        self.presses.update(|presses| *presses += 1);
     }
 
     fn act(self, acts: Vec<Act>) {

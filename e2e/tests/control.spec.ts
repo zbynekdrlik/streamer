@@ -126,8 +126,12 @@ test('a double click is one press', async ({ page, press, streamer }) => {
 test('a cut that is meant for the fade does not come after it', async ({ page, press, streamer }) => {
   await press(fade(page));
   await expect(fade(page)).toBeDisabled();
+  // The finger is on its way when the fade ends. A press from here can come much later on a busy computer.
+  await cut(page).evaluate((key: HTMLElement) => {
+    const press = () => (document.querySelector('.runs') ? requestAnimationFrame(press) : key.click());
+    press();
+  });
   await expect(fade(page)).toBeEnabled();
-  await press(cut(page));
   await page.waitForTimeout(300);
   expect(await streamer.state()).toMatchObject({ program: 'post', preview: 'pre' });
 });

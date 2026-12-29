@@ -146,7 +146,7 @@ curl -X POST http://<streamer>/api/v1/take -H 'x-client: companion' -H 'content-
 ```
 
 - `preview` puts a source into the preview, `take` puts the preview on the air, `program` puts a source straight on the air. What was on the air goes into the preview.
-- **A client that shows people the state asks for `program` with the source that it shows in the preview**, and not for `take`, which exchanges both: pressed twice, or as a fade ends, a `take` puts back what was on the air before. While it shows a fade, a cut to the source on the air ends that fade.
+- `take` exchanges the two, whatever they are when it comes: sent twice, or as a fade ends, it puts back what was on the air before. A client that shows people the state can name the source instead, with `program`: the one that it asked for with `preview` last, or else the one that the state has there. What comes late or twice then changes nothing. While a fade runs, a cut to the source on the air ends it. A person's second press comes after the state has changed, and only the client can know that it belongs to the first one; the operator's page takes presses within half a second for one.
 - A source that is on the air already stays there and the preview stays as it is, for `preview` and for `program`. A cut to it ends a fade that runs.
 - The answer has the warning `no_signal` when what went on the air has no picture.
 - A fade cannot begin while one runs (`transition_active`). A cut can: `take` with a cut then only ends the fade.

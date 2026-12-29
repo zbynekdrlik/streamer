@@ -1,8 +1,9 @@
 use serde_json::{Value, json};
 use st_api::SourceId::{self, Post, Pre, Pro, Test};
+use st_api::TransitionKind::{Cut, Fade};
 use st_api::{Command, State, Switch, TransitionKind};
 use st_ui::control::{
-    Fade, Key, Mood, Row, Side, broadcast, fade, film, keys, on_air, pressed, recording, taken, turned,
+    self, Hand, Key, Mood, Row, Side, broadcast, fade, film, keys, on_air, recording, turned,
 };
 
 const NOW: u64 = 1_798_000_000_000;
@@ -70,22 +71,68 @@ fn asked(command: Command) -> Value {
     serde_json::to_value(command).unwrap()
 }
 
-#[test]
-fn a_key_changes_only_the_preview() {
-    assert_eq!(asked(pressed(Pre)), json!({"name": "preview", "args": {"source": "pre"}}));
+fn program(source: &str, kind: &str) -> Value {
+    json!({"name": "program", "args": {"source": source, "kind": kind}})
 }
 
-/// By its name, so that it can be asked for twice.
+/// What a press of one of the two keys asks for.
+fn changed(hand: &mut Hand, state: &State, kind: TransitionKind, now_ms: u64) -> Option<Value> {
+    hand.change(state, kind, now_ms).map(asked)
+}
+
 #[test]
-fn a_change_asks_for_what_the_page_shows() {
-    let program =
-        |source: &str, kind: &str| json!({"name": "program", "args": {"source": source, "kind": kind}});
-    let rests = state(json!({}));
-    assert_eq!(asked(taken(&rests, TransitionKind::Fade)), program("post", "fade"));
-    assert_eq!(asked(taken(&rests, TransitionKind::Cut)), program("post", "cut"));
+fn a_key_changes_only_the_preview() {
+    let (command, _) = Hand::default().choose(Pre);
+    assert_eq!(asked(command), json!({"name": "preview", "args": {"source": "pre"}}));
+}
+
+#[test]
+fn what_was_chosen_goes_out_also_before_the_page_shows_it() {
+    let (mut hand, state) = (Hand::default(), state(json!({})));
+    let (_, first) = hand.choose(Pre);
+    let (_, second) = hand.choose(Test);
+    // It is about the choice before this one.
+    hand.is_heard(first);
+    assert_eq!(changed(&mut hand, &state, Cut, 0), Some(program("test", "cut")));
+    // From here on the state is right.
+    hand.is_heard(second);
+    assert_eq!(changed(&mut hand, &state, Fade, 5000), Some(program("post", "fade")));
+}
+
+#[test]
+fn a_double_click_is_one_press() {
+    let state = state(json!({}));
+    let mut hand = Hand::default();
+    assert_eq!(changed(&mut hand, &state, Cut, 1000), Some(program("post", "cut")));
+    assert_eq!(changed(&mut hand, &state, Cut, 1499), None);
+    assert!(changed(&mut hand, &state, Fade, 1499).is_some(), "it is another key");
+    assert_eq!(changed(&mut hand, &state, Fade, 1998), None);
+    assert!(changed(&mut hand, &state, Fade, 1999).is_some());
+    // Whoever chose something meanwhile means it, once.
+    hand.choose(Pre);
+    assert_eq!(changed(&mut hand, &state, Fade, 2000), Some(program("pre", "fade")));
+    assert_eq!(changed(&mut hand, &state, Fade, 2001), None);
+}
+
+#[test]
+fn a_cut_ends_the_fade_and_does_not_come_after_it() {
     let fades = state(json!({"transition": {"active": true, "kind": "fade", "durationMs": 2000}}));
-    assert_eq!(asked(taken(&fades, TransitionKind::Cut)), program("pro", "cut"), "it ends the fade");
-    assert_eq!(asked(taken(&fades, TransitionKind::Fade)), program("post", "fade"));
+    let mut hand = Hand::default();
+    assert_eq!(changed(&mut hand, &fades, Fade, 0), Some(program("post", "fade")));
+    for now in [1, 2] {
+        assert_eq!(
+            changed(&mut hand, &fades, Cut, now),
+            Some(program("pro", "cut")),
+            "it does no harm twice"
+        );
+    }
+    let rests = state(json!({}));
+    hand.choose(Pre);
+    assert_eq!(changed(&mut hand, &fades, Cut, 1000), Some(program("pro", "cut")));
+    assert_eq!(changed(&mut hand, &rests, Cut, 1200), None, "it is the same press");
+    hand.sees_change(2000);
+    assert_eq!([Cut, Fade].map(|kind| changed(&mut hand, &rests, kind, 2499)), [None, None]);
+    assert_eq!(changed(&mut hand, &rests, Cut, 2500), Some(program("pre", "cut")));
 }
 
 #[test]
@@ -123,15 +170,15 @@ fn only_a_fade_runs() {
         }
         fade(&state(json!({"transition": transition})))
     };
-    assert_eq!(of(true, "fade", Some(5)), Some(Fade { duration_ms: 1500, began_ms: 5 }));
-    assert_eq!(of(true, "fade", None), Some(Fade { duration_ms: 1500, began_ms: NOW }));
+    assert_eq!(of(true, "fade", Some(5)), Some(control::Fade { duration_ms: 1500, began_ms: 5 }));
+    assert_eq!(of(true, "fade", None), Some(control::Fade { duration_ms: 1500, began_ms: NOW }));
     assert_eq!(of(false, "fade", Some(5)), None);
     assert_eq!(of(true, "cut", Some(5)), None);
 }
 
 #[test]
 fn a_page_that_came_during_a_fade_shows_the_rest_of_it() {
-    let fade = Fade { duration_ms: 2000, began_ms: NOW };
+    let fade = control::Fade { duration_ms: 2000, began_ms: NOW };
     for (now, gone) in [(NOW - 400, 0), (NOW, 0), (NOW + 999, 0), (NOW + 1000, 1000), (NOW + 1500, 1500)] {
         assert_eq!(fade.gone_ms(now), gone, "{now}");
     }

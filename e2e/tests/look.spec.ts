@@ -10,6 +10,19 @@ test('everything that is needed for a cut fits on the screen', async ({ page }) 
   expect(wide).toBeLessThanOrEqual(window);
 });
 
+test('what goes wrong can be read whole, and the keys stay on the screen', async ({ page, streamer }) => {
+  await streamer.command('broadcast', { on: true });
+  await streamer.command('take', { kind: 'cut' });
+  await streamer.command('preview', { source: 'pro' });
+  for (const source of ['pro', 'post'] as const) await streamer.signal(source, 'lost');
+  const alert = page.getByRole('alert').first();
+  await expect(alert).toHaveText('POST nemá obraz (vysiela sa)+1');
+  const text = alert.locator('span').first();
+  const { needs, has } = await text.evaluate((it) => ({ needs: [it.scrollWidth, it.scrollHeight], has: [it.clientWidth, it.clientHeight] }));
+  expect(needs).toEqual(has);
+  await expect(page.getByRole('button', { name: 'Strih', exact: true })).toBeInViewport({ ratio: 1 });
+});
+
 test('both levels are seen, and they fall when it is silent', async ({ page, streamer }) => {
   const [preview, program] = ['Náhľad', 'Program'].map((name) => page.getByRole('region', { name }));
   const high = (side: Locator) =>

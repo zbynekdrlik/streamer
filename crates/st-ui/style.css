@@ -49,7 +49,7 @@ h2, p { margin: 0; }
 .live .stands-for { display: none; }
 .gone { position: absolute; z-index: 4; left: 50%; bottom: 6%; transform: translateX(-50%); width: max-content; max-width: 70%; padding: 5px 12px; border-radius: 6px; background: rgba(0, 0, 0, .78); color: var(--warn); font-weight: 600; text-align: center; }
 /* It was so when the connection was lost. */
-.away .cut { opacity: .45; }
+.away :is(.film, .sources, .takes, .lines) { opacity: .45; }
 
 /* How loud it is, in the picture as in vswitcher. */
 .meter { position: absolute; z-index: 4; right: 3px; bottom: 3px; top: 3px; width: 62px; padding: 12px 8px 8px; display: grid; grid-template: minmax(0, 1fr) auto / 1fr 9px 9px; gap: 6px 3px; background: rgba(7, 7, 12, .72); }
@@ -121,7 +121,9 @@ h2, p { margin: 0; }
   .bar { height: 48px; padding: 0 12px; gap: 10px; }
   .app-name, .box, .clock { display: none; }
   .on-air { order: -1; }
-  .alert { font-size: 13.5px; }
+  .alert { height: auto; min-height: 34px; padding: 3px 12px; font-size: 13.5px; line-height: 1.25; }
+  /* Safari puts the dots also into a line that wraps. */
+  .alert span { overflow: visible; white-space: normal; }
   .cut { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0 0 12px; }
   .cut > .film { border-radius: 0; }
   .cut > .film .tag { border-radius: 0 0 6px 0; }

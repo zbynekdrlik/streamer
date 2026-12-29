@@ -33,6 +33,7 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 wstack-listen = { workspace = true, features = ["encode", "send"] }
+wstack-page.workspace = true
 wstack-state = { workspace = true, features = ["serve"] }
 wstack-view = { workspace = true, features = ["serve"] }
 

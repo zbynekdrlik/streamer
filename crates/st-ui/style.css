@@ -9,7 +9,7 @@ body { font-size: 14px; line-height: 1.4; -webkit-font-smoothing: antialiased; }
 button { border: 0; margin: 0; padding: 0; background: none; text-align: inherit; touch-action: manipulation; }
 h2, p { margin: 0; }
 [hidden] { display: none !important; }
-#shell, .wait { padding: 24px 16px; color: var(--muted); }
+#loading, #failed, .wait { padding: 24px 16px; color: var(--muted); }
 #failed p { margin-bottom: 14px; }
 .app { min-height: 100%; display: grid; grid-template-rows: 52px minmax(0, 1fr); }
 

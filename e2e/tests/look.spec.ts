@@ -68,6 +68,21 @@ test('both levels are seen, and they fall when it is silent', async ({ page, str
   expect(await high(program!)).toBeGreaterThan(20);
 });
 
+test('a page whose program does not come says so and tries it again', async ({ browser, streamer }) => {
+  const page = await browser.newPage();
+  let isCut = true;
+  await page.route('**/*.wasm', (route) => (isCut ? route.abort() : route.continue()));
+  await page.goto(streamer.address);
+  const failed = page.getByText('Stránka sa nenačítala');
+  await expect(failed).toBeVisible();
+  await expect(page.getByText('Načítavam')).toBeHidden();
+  isCut = false;
+  await page.getByRole('button', { name: 'Skúsiť znova' }).click();
+  await expect(page.getByRole('region', { name: 'Program' })).toBeVisible();
+  await expect(failed).toHaveCount(0);
+  await page.close();
+});
+
 test('without a live picture the page says so', async ({ page }) => {
   const program = page.getByRole('region', { name: 'Program' });
   await expect(program.getByRole('note')).toHaveText('Tento streamer nedáva živý obraz');

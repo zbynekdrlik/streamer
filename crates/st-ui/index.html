@@ -12,23 +12,11 @@
     <meta name="theme-color" content="#0f0f19" />
 </head>
 <body>
-    <div id="shell">
-        <p id="loading">Načítavam streamer…</p>
-        <div id="failed" hidden>
-            <p>Stránka sa nenačítala. Skontroluj, či je zariadenie v sieti.</p>
-            <button type="button" class="key main" id="again">Skúsiť znova</button>
-        </div>
+    <!-- The loader (Trunk.toml) knows both by their names, and takes them away when the page is there. -->
+    <p id="loading">Načítavam streamer…</p>
+    <div id="failed" hidden>
+        <p>Stránka sa nenačítala. Skontroluj, či je zariadenie v sieti.</p>
+        <button type="button" class="key main" onclick="location.reload()">Skúsiť znova</button>
     </div>
-    <script>
-    // The loader in Trunk.toml calls it.
-    window.notLoaded = function (error) {
-        console.log('the page did not load: ' + error);
-        document.getElementById('loading').hidden = true;
-        document.getElementById('failed').hidden = false;
-    };
-    document.getElementById('again').addEventListener('click', function () {
-        location.reload();
-    });
-    </script>
 </body>
 </html>

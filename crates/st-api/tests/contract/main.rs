@@ -2,7 +2,8 @@
 
 use serde_json::{Value, json};
 use st_api::{
-    AlertCode, Command, ErrorCode, OnAir, Signal, SourceId, State, Switch, TransitionKind, Warning, Writing,
+    AlertCode, Command, ErrorCode, Inputs, OnAir, Signal, SourceId, State, Switch, TransitionKind, Warning,
+    Way, Writing,
 };
 use wstack_state::{ClientMessage, Code, ServerMessage};
 
@@ -47,6 +48,27 @@ fn the_messages_are_as_the_document_shows_them() {
 }
 
 #[test]
+fn the_inputs_are_as_the_document_shows_them() {
+    let shown = example("inputs");
+    let inputs: Inputs = serde_json::from_value(shown.clone()).unwrap();
+    assert_eq!(inputs.picture.as_ref().unwrap().resends.unwrap().resend_hold_ms, 893);
+    assert_eq!(serde_json::to_value(&inputs).unwrap(), shown);
+    // What nobody knows is left out.
+    let nothing = json!({"sinceMs": 7});
+    let inputs: Inputs = serde_json::from_value(nothing.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&inputs).unwrap(), nothing);
+    let mut unknown = shown;
+    let picture = unknown["picture"].as_object_mut().unwrap();
+    for known in
+        ["damaged", "lost", "latencyMs", "resendHoldMs", "asked", "askedSlices", "recovered", "tooLate"]
+    {
+        assert!(picture.remove(known).is_some(), "{known}");
+    }
+    let inputs: Inputs = serde_json::from_value(unknown.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&inputs).unwrap(), unknown);
+}
+
+#[test]
 fn every_refusal_is_in_the_document() {
     let codes = [
         ErrorCode::BadRequest,
@@ -74,6 +96,7 @@ fn a_word_of_a_newer_streamer_is_read_as_unknown() {
     assert_eq!(read::<SourceId>(), SourceId::Unknown);
     assert_eq!(read::<Signal>(), Signal::Unknown);
     assert_eq!(read::<TransitionKind>(), TransitionKind::Unknown);
+    assert_eq!(read::<Way>(), Way::Unknown);
     assert_eq!(read::<OnAir>(), OnAir::Unknown);
     assert_eq!(read::<Writing>(), Writing::Unknown);
     assert_eq!(read::<AlertCode>(), AlertCode::Unknown);

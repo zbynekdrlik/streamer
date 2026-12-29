@@ -3,6 +3,7 @@
 mod common;
 
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use axum::Router;
 use common::{Client, fetch, get, post, pretend};
@@ -196,8 +197,52 @@ async fn it_describes_itself() {
         assert!(post["requestBody"].is_object(), "{path}: {post}");
         assert!(!post["summary"].as_str().unwrap().is_empty());
     }
+    assert!(api["paths"]["/api/v1/inputs"]["get"]["responses"]["200"].is_object());
     let messages = get(address, "/api/v1/messages.json").await.to_string();
     for word in ["people_only", "broadcast", "no_signal", "rev"] {
         assert!(messages.contains(word), "{word}");
+    }
+}
+
+#[tokio::test]
+async fn it_says_what_comes_from_the_strih() {
+    let address = simulator().await;
+    let first = get(address, "/api/v1/inputs").await;
+    assert_eq!(
+        (&first["picture"]["from"], &first["picture"]["way"]),
+        (&json!("strih-test"), &json!("jpeg-xs"))
+    );
+    let missing = json!({"picture": {"lost": 3}, "sound": {"lost": 480, "signal": "lost"}});
+    assert_eq!(pretend(address, "/sim/inputs", missing).await, 204);
+    let count = async |of: &str, what: &str| {
+        let inputs = get(address, "/api/v1/inputs").await;
+        assert_eq!(inputs["sinceMs"], first["sinceMs"]);
+        inputs[of][what].clone()
+    };
+    let counted = async {
+        while count("picture", "lost").await != 3 || count("picture", "received").await == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), counted).await.expect("they are not counted");
+    assert_eq!(count("sound", "signal").await, "lost");
+    assert!(count("sound", "lost").await.as_u64().unwrap() >= 480);
+    // Nothing at all to say is no fault, and what it does not know is one.
+    assert_eq!(pretend(address, "/sim/inputs", json!({})).await, 204);
+    assert_eq!(count("sound", "signal").await, "lost", "what is not said stays");
+    for body in [
+        json!({"pictures": {"lost": 3}}),
+        json!({"picture": {"missing": 3}}),
+        json!({"sound": {"samples": 3}}),
+        json!({"sound": {"signal": "late"}}),
+        json!({"sound": {"signal": "weak"}}),
+    ] {
+        let status = pretend(address, "/sim/inputs", body.clone()).await;
+        assert!((400..500).contains(&status), "{body}: {status}");
+    }
+    // That long the signal would have to be `lost`.
+    for (pictures, samples, status) in [(14, 23_999, 204), (15, 0, 400), (0, 24_000, 400)] {
+        let missing = json!({"picture": {"lost": pictures}, "sound": {"lost": samples}});
+        assert_eq!(pretend(address, "/sim/inputs", missing).await, status, "{pictures} {samples}");
     }
 }

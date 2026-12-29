@@ -2,8 +2,11 @@ use std::mem::take;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use st_api::{Signal, SourceId};
+use st_api::{Inputs, Signal, SourceId};
 use st_core::{News, Now, Wanted};
+
+use crate::Missing;
+use crate::arrivals::Arrivals;
 
 /// How long restreamer takes to accept a broadcast, in ms.
 const GREETING_MS: u64 = 300;
@@ -12,6 +15,8 @@ const GREETING_MS: u64 = 300;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pretended {
     Signal(SourceId, Signal),
+    /// Something of the strih's picture and sound does not come.
+    Missing(Missing),
     /// Whether restreamer takes a broadcast.
     Restreamer(bool),
     /// Whether a recording can be written.
@@ -23,6 +28,7 @@ pub enum Pretended {
 pub struct World {
     /// What streamer has not heard yet.
     signals: Vec<(SourceId, Signal)>,
+    arrivals: Arrivals,
     is_restreamer_up: bool,
     is_disk_well: bool,
     broadcast: Option<Broadcast>,
@@ -45,10 +51,11 @@ struct Recording {
 }
 
 impl World {
-    /// `zone` is for the names of the files.
-    pub fn new(zone: TimeZone) -> Self {
+    /// Around the computer with this name. `zone` is for the names of the files.
+    pub fn new(box_name: &str, zone: TimeZone, now: Now) -> Self {
         Self {
             signals: SourceId::ALL.map(|source| (source, Signal::Ok)).into(),
+            arrivals: Arrivals::new(box_name, now),
             is_restreamer_up: true,
             is_disk_well: true,
             broadcast: None,
@@ -59,7 +66,13 @@ impl World {
 
     pub fn pretend(&mut self, pretended: Pretended) {
         match pretended {
-            Pretended::Signal(source, signal) => self.signals.push((source, signal)),
+            Pretended::Signal(source, signal) => {
+                if source == SourceId::Pro {
+                    self.arrivals.picture = signal;
+                }
+                self.signals.push((source, signal));
+            }
+            Pretended::Missing(missing) => self.arrivals.miss(missing),
             Pretended::Restreamer(is_up) => self.is_restreamer_up = is_up,
             Pretended::Disk(is_well) => self.is_disk_well = is_well,
         }
@@ -67,11 +80,17 @@ impl World {
 
     /// Does what is wanted now, and gives what streamer hears of it. To be asked again and again.
     pub fn follow(&mut self, wanted: &Wanted, now: Now) -> Vec<News> {
+        self.arrivals.follow(now);
         let signals = take(&mut self.signals).into_iter();
         let mut news: Vec<_> = signals.map(|(source, signal)| News::Signal(source, signal)).collect();
         news.extend(self.broadcast(wanted, now.run_ms));
         news.extend(self.record(wanted, now.wall_ms));
         news
+    }
+
+    /// What has come from the strih until now.
+    pub fn inputs(&self) -> Inputs {
+        self.arrivals.inputs()
     }
 
     fn broadcast(&mut self, wanted: &Wanted, now_ms: u64) -> Option<News> {

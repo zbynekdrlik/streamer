@@ -113,6 +113,13 @@ async fn a_streamer_that_does_not_answer_is_bad() {
     let status = get(address, "/api/status").await;
     assert_eq!((&status["health"], &status["machine"]["name"]), (&json!("bad"), &json!(COMPUTER)));
     assert!(status["problems"][0].as_str().unwrap().starts_with("Streamer neodpovedá"), "{status}");
+    let (code, body) = fetch(address, "GET", "/api/v1/inputs", "", None).await;
+    let error: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        (code, &error["error"]["code"]),
+        (503, &json!("unavailable")),
+        "old counts would look like new ones"
+    );
     let (code, body) = fetch(address, "GET", "/api/config", "", None).await;
     assert_eq!(code, 503, "{body}");
     let (link, _) = Link::new();
@@ -142,6 +149,7 @@ async fn whoever_was_too_late_hears_it() {
                         assert_eq!(client.as_deref(), Some("dcontroller"));
                         reply.send(&changed);
                     }
+                    Ask::Inputs => unreachable!("the settings do not need them"),
                 }
             }
         });

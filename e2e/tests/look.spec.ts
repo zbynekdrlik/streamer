@@ -18,8 +18,22 @@ test('what goes wrong can be read whole, and the keys stay on the screen', async
   const alert = page.getByRole('alert').first();
   await expect(alert).toHaveText('POST nemá obraz (vysiela sa)+1');
   const text = alert.locator('span').first();
-  const { needs, has } = await text.evaluate((it) => ({ needs: [it.scrollWidth, it.scrollHeight], has: [it.clientWidth, it.clientHeight] }));
-  expect(needs).toEqual(has);
+  const long = 'Na disk sa nedá zapisovať, po reštarte by streamer nepokračoval s tým, čo platí teraz';
+  for (const words of [undefined, long]) {
+    const { isWhole, isSeen } = await text.evaluate((it: HTMLElement, words) => {
+      if (words) it.textContent = words;
+      const lines = [...it.getClientRects()];
+      const ends = lines.flatMap(({ left, right, top, bottom }) => [
+        [left + 1, top + 1],
+        [right - 1, bottom - 1],
+      ]);
+      return {
+        isWhole: it.scrollWidth <= it.clientWidth && it.scrollHeight <= it.clientHeight,
+        isSeen: ends.every(([x, y]) => document.elementFromPoint(x!, y!) === it),
+      };
+    }, words);
+    expect({ isWhole, isSeen }, words).toEqual({ isWhole: true, isSeen: true });
+  }
   await expect(page.getByRole('button', { name: 'Strih', exact: true })).toBeInViewport({ ratio: 1 });
 });
 

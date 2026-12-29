@@ -7,7 +7,7 @@ use wstack_look::page::Dialog;
 
 use super::film::{Films, Picture};
 use super::{Clock, Streamer, now_ms};
-use crate::control::{self as rules, Hand, Mood, Row, Side};
+use crate::control::{self as rules, Hand, Mood, Row, Shown, Side};
 use crate::words;
 
 #[component]
@@ -35,7 +35,7 @@ fn Sources() -> impl IntoView {
         let answer = remote.ask(command);
         spawn_local(async move {
             answer.await;
-            hand.try_update_value(|hand| hand.is_heard(turn));
+            hand.try_update_value(|hand| hand.is_heard(turn, steady_ms()));
         });
     };
     let one = move |source: SourceId| {
@@ -65,6 +65,11 @@ fn Sources() -> impl IntoView {
     }
 }
 
+/// The time since the page was opened, which goes on when somebody sets the clock.
+fn steady_ms() -> u64 {
+    window().performance().map_or(0.0, |it| it.now()) as u64
+}
+
 /// The two keys that change what goes out.
 #[component]
 fn Takes() -> impl IntoView {
@@ -75,25 +80,18 @@ fn Takes() -> impl IntoView {
     let lasts = remote.show(|state| words::seconds(state.fade_ms));
     let take = move |kind| {
         move |_| {
-            let change = |hand: &mut Hand| {
-                remote
-                    .state
-                    .with_untracked(|state| hand.change(state.as_deref()?, kind, js_sys::Date::now() as u64))
-            };
+            let shown = remote.state.with_untracked(|state| state.as_deref().map(Shown::of));
+            let change = |hand: &mut Hand| Some(hand.change(shown?, kind, steady_ms()));
             if let Some(command) = hand.try_update_value(change).flatten() {
                 remote.send(command);
             }
         }
     };
-    let out = remote.show(|state| (state.program, rules::fade(state).is_some()));
-    Effect::new(move |before: Option<Option<(SourceId, bool)>>| {
-        let now = out.get();
-        let is_change =
-            |((was, faded), (is, fades)): ((SourceId, bool), (SourceId, bool))| was != is || faded && !fades;
-        if before.flatten().zip(now).is_some_and(is_change) {
-            hand.update_value(|hand| hand.sees_change(js_sys::Date::now() as u64));
+    let shown = remote.show(Shown::of);
+    Effect::new(move |_| {
+        if let Some(shown) = shown.get() {
+            hand.update_value(|hand| hand.sees(shown, steady_ms()));
         }
-        now
     });
     let runs = move || {
         let fade = fade.get()?;

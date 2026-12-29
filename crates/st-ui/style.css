@@ -119,9 +119,12 @@ h2, p { margin: 0; }
   body { font-size: 15px; }
   .app { display: block; padding-bottom: env(safe-area-inset-bottom); }
   .bar { height: 48px; padding: 0 12px; gap: 10px; }
-  .app-name, .box, .clock { display: none; }
+  .app-name, .box, .clock, .bar:has(.alert) #version { display: none; }
   .on-air { order: -1; }
-  .alert { height: auto; min-height: 34px; padding: 3px 12px; font-size: 13.5px; line-height: 1.25; }
+  /* A long one lies on the picture below: the keys must not move away under a finger. */
+  .news { position: relative; z-index: 10; align-self: flex-start; padding-top: 5px; }
+  .alert { height: auto; min-height: 38px; padding: 2px 12px; font-size: 13.5px; line-height: 1.25; }
+  .all-well { height: 38px; }
   /* Safari puts the dots also into a line that wraps. */
   .alert span { overflow: visible; white-space: normal; }
   .cut { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0 0 12px; }

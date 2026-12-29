@@ -90,11 +90,11 @@ For a page that shows a meter or lets people listen. Each is a WebSocket of its 
 ```
 
 - `program` is what goes out, during a fade both together. `preview` is what goes out next.
-- `peakDb` is the highest peak of the left and of the right side since the last message, in dBTP and never under -60. How fast a bar falls and how long its highest peak stays is up to the page.
+- `peakDb` is the highest peak of the left and of the right side in the last thirtieth of a second, in dBTP and never under -60. How fast a bar falls and how long its highest peak stays is up to the page.
 - `lufs` is the loudness of the last three seconds. Silence has none.
 - `{}` comes once a second while the part that makes the sound does not answer.
 
-**`/api/v1/listen/program` and `/api/v1/listen/preview`**: each binary message is an Opus packet of 20 ms, stereo at 48 kHz. A text says in Slovak why there is no sound, and an empty one only that streamer is there. A page takes the player of `wstack-listen`. Whoever is too slow misses packets and goes on with the newest.
+**`/api/v1/listen/program` and `/api/v1/listen/preview`**: each binary message is an Opus packet of 20 ms, stereo at 48 kHz. A text says in Slovak why there is no sound. A page takes the player of `wstack-listen`. Whoever is too slow misses packets and goes on with the newest.
 
 ## Messages
 
@@ -146,6 +146,7 @@ curl -X POST http://<streamer>/api/v1/take -H 'x-client: companion' -H 'content-
 ```
 
 - `preview` puts a source into the preview, `take` puts the preview on the air, `program` puts a source straight on the air. What was on the air goes into the preview.
+- **A client that shows people the state asks for `program` with the source that it shows in the preview**, and not for `take`, which exchanges both: pressed twice, or as a fade ends, a `take` puts back what was on the air before. While it shows a fade, a cut to the source on the air ends that fade.
 - A source that is on the air already stays there and the preview stays as it is, for `preview` and for `program`. A cut to it ends a fade that runs.
 - The answer has the warning `no_signal` when what went on the air has no picture.
 - A fade cannot begin while one runs (`transition_active`). A cut can: `take` with a cut then only ends the fade.

@@ -101,7 +101,7 @@ test('a page that was hidden does not say at once that the picture takes long', 
     page.evaluate((state) => {
       Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
       Object.defineProperty(document, 'hidden', { value: state === 'hidden', configurable: true });
-      document.dispatchEvent(new Event('visibilitychange'));
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     }, state);
   await turn('hidden');
   await expect.poll(() => card.takers, { timeout: 15_000 }).toBe(0);

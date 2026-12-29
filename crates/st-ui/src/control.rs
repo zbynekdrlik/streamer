@@ -1,7 +1,8 @@
 //! What the page shows of the state, and what its keys ask for.
 
 use st_api::{
-    Command, OnAir, OnArgs, PreviewArgs, Recording, Signal, SourceId, State, Switch, TransitionKind, Writing,
+    Command, OnAir, OnArgs, PreviewArgs, ProgramArgs, Recording, Signal, SourceId, State, Switch,
+    TransitionKind, Writing,
 };
 
 use crate::words;
@@ -95,8 +96,20 @@ pub fn keys(state: &State) -> Vec<Key> {
 }
 
 /// A key puts its picture into the preview only. What goes out stays until somebody cuts.
-pub fn pressed(state: &State, source: SourceId) -> Option<Command> {
-    Side::of(state, source).is_none().then_some(Command::Preview(PreviewArgs { source }))
+///
+/// It is asked for also when this page shows it there: the server may be further already, and otherwise it changes
+/// nothing.
+pub fn pressed(source: SourceId) -> Command {
+    Command::Preview(PreviewArgs { source })
+}
+
+/// What the two keys of a change ask for: the source that this page shows in the preview, by its name. So a press that
+/// comes late or twice puts nothing back that is on the air already, as [`Command::Take`] would.
+pub fn taken(state: &State, kind: TransitionKind) -> Command {
+    // A cut to what goes out already ends the fade.
+    let ends_fade = kind == TransitionKind::Cut && fade(state).is_some();
+    let source = if ends_fade { state.program } else { state.preview };
+    Command::Program(ProgramArgs { source, kind, duration_ms: None })
 }
 
 /// The fade that runs.
@@ -104,6 +117,17 @@ pub fn pressed(state: &State, source: SourceId) -> Option<Command> {
 pub struct Fade {
     pub duration_ms: u32,
     pub began_ms: u64,
+}
+
+/// How far the clock of the page is from that of the server is known only to about half a second.
+const UNSURE_MS: u64 = 1000;
+
+impl Fade {
+    /// How much of it is over, for a page that came during it. One that saw it begin shows it from its beginning.
+    pub fn gone_ms(self, now_ms: u64) -> u64 {
+        let gone = now_ms.saturating_sub(self.began_ms).min(self.duration_ms.into());
+        if gone < UNSURE_MS { 0 } else { gone }
+    }
 }
 
 pub fn fade(state: &State) -> Option<Fade> {

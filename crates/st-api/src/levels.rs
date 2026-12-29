@@ -15,7 +15,7 @@ pub struct Levels {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Level {
-    /// The highest peak of the left and of the right since the last message, in dBTP. Never under [`Level::BOTTOM_DB`].
+    /// The highest peak of the left and of the right in the last slot, in dBTP. Never under [`Level::BOTTOM_DB`].
     pub peak_db: [f64; 2],
     /// The loudness of the last three seconds, in LUFS. Silence has none.
     #[serde(skip_serializing_if = "Option::is_none", default)]

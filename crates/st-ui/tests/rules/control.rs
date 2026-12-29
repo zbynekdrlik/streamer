@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 use st_api::SourceId::{self, Post, Pre, Pro, Test};
-use st_api::{Command, State, Switch};
+use st_api::{Command, State, Switch, TransitionKind};
 use st_ui::control::{
-    Fade, Key, Mood, Row, Side, broadcast, fade, film, keys, on_air, pressed, recording, turned,
+    Fade, Key, Mood, Row, Side, broadcast, fade, film, keys, on_air, pressed, recording, taken, turned,
 };
 
 const NOW: u64 = 1_798_000_000_000;
@@ -66,13 +66,26 @@ fn test_has_a_key_only_while_it_is_somewhere() {
     assert_eq!(sources(state(json!({"preview": "test"}))), [Pre, Pro, Post, Test]);
 }
 
+fn asked(command: Command) -> Value {
+    serde_json::to_value(command).unwrap()
+}
+
 #[test]
 fn a_key_changes_only_the_preview() {
-    let state = state(json!({}));
-    let asked = |source| pressed(&state, source).map(|command| serde_json::to_value(command).unwrap());
-    assert!(matches!(pressed(&state, Pre), Some(Command::Preview(preview)) if preview.source == Pre));
-    assert_eq!(asked(Pro), None, "it is in the program");
-    assert_eq!(asked(Post), None, "it is there already");
+    assert_eq!(asked(pressed(Pre)), json!({"name": "preview", "args": {"source": "pre"}}));
+}
+
+/// By its name, so that it can be asked for twice.
+#[test]
+fn a_change_asks_for_what_the_page_shows() {
+    let program =
+        |source: &str, kind: &str| json!({"name": "program", "args": {"source": source, "kind": kind}});
+    let rests = state(json!({}));
+    assert_eq!(asked(taken(&rests, TransitionKind::Fade)), program("post", "fade"));
+    assert_eq!(asked(taken(&rests, TransitionKind::Cut)), program("post", "cut"));
+    let fades = state(json!({"transition": {"active": true, "kind": "fade", "durationMs": 2000}}));
+    assert_eq!(asked(taken(&fades, TransitionKind::Cut)), program("pro", "cut"), "it ends the fade");
+    assert_eq!(asked(taken(&fades, TransitionKind::Fade)), program("post", "fade"));
 }
 
 #[test]
@@ -114,6 +127,15 @@ fn only_a_fade_runs() {
     assert_eq!(of(true, "fade", None), Some(Fade { duration_ms: 1500, began_ms: NOW }));
     assert_eq!(of(false, "fade", Some(5)), None);
     assert_eq!(of(true, "cut", Some(5)), None);
+}
+
+#[test]
+fn a_page_that_came_during_a_fade_shows_the_rest_of_it() {
+    let fade = Fade { duration_ms: 2000, began_ms: NOW };
+    for (now, gone) in [(NOW - 400, 0), (NOW, 0), (NOW + 999, 0), (NOW + 1000, 1000), (NOW + 1500, 1500)] {
+        assert_eq!(fade.gone_ms(now), gone, "{now}");
+    }
+    assert_eq!(fade.gone_ms(NOW + 9000), 2000);
 }
 
 fn row(mood: Mood, says: &str, is_on: bool, since_ms: Option<u64>) -> Row {

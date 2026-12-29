@@ -48,7 +48,8 @@ h2, p { margin: 0; }
 .stands-for { position: absolute; z-index: 1; inset: 0; display: grid; place-items: center; color: var(--off); font-size: 11cqw; font-weight: 700; letter-spacing: .02em; }
 .live .stands-for { display: none; }
 .gone { position: absolute; z-index: 4; left: 50%; bottom: 6%; transform: translateX(-50%); width: max-content; max-width: 70%; padding: 5px 12px; border-radius: 6px; background: rgba(0, 0, 0, .78); color: var(--warn); font-weight: 600; text-align: center; }
-.away .film canvas, .away .small canvas { opacity: .35; }
+/* It was so when the connection was lost. */
+.away .cut { opacity: .45; }
 
 /* How loud it is, in the picture as in vswitcher. */
 .meter { position: absolute; z-index: 4; right: 3px; bottom: 3px; top: 3px; width: 62px; padding: 12px 8px 8px; display: grid; grid-template: minmax(0, 1fr) auto / 1fr 9px 9px; gap: 6px 3px; background: rgba(7, 7, 12, .72); }
@@ -108,6 +109,11 @@ h2, p { margin: 0; }
   .line { min-height: 54px; font-size: 16px; }
   .line b { width: 100px; }
 }
+/* The keys of the sources are narrow. */
+@media (max-width: 1000px) {
+  .foot { flex-direction: column; justify-content: center; gap: 0; height: 48px; padding: 0 4px; line-height: 1.2; }
+  .foot em { margin: 0; max-width: 100%; font-size: 12px; }
+}
 /* A phone: the program first, big keys, and nothing that only repeats. */
 @media (max-width: 760px) {
   body { font-size: 15px; }
@@ -125,8 +131,7 @@ h2, p { margin: 0; }
   .right { order: 4; }
   .sources, .right { padding: 0 10px; }
   .small { display: none; }
-  .foot { flex-direction: column; justify-content: center; gap: 0; height: 48px; padding: 0 4px; font-size: 16px; line-height: 1.2; }
-  .foot em { margin: 0; max-width: 100%; font-size: 12px; }
+  .foot { font-size: 16px; }
   .take { height: 58px; }
   .key { height: 44px; }
   .line { min-height: 54px; }

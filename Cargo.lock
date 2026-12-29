@@ -843,7 +843,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2421,7 +2421,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.101.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3199,7 +3199,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3746,7 +3746,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3920,8 +3920,8 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wstack-listen"
-version = "0.22.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.22.0#68618359bf6e07326404c6324ab4eeebc8b8ab32"
+version = "0.22.1"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.22.1#d59819b9c2677b9faf952dfbd8817468331bcb4e"
 dependencies = [
  "js-sys",
  "opus",
@@ -3932,8 +3932,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-look"
-version = "0.22.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.22.0#68618359bf6e07326404c6324ab4eeebc8b8ab32"
+version = "0.22.1"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.22.1#d59819b9c2677b9faf952dfbd8817468331bcb4e"
 dependencies = [
  "js-sys",
  "leptos",
@@ -3943,8 +3943,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-state"
-version = "0.22.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.22.0#68618359bf6e07326404c6324ab4eeebc8b8ab32"
+version = "0.22.1"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.22.1#d59819b9c2677b9faf952dfbd8817468331bcb4e"
 dependencies = [
  "aide",
  "axum",
@@ -3965,8 +3965,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-view"
-version = "0.22.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.22.0#68618359bf6e07326404c6324ab4eeebc8b8ab32"
+version = "0.22.1"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.22.1#d59819b9c2677b9faf952dfbd8817468331bcb4e"
 dependencies = [
  "axum",
  "bytes",

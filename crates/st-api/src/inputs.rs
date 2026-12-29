@@ -30,12 +30,16 @@ pub struct PictureInput {
     /// Those of them that came with a part missing.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub damaged: Option<u64>,
-    /// The pictures that never came or could not be read.
+    /// The pictures that never came or could not be read. They are counted when the next one comes. After more than ten
+    /// seconds without a picture only those are lost that the sender says it has sent.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub lost: Option<u64>,
     /// Those of the lost ones that the sender left out itself, so that nothing happened to them on the way.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub left_out: Option<u64>,
+    /// Whether the sender has a picture itself. Without one it sends black.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub has_signal: Option<bool>,
     /// The places on the grid with a new picture.
     pub shown: u64,
     /// The places without one, so that the last picture stayed.

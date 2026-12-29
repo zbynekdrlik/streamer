@@ -1,13 +1,15 @@
 //! What would have come from the strih by now.
 
+use std::mem::take;
+
 use st_api::{Inputs, PictureInput, Resends, Signal, SoundInput, Way};
 use st_core::Now;
 
 /// Places on the grid in a second.
 const PLACES: u64 = 30;
-/// Samples and packets of the sound for one place: 48,000 and 3,000 in a second.
+/// Samples of the sound for one place, and in one packet: 48,000 and 3,000 packets in a second.
 const SAMPLES: u64 = 1600;
-const PACKETS: u64 = 100;
+const PACKET: u64 = 16;
 
 /// Something that a test wants to be missing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,6 +28,11 @@ pub(crate) struct Arrivals {
     counted: u64,
     pub picture: Signal,
     sound: Signal,
+    /// So many of the next pictures and samples are not to come.
+    pictures_to_miss: u64,
+    samples_to_miss: u64,
+    /// The places since the last picture. They are lost when another one comes, because the strih went on sending.
+    gap: u64,
     received: u64,
     lost: u64,
     shown: u64,
@@ -45,6 +52,9 @@ impl Arrivals {
             counted: place(now),
             picture: Signal::Ok,
             sound: Signal::Ok,
+            pictures_to_miss: 0,
+            samples_to_miss: 0,
+            gap: 0,
             received: 0,
             lost: 0,
             shown: 0,
@@ -56,33 +66,45 @@ impl Arrivals {
     }
 
     pub fn miss(&mut self, missing: Missing) {
-        self.lost += missing.pictures;
-        self.repeated += missing.pictures;
-        self.samples_lost += missing.samples;
+        self.pictures_to_miss = self.pictures_to_miss.saturating_add(missing.pictures);
+        self.samples_to_miss = self.samples_to_miss.saturating_add(missing.samples);
         self.sound = missing.sound.unwrap_or(self.sound);
     }
 
     pub fn follow(&mut self, now: Now) {
         let new = place(now).saturating_sub(self.counted);
         self.counted += new;
-        match self.picture {
-            Signal::Ok => {
-                self.received += new;
-                self.shown += new;
-            }
-            Signal::Late => {
-                self.received += new;
-                self.dropped += new;
-                self.repeated += new;
-            }
-            Signal::Lost => self.repeated += new,
-            Signal::Off | Signal::Unknown => {}
+        self.pictures(new);
+        self.sound(new * SAMPLES);
+    }
+
+    fn pictures(&mut self, new: u64) {
+        let missing = match self.picture {
+            Signal::Ok | Signal::Late => new.min(self.pictures_to_miss),
+            Signal::Lost => new,
+            Signal::Off | Signal::Unknown => return,
+        };
+        self.pictures_to_miss = self.pictures_to_miss.saturating_sub(missing);
+        self.gap += missing;
+        self.repeated += missing;
+        let came = new - missing;
+        if came > 0 {
+            self.received += came;
+            self.lost += take(&mut self.gap);
         }
-        match self.sound {
-            Signal::Ok => self.packets += new * PACKETS,
-            Signal::Lost => self.samples_lost += new * SAMPLES,
-            _ => {}
+        if self.picture == Signal::Late {
+            self.dropped += came;
+            self.repeated += came;
+        } else {
+            self.shown += came;
         }
+    }
+
+    fn sound(&mut self, new: u64) {
+        let missing = if self.sound == Signal::Lost { new } else { new.min(self.samples_to_miss) };
+        self.samples_to_miss = self.samples_to_miss.saturating_sub(missing);
+        self.samples_lost += missing;
+        self.packets += (new - missing) / PACKET;
     }
 
     pub fn inputs(&self) -> Inputs {
@@ -94,6 +116,7 @@ impl Arrivals {
             damaged: Some(0),
             lost: Some(self.lost),
             left_out: None,
+            has_signal: None,
             shown: self.shown,
             repeated: self.repeated,
             dropped: self.dropped,

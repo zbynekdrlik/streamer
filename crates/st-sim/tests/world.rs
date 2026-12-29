@@ -161,13 +161,18 @@ fn the_pictures_of_the_strih_are_counted() {
     assert_eq!(counts(&bench), (Signal::Late, 90, 60, 30, 30, Some(0)));
     bench.pretend(Pretended::Signal(SourceId::Pro, Signal::Lost)).wait(1_000);
     assert_eq!(counts(&bench), (Signal::Lost, 90, 60, 60, 30, Some(0)));
+    bench.pretend(Pretended::Signal(SourceId::Pro, Signal::Ok)).wait(1_000);
+    assert_eq!(counts(&bench), (Signal::Ok, 120, 90, 60, 30, Some(30)), "the next one says what is missing");
     bench.pretend(Pretended::Signal(SourceId::Pro, Signal::Off)).wait(1_000);
-    assert_eq!(counts(&bench), (Signal::Off, 90, 60, 60, 30, Some(0)));
+    assert_eq!(counts(&bench), (Signal::Off, 120, 90, 60, 30, Some(30)));
     bench.pretend(Pretended::Signal(SourceId::Pro, Signal::Ok));
     bench.pretend(Pretended::Signal(SourceId::Post, Signal::Lost)).wait(1_000);
-    assert_eq!(counts(&bench), (Signal::Ok, 120, 90, 60, 30, Some(0)), "POST does not come from the strih");
-    bench.pretend(Pretended::Missing(Missing { pictures: 3, ..Missing::default() }));
-    assert_eq!(counts(&bench), (Signal::Ok, 120, 90, 63, 30, Some(3)));
+    assert_eq!(counts(&bench), (Signal::Ok, 150, 120, 60, 30, Some(30)), "POST does not come from the strih");
+    let three = Pretended::Missing(Missing { pictures: 3, ..Missing::default() });
+    bench.pretend(three).wait(1_000);
+    assert_eq!(counts(&bench), (Signal::Ok, 177, 147, 63, 30, Some(33)), "those are three of the thirty");
+    bench.pretend(three).pretend(Pretended::Signal(SourceId::Pro, Signal::Late)).wait(1_000);
+    assert_eq!(counts(&bench), (Signal::Late, 204, 147, 93, 57, Some(36)));
     assert_eq!((bench.sound().lost, bench.sound().signal), (0, Signal::Ok));
 }
 
@@ -181,13 +186,13 @@ fn the_sound_of_the_strih_is_counted() {
     bench.wait(1_000);
     assert_eq!(counts(&bench), (Signal::Ok, 3_000, 0));
     let missing = Missing { samples: 480, ..Missing::default() };
-    bench.pretend(Pretended::Missing(missing)).pretend(Pretended::Missing(missing));
-    assert_eq!(counts(&bench), (Signal::Ok, 3_000, 960));
+    bench.pretend(Pretended::Missing(missing)).pretend(Pretended::Missing(missing)).wait(1_000);
+    assert_eq!(counts(&bench), (Signal::Ok, 5_940, 960), "a packet has 16 of them");
     let silent = Missing { sound: Some(Signal::Lost), ..Missing::default() };
     bench.pretend(Pretended::Missing(silent)).wait(1_000);
-    assert_eq!(counts(&bench), (Signal::Lost, 3_000, 48_960), "all the time without sound is lost");
+    assert_eq!(counts(&bench), (Signal::Lost, 5_940, 48_960), "all the time without sound is lost");
     let back = Missing { sound: Some(Signal::Ok), ..Missing::default() };
     bench.pretend(Pretended::Missing(back)).wait(1_000);
-    assert_eq!(counts(&bench), (Signal::Ok, 6_000, 48_960));
+    assert_eq!(counts(&bench), (Signal::Ok, 8_940, 48_960));
     assert_eq!(bench.picture().lost, Some(0));
 }

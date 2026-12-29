@@ -14,7 +14,7 @@ const MS: i64 = 48;
 /// Receives it on threads of its own, by its time.
 pub struct Dante {
     taped: Taped,
-    tape: Arc<Tape>,
+    pub(crate) tape: Arc<Tape>,
     timing: Timing,
 }
 
@@ -27,7 +27,7 @@ pub struct Timing {
 
 impl Timing {
     /// The place of the first sample that goes out with the picture of this slot.
-    fn begin(self, slot: Slot) -> u64 {
+    pub(crate) fn begin(self, slot: Slot) -> u64 {
         // The slots and the places are both counted from 1970.
         let picture = slot.0 as i64 * PICTURE as i64;
         let later = (i64::from(self.picture_ms) - i64::from(self.sound_ms)) * MS;
@@ -113,6 +113,25 @@ mod tests {
         assert_eq!(counted(TIMING, true, counts), input);
         assert_eq!(counted(TIMING, false, counts).signal, Signal::Lost);
         assert_eq!(counted(TIMING, false, Counts::default()).signal, Signal::Off);
+    }
+
+    #[test]
+    fn a_delay_that_the_tape_does_not_have_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = Config::new("streamer-test", folder.path().join("dante.toml")).rx(["L", "R"]);
+        let start = |sound_ms| {
+            let place = Place::Iface("no-such-net".into());
+            Dante::start(config.clone(), place, Timing { sound_ms, ..TIMING })
+                .map(drop)
+                .map_err(|e| e.to_string())
+        };
+        for right in [55, 9000] {
+            assert_eq!(start(right), Ok(()));
+        }
+        // The first ones are heard before they came, the others when they are not kept any more.
+        for wrong in [0, 20, 54, 9001, 10_100] {
+            assert!(start(wrong).is_err(), "{wrong} ms");
+        }
     }
 
     #[test]

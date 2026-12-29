@@ -7,15 +7,16 @@ use std::os::unix::net::UnixDatagram;
 use std::process::{Child, Command};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use camera_box_jxs::jxs_send::{BppMode, JxsSender, LinkConfig, RawFrame, RawLayout, SenderOptions};
 use grid_source::{Grid, Ticks};
-use serde_json::json;
+use serde_json::{Value, json};
 use st_api::{Ask, Inputs, Signal, SourceId, StreamerApi};
 use st_reel::{Message, hear};
-use st_send::Packet;
+use st_send::{Packet, Picture};
+use tempfile::TempDir;
 use tokio::net::UnixStream;
 use tokio::time::{sleep, timeout};
 use wstack_state::{Link, Outcome};
@@ -54,28 +55,83 @@ fn strih(target: String, ends: &AtomicBool) {
     }
 }
 
+/// The engine with a strih that is played.
+struct Rig {
+    folder: TempDir,
+    listen: String,
+    ends: Arc<AtomicBool>,
+    strih: Option<JoinHandle<()>>,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let listen = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+        let ends = Arc::<AtomicBool>::default();
+        let strih = thread::spawn({
+            let (listen, ends) = (listen.clone(), Arc::clone(&ends));
+            move || strih(listen, &ends)
+        });
+        Self { folder: tempfile::tempdir().unwrap(), listen, ends, strih: Some(strih) }
+    }
+
+    fn command(&self) -> Command {
+        let folder = self.folder.path();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_streamer-engine"));
+        command.arg("--out").arg(folder.join("out.sock"));
+        command.arg("--link").arg(folder.join("engine.sock")).arg("--keep").arg(folder);
+        command.args(["--box", "test", "--strih", "strih-test", "--listen", &self.listen]);
+        command.args(["--hold-ms", "60", "--latency-ms", "600", "--sound-ms", "147"]);
+        command.args(["--dante", "no-such-net", "--dante-name", "streamer-test"]);
+        command
+    }
+
+    fn link(&self) -> Link<StreamerApi> {
+        Link::to(self.folder.path().join("engine.sock"))
+    }
+
+    /// As from the page.
+    async fn done(&self, command: Value) {
+        let command = serde_json::from_value(command).unwrap();
+        let done = self.link().command_of(Some("page".into()), command).await;
+        assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    }
+
+    /// What a recording begins with, as soon as the engine is there. The sound of the first picture can come before it.
+    async fn recorded(&self) -> (Message, Picture) {
+        let first = async {
+            let mut out = loop {
+                match UnixStream::connect(self.folder.path().join("out.sock")).await {
+                    Ok(out) => break out,
+                    Err(_) => sleep(Duration::from_millis(5)).await,
+                }
+            };
+            let begin = hear(&mut out).await.unwrap().unwrap();
+            while let Some(message) = hear(&mut out).await.unwrap() {
+                if let Message::Packet(Packet::Picture(picture)) = message {
+                    return (begin, picture);
+                }
+            }
+            panic!("it hung up");
+        };
+        timeout(SOON, first).await.expect("nothing to record")
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        self.ends.store(true, Ordering::Relaxed);
+        let _ = self.strih.take().map(JoinHandle::join);
+    }
+}
+
 #[tokio::test]
 async fn it_runs_until_it_is_asked_to_end() {
-    let folder = tempfile::tempdir().unwrap();
-    let socket = folder.path().join("engine.sock");
-    let listen = UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_streamer-engine"));
-    command.arg("--out").arg(folder.path().join("out.sock"));
-    command.arg("--link").arg(&socket).arg("--keep").arg(folder.path());
-    command.args(["--box", "test", "--strih", "strih-test", "--listen", &listen]);
-    command.args(["--hold-ms", "60", "--latency-ms", "600", "--sound-ms", "147"]);
-    command.args(["--dante", "no-such-net", "--dante-name", "streamer-test"]);
-    let systemd = UnixDatagram::bind(folder.path().join("systemd.sock")).unwrap();
-    command.env("NOTIFY_SOCKET", folder.path().join("systemd.sock"));
+    let rig = Rig::new();
+    let words = rig.folder.path().join("systemd.sock");
+    let systemd = UnixDatagram::bind(&words).unwrap();
     let began = Instant::now();
-    let mut engine = Engine(command.spawn().unwrap());
-    let ends = Arc::new(AtomicBool::new(false));
-    let sender = thread::spawn({
-        let ends = Arc::clone(&ends);
-        move || strih(listen, &ends)
-    });
-
-    let link = Link::<StreamerApi>::to(socket);
+    let mut engine = Engine(rig.command().env("NOTIFY_SOCKET", words).spawn().unwrap());
+    let link = rig.link();
     let shows = async {
         loop {
             let inputs = link.ask::<Inputs>(Ask::Inputs).await.ok();
@@ -88,27 +144,12 @@ async fn it_runs_until_it_is_asked_to_end() {
     let picture = timeout(SOON, shows).await.expect("it shows nothing");
     let right = ("strih-test", Signal::Ok);
     assert_eq!((picture.from.as_str(), picture.signal), right, "{picture:?}");
-    let to_test = json!({"name": "program", "args": {"source": "test", "kind": "fade"}});
-    let done = link.command_of(Some("page".into()), serde_json::from_value(to_test).unwrap()).await;
-    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
+    rig.done(json!({"name": "program", "args": {"source": "test", "kind": "fade"}})).await;
     let state = link.watch().await.unwrap().state;
     assert_eq!((state.program, state.box_name.as_str()), (SourceId::Test, "test"));
 
-    let record = serde_json::from_value(json!({"name": "recording", "args": {"on": true}})).unwrap();
-    let done = link.command_of(Some("page".into()), record).await;
-    assert!(matches!(done, Outcome::Done(_)), "{done:?}");
-    let first = async {
-        let mut out = UnixStream::connect(folder.path().join("out.sock")).await.unwrap();
-        let begin = hear(&mut out).await.unwrap().unwrap();
-        // The sound of the first picture can come before it.
-        while let Some(message) = hear(&mut out).await.unwrap() {
-            if let Message::Packet(Packet::Picture(picture)) = message {
-                return (begin, picture);
-            }
-        }
-        panic!("it hung up");
-    };
-    let (begin, picture) = timeout(SOON, first).await.expect("nothing to record");
+    rig.done(json!({"name": "recording", "args": {"on": true}})).await;
+    let (begin, picture) = rig.recorded().await;
     assert!(matches!(&begin, Message::Begin { config, .. } if !config.is_empty()), "{begin:?}");
     assert!(picture.is_key && picture.data.len() > 1000, "{} bytes", picture.data.len());
 
@@ -123,6 +164,37 @@ async fn it_runs_until_it_is_asked_to_end() {
     assert_eq!(words[0], "READY=1");
     assert!(words[1..].iter().all(|word| word == "WATCHDOG=1"), "{words:?}");
     assert!((2..=seconds).contains(&words.len()), "{} words in {seconds} s", words.len());
-    ends.store(true, Ordering::Relaxed);
-    sender.join().unwrap();
+}
+
+/// What was on goes on by itself, and soon.
+#[tokio::test]
+async fn after_a_crash_it_goes_on() {
+    let rig = Rig::new();
+    let mut engine = Engine(rig.command().spawn().unwrap());
+    let link = rig.link();
+    let is_there = async {
+        while link.watch().await.is_err() {
+            sleep(POLL).await
+        }
+    };
+    timeout(SOON, is_there).await.expect("it does not start");
+    rig.done(json!({"name": "program", "args": {"source": "test", "kind": "cut"}})).await;
+    rig.done(json!({"name": "recording", "args": {"on": true}})).await;
+    let (first, before) = rig.recorded().await;
+    // What is wanted gets to the disk on a thread of its own.
+    sleep(Duration::from_secs(1)).await;
+    let before = (first, before.slot);
+
+    engine.0.kill().unwrap();
+    engine.0.wait().unwrap();
+    let crash = Instant::now();
+    let _engine = Engine(rig.command().spawn().unwrap());
+    let (first, picture) = rig.recorded().await;
+    let took = crash.elapsed();
+    println!("the first picture comes {} ms after the crash", took.as_millis());
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert_eq!(first, before.0, "the same recording");
+    assert!(picture.is_key && picture.slot > before.1);
+    let state = rig.link().watch().await.unwrap().state;
+    assert_eq!((state.program, state.recording.on), (SourceId::Test, true));
 }

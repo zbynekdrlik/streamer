@@ -121,6 +121,57 @@ async fn it_says_why_there_is_no_connection() {
     assert!(why == "it was closed" || why.contains("reset"), "{why}");
 }
 
+/// A word of AMF, as RTMP has it in its commands.
+fn word(word: &str) -> Vec<u8> {
+    [&(word.len() as u16).to_be_bytes(), word.as_bytes()].concat()
+}
+
+#[tokio::test]
+async fn it_says_what_the_server_refuses() {
+    let (listener, restreamer) = listening().await;
+    let refuses = async {
+        let mut server = Server::greeted(&listener).await;
+        server.refuse("live", "the service is off").await;
+        server
+    };
+    let (why, _server) = tokio::join!(refused(&restreamer), refuses);
+    assert_eq!(why, "restreamer refuses it: the service is off");
+
+    let refuses = async {
+        let mut server = Server::greeted(&listener).await;
+        server.accept("live").await;
+        server.asked("live/stream-test").await;
+        // `onStatus`, the question 0, nothing, and an object with the code.
+        let code = [&word("code")[..], &[2], &word("NetStream.Publish.BadName")].concat();
+        let said = [&[2][..], &word("onStatus"), &[0; 9], &[5, 3], &code, &[0, 0, 9]].concat();
+        let head = [5, 0, 0, 0, 0, 0, said.len() as u8, 20, 1, 0, 0, 0];
+        server.stream.write_all(&[&head[..], &said].concat()).await.unwrap();
+        server
+    };
+    let (why, _server) = tokio::join!(refused(&restreamer), refuses);
+    assert_eq!(why, "restreamer refuses it: NetStream.Publish.BadName");
+}
+
+/// The library breaks down when one message begins inside of another, which RTMP allows. The engine must not.
+#[tokio::test]
+async fn what_the_library_cannot_read_ends_only_the_connection() {
+    let (listener, restreamer) = listening().await;
+    let confuses = async {
+        let mut server = Server::greeted(&listener).await;
+        server.asked("live").await;
+        let head = |stream: u8, length: u16| {
+            let [high, low] = length.to_be_bytes();
+            [stream, 0, 0, 0, 0, high, low, 20, 0, 0, 0, 0]
+        };
+        // The server has said that it sends pieces of 4096 bytes.
+        let piece = [&head(4, 5000)[..], &[0; 4096], &head(5, 10), &[0; 10]].concat();
+        server.stream.write_all(&piece).await.unwrap();
+        server
+    };
+    let (why, _server) = tokio::join!(refused(&restreamer), confuses);
+    assert_eq!(why, "nobody can read what restreamer says");
+}
+
 #[test]
 fn an_address_has_all_its_parts() {
     assert!("rtmp://127.0.0.1:1234/live/stream-snv".parse::<Restreamer>().is_ok());
@@ -132,6 +183,11 @@ fn an_address_has_all_its_parts() {
         "rtmp://127.0.0.1:1234/live/",
         "rtmp://127.0.0.1:1234/live/x/y",
         "rtmps://127.0.0.1:1234/live/x",
+        "rtmp://:1234/live/x",
+        "rtmp://127.0.0.1:/live/x",
+        "rtmp://127.0.0.1:0/live/x",
+        "rtmp://127.0.0.1:99999/live/x",
+        "rtmp://127.0.0.1:12:34/live/x",
     ];
     for url in wrong {
         assert!(url.parse::<Restreamer>().is_err(), "{url}");

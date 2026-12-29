@@ -27,6 +27,14 @@ pub struct Server {
 impl Server {
     /// The next one who comes, who gets what it wants when that is `live/stream-test`.
     pub async fn of(listener: &TcpListener) -> Self {
+        let mut it = Self::greeted(listener).await;
+        it.accept("live").await;
+        it.accept("live/stream-test").await;
+        it
+    }
+
+    /// The next one who comes, before it gets anything.
+    pub async fn greeted(listener: &TcpListener) -> Self {
         let (mut stream, _) = listener.accept().await.unwrap();
         let mut hands = Handshake::new(PeerType::Server);
         stream.write_all(&hands.generate_outbound_p0_and_p1().unwrap()).await.unwrap();
@@ -50,8 +58,6 @@ impl Server {
         let (session, early) = early;
         let mut it = Self { stream, session, heard: VecDeque::new() };
         it.take(&early).await;
-        it.accept("live").await;
-        it.accept("live/stream-test").await;
         it
     }
 
@@ -99,7 +105,20 @@ impl Server {
         .await
     }
 
-    async fn accept(&mut self, wanted: &str) {
+    pub async fn accept(&mut self, wanted: &str) {
+        let number = self.asked(wanted).await;
+        let results = self.session.accept_request(number).unwrap();
+        self.say(results).await;
+    }
+
+    pub async fn refuse(&mut self, wanted: &str, why: &str) {
+        let number = self.asked(wanted).await;
+        let results = self.session.reject_request(number, "NetConnection.Connect.Rejected", why).unwrap();
+        self.say(results).await;
+    }
+
+    /// Waits until this is asked for. Gives the number of the question.
+    pub async fn asked(&mut self, wanted: &str) -> u32 {
         let asked = self.next(|event| match event {
             Event::ConnectionRequested { request_id, app_name } => Some((*request_id, app_name.clone())),
             Event::PublishStreamRequested { request_id, app_name, stream_key, .. } => {
@@ -109,8 +128,7 @@ impl Server {
         });
         let (number, what) = asked.await.expect("it is gone");
         assert_eq!(what, wanted);
-        let results = self.session.accept_request(number).unwrap();
-        self.say(results).await;
+        number
     }
 }
 

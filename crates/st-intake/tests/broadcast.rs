@@ -146,8 +146,8 @@ async fn a_long_broadcast_keeps_its_times() {
     let mut connection = restreamer.connect().await.unwrap();
     let mut sent = Vec::new();
     let turn = FIRST + 16_777_216 * 3 / 100;
-    // The hours between them are not sent.
-    for from in [FIRST, turn - 5, turn + 200_000] {
+    // The hours between them are not sent. Both ways are there: a time that is large, and a step that is.
+    for from in [FIRST, turn - 5, turn + 600_000] {
         played.slot = from;
         for n in 0..10 {
             for packet in played.next(n == 0) {

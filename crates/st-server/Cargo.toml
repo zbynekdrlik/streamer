@@ -9,6 +9,10 @@ license.workspace = true
 name = "streamer-server"
 path = "src/main.rs"
 
+[features]
+# With the page for a browser. `scripts/build-ui.sh` makes it first.
+ui = ["dep:rust-embed"]
+
 [dependencies]
 aide.workspace = true
 anyhow.workspace = true
@@ -17,6 +21,8 @@ astack-loudness.workspace = true
 axum = { workspace = true, features = ["ws"] }
 clap.workspace = true
 rig-service.workspace = true
+# `debug-embed`: a program from a debug build has the page in it too, and does not read it from the disk.
+rust-embed = { version = "8", features = ["debug-embed"], optional = true }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -28,6 +34,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 wstack-listen = { workspace = true, features = ["encode", "send"] }
 wstack-state = { workspace = true, features = ["serve"] }
+wstack-view = { workspace = true, features = ["serve"] }
 
 [dev-dependencies]
 futures-util.workspace = true
@@ -36,6 +43,7 @@ st-core.workspace = true
 st-sim = { path = "../st-sim" }
 tempfile.workspace = true
 tokio-tungstenite.workspace = true
+tower = { version = "0.5", features = ["util"] }
 
 [lints]
 workspace = true

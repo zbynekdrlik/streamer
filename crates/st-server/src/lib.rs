@@ -3,6 +3,8 @@
 
 mod commands;
 mod ears;
+mod eyes;
+mod page;
 mod rig;
 mod run;
 
@@ -12,6 +14,7 @@ use st_api::StreamerApi;
 use wstack_state::{Door, Link};
 
 pub use ears::Ears;
+pub use eyes::Eyes;
 pub use rig::Identity;
 pub use run::{run, serve};
 
@@ -21,15 +24,17 @@ const DOMAINS: &[&str] = &["newlevel.media"];
 const ABOUT: &str = "What goes out to the viewers: PRE, PRO, POST, the broadcast and the recording. \
     The rules in words are in docs/API.md of streamer.";
 
-/// Everything that streamer answers. `beside` is what is there besides the API, such as the page.
-pub fn router(
-    version: &str,
-    identity: Identity,
-    link: Link<StreamerApi>,
-    ears: Ears,
-    beside: Router,
-) -> Router {
-    let beside = beside.merge(rig::routes(version, identity, link.clone()));
+/// The ways to the engine and to what works beside it.
+pub struct Engine {
+    pub link: Link<StreamerApi>,
+    pub ears: Ears,
+    pub eyes: Eyes,
+}
+
+/// Everything that streamer answers, with the page when the program has it. `beside` is what else is there.
+pub fn router(version: &str, identity: Identity, engine: Engine, beside: Router) -> Router {
+    let Engine { link, ears, eyes } = engine;
+    let beside = beside.merge(rig::routes(version, identity, link.clone())).merge(page::routes());
     let door = Door::new(link).domains(DOMAINS);
     let about = Info {
         title: "streamer".into(),
@@ -37,6 +42,6 @@ pub fn router(
         description: Some(ABOUT.into()),
         ..Info::default()
     };
-    let own = commands::routes().with_state(door.clone()).merge(ears.routes());
+    let own = commands::routes().with_state(door.clone()).merge(ears.routes()).merge(eyes.routes());
     door.router(about, own, beside)
 }

@@ -3,21 +3,38 @@
 mod common;
 
 use common::Frame;
-use st_picture::{Error, Page, Plan, Share, Size};
+use st_picture::{Error, Page, Seen, Share, Size};
 
-fn drawn(first: &Frame, fade: Option<(&Frame, Share)>, preview: &Frame) -> Page {
-    let mut page = Page::of(first.size).unwrap();
-    let fade = fade.map(|(second, share)| (second.picture(), share));
-    page.draw(&Plan { first: first.picture(), fade }, &preview.picture()).unwrap();
+fn drawn(sources: &[Frame; 4], seen: Seen) -> Page {
+    let mut page = Page::of(sources[0].size).unwrap();
+    page.draw(&sources.each_ref().map(Frame::picture), &seen).unwrap();
     page
 }
 
-/// The upper or the lower half of a page: Y, U and V.
-fn half(page: &Page, lower: usize) -> [Vec<u8>; 3] {
-    let part = |plane: &[u8]| plane.chunks(plane.len() / 2).nth(lower).unwrap().to_vec();
-    let (y, uv) = (part(page.y()), part(page.uv()));
-    let of = |first: usize| uv.iter().copied().skip(first).step_by(2).collect();
-    [y, of(0), of(1)]
+/// A part of the page.
+#[derive(Clone, Copy)]
+enum Part {
+    Program,
+    Preview,
+    Small(usize),
+}
+
+/// Y, U and V of a part, and how wide it is in each.
+fn part(page: &Page, sources: Size, part: Part) -> [(Vec<u8>, usize); 3] {
+    let (width, height) = (sources.width(), sources.height());
+    let of = |plane: &[u8], stride: usize, samples: usize, halves: usize| {
+        let (left, top, across, down) = match part {
+            Part::Program => (0, 0, width / 3 * 2, height / 3 * 2),
+            Part::Preview => (0, height / 3 * 2, width / 3 * 2, height / 3 * 2),
+            Part::Small(n) => (width / 6 * n, height / 3 * 4, width / 6, height / 6),
+        };
+        let [left, top, across, down] = [left, top, across, down].map(|it| it / halves);
+        let row = |row: usize| plane[(top + row) * stride..][left * samples..][..across * samples].to_vec();
+        ((0..down).flat_map(row).collect::<Vec<_>>(), across)
+    };
+    let (y, (uv, across)) = (of(page.y(), width / 3 * 2, 1, 1), of(page.uv(), width / 3 * 2, 2, 2));
+    let every_second = |first: usize| uv.iter().copied().skip(first).step_by(2).collect();
+    [y, (every_second(0), across), (every_second(1), across)]
 }
 
 /// What a new pixel sees of a plane when each is as large as so many old ones.
@@ -30,44 +47,57 @@ fn covered(plane: &[u8], width: usize, (x, y): (usize, usize), (across, down): (
     samples.map(|(n, old)| f64::from(*old) * part(n % width, x, across) * part(n / width, y, down)).sum()
 }
 
-fn is_what_it_covers([y, u, v]: [Vec<u8>; 3], frame: &Frame) {
-    let (width, height) = (frame.size.width(), frame.size.height());
-    let down = if frame.picture().is_halved() { 1.5 } else { 3.0 };
-    let size = [(width / 3 * 2, height / 3 * 2), (width / 3, height / 3), (width / 3, height / 3)];
-    let old = [(&frame.y, width, 1.5), (&frame.u, width / 2, down), (&frame.v, width / 2, down)];
-    for ((new, (width, height)), (old, old_width, down)) in [y, u, v].iter().zip(size).zip(old) {
-        assert_eq!(new.len(), width * height);
+/// `large` is how many old samples a new one covers in each direction.
+fn is_what_it_covers(new: [(Vec<u8>, usize); 3], frame: &Frame, large: f64) {
+    let width = frame.size.width();
+    let down = if frame.picture().is_halved() { large } else { 2.0 * large };
+    let old = [(&frame.y, width, large), (&frame.u, width / 2, down), (&frame.v, width / 2, down)];
+    for ((new, across), (old, old_width, down)) in new.iter().zip(old) {
+        assert_eq!(new.len() as f64, old.len() as f64 / large / down);
         for (n, new) in new.iter().enumerate() {
-            let (x, y) = (n % width, n / width);
-            let exact = covered(old, old_width, (x, y), (1.5, down));
+            let (x, y) = (n % across, n / across);
+            let exact = covered(old, old_width, (x, y), (large, down));
             assert!((f64::from(*new) - exact).abs() < 0.5001, "{x}, {y}: {new} and {exact}");
         }
     }
 }
 
+fn noise(seed: usize) -> [Frame; 4] {
+    [0, 1, 2, 3].map(|n| {
+        let frame = Frame::noise(36, 24, seed + n);
+        if n % 2 == 0 { frame } else { frame.halved() }
+    })
+}
+
 #[test]
 fn each_pixel_is_what_it_covers() {
-    let (whole, halved) = (Frame::noise(24, 18, 1), Frame::noise(24, 18, 5).halved());
-    let page = drawn(&whole, None, &halved);
-    is_what_it_covers(half(&page, 0), &whole);
-    is_what_it_covers(half(&page, 1), &halved);
-    let page = drawn(&halved, None, &whole);
-    is_what_it_covers(half(&page, 0), &halved);
-    is_what_it_covers(half(&page, 1), &whole);
+    let sources = noise(1);
+    for (first, preview) in [(0, 1), (1, 0), (2, 3), (3, 3)] {
+        let page = drawn(&sources, Seen { first, fade: None, preview });
+        let part = |of| part(&page, sources[0].size, of);
+        is_what_it_covers(part(Part::Program), &sources[first], 1.5);
+        is_what_it_covers(part(Part::Preview), &sources[preview], 1.5);
+        for (n, source) in sources.iter().enumerate() {
+            is_what_it_covers(part(Part::Small(n)), source, 6.0);
+        }
+    }
 }
 
 #[test]
 fn only_what_goes_out_fades() {
-    let (first, second, preview) =
-        (Frame::noise(12, 12, 2), Frame::noise(12, 12, 3).halved(), Frame::noise(12, 12, 4));
-    let faded = |part| drawn(&first, Some((&second, Share::of(part, 60))), &preview);
-    let (alone, other) = (drawn(&first, None, &preview), drawn(&second, None, &preview));
+    let sources = noise(2);
+    let page = |first, fade| drawn(&sources, Seen { first, fade, preview: 2 });
+    let faded = |part| page(0, Some((1, Share::of(part, 60))));
+    let (alone, other) = (page(0, None), page(1, None));
     assert_eq!(faded(0), alone);
     assert_eq!(faded(60), other);
     let quarter = faded(15);
-    assert_eq!(half(&quarter, 1), half(&alone, 1));
-    let planes = half(&alone, 0).into_iter().zip(half(&other, 0)).zip(half(&quarter, 0));
-    for ((first, second), new) in planes {
+    let size = sources[0].size;
+    for still in [Part::Preview, Part::Small(0), Part::Small(1), Part::Small(3)] {
+        assert_eq!(part(&quarter, size, still), part(&alone, size, still));
+    }
+    let planes = part(&alone, size, Part::Program).into_iter().zip(part(&other, size, Part::Program));
+    for (((first, _), (second, _)), (new, _)) in planes.zip(part(&quarter, size, Part::Program)) {
         for ((first, second), new) in first.iter().zip(second).zip(new) {
             let exact = f64::from(*first) * 0.75 + f64::from(second) * 0.25;
             // Both were rounded already.
@@ -79,8 +109,9 @@ fn only_what_goes_out_fades() {
 #[test]
 fn an_even_picture_stays_as_it_is() {
     for value in [0, 1, 128, 254, 255] {
-        let frame = || Frame::new(6, 6, |plane, _, _| value ^ [0, 85, 170][plane]);
-        let page = drawn(&frame(), Some((&frame().halved(), Share::of(1, 3))), &frame());
+        let frame = || Frame::new(12, 12, |plane, _, _| value ^ [0, 85, 170][plane]);
+        let sources = [frame(), frame().halved(), frame(), frame().halved()];
+        let page = drawn(&sources, Seen { first: 0, fade: Some((1, Share::of(1, 3))), preview: 2 });
         assert!(page.y().iter().all(|y| *y == value));
         assert!(page.uv().chunks(2).all(|uv| uv == [value ^ 85, value ^ 170]), "U before V");
     }
@@ -88,21 +119,18 @@ fn an_even_picture_stays_as_it_is() {
 
 #[test]
 fn what_does_not_fit_is_refused() {
-    assert_eq!(Page::size(Size::new(1920, 1080).unwrap()), Size::new(1280, 1440));
-    for (width, height) in [(8, 6), (12, 8), (10, 10)] {
+    assert_eq!(Page::size(Size::new(1920, 1080).unwrap()), Size::new(1280, 1620));
+    for (width, height) in [(18, 12), (12, 18), (12, 6), (6, 12)] {
         let size = Size::new(width, height).unwrap();
-        assert_eq!(Page::of(size), Err(Error::NotInThirds(size)));
+        assert_eq!(Page::of(size), Err(Error::NoPage(size)));
     }
-    let (frame, other) = (Frame::noise(6, 6, 1), Frame::noise(6, 12, 1));
+    let (frame, other) = (Frame::noise(12, 12, 1), Frame::noise(12, 24, 1));
     let empty = Page::of(frame.size).unwrap();
-    let mut page = empty.clone();
-    let mut draw = |first: &Frame, second: &Frame, preview: &Frame| {
-        let fade = Some((second.picture(), Share::of(1, 2)));
-        page.draw(&Plan { first: first.picture(), fade }, &preview.picture())
-    };
-    let refused = Err(Error::OtherSize(other.size, frame.size));
-    assert_eq!(draw(&other, &frame, &frame), refused);
-    assert_eq!(draw(&frame, &other, &frame), refused);
-    assert_eq!(draw(&frame, &frame, &other), refused);
-    assert_eq!(page, empty, "nothing was drawn");
+    for wrong in 0..4 {
+        let mut page = empty.clone();
+        let sources = [0, 1, 2, 3].map(|n| if n == wrong { other.picture() } else { frame.picture() });
+        let done = page.draw(&sources, &Seen { first: 0, fade: None, preview: 1 });
+        assert_eq!(done, Err(Error::OtherSize(other.size, frame.size)));
+        assert_eq!(page, empty, "nothing was drawn");
+    }
 }

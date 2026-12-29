@@ -8,10 +8,12 @@ use std::time::{Duration, Instant};
 
 use openh264::decoder::Decoder;
 use openh264::formats::YUVSource;
+use st_api::SourceId::{self, Post, Pre};
+use st_api::{Part, VIEW};
 use st_card::card_compute::Choice;
 use st_card::card_share::ShareName;
 use st_card::{Both, Held, Shelf};
-use st_engine::{Maker, OnCard, Shown};
+use st_engine::{Maker, OnCard, Pictures, Shown};
 use st_picture::{Picture, Size};
 use wstack_view::message::Message;
 
@@ -40,19 +42,20 @@ fn message(socket: &mut UnixStream, rest: &mut Vec<u8>) -> Option<Vec<u8>> {
 }
 
 #[test]
-fn a_page_gets_what_goes_out_and_the_preview() {
+fn a_page_gets_what_goes_out_the_preview_and_the_sources() {
     let folder = tempfile::tempdir().unwrap();
     let name = ShareName::under(folder.path(), "streamer/page").unwrap();
     let size = Size::new(1920, 1080).unwrap();
     let both = Both::open(&Choice::Best).expect("a card that computes and encodes H.264");
     let offer = both.offer(size, &name, None).unwrap();
     let mut maker = OnCard::new(&both, size, 19_000_000, Default::default(), Some(offer)).unwrap();
-    let shelf = Shelf::new(both.card(), size, 2).unwrap();
+    let shelf = Shelf::new(both.card(), size, 3).unwrap();
     let flat = |grey: u8| -> Held {
         let (y, c) = (vec![grey; 1920 * 1080], vec![128; 960 * 1080]);
         shelf.keep(&Picture::new(size, &y, &c, &c).unwrap()).unwrap()
     };
-    let (first, preview) = (flat(60), flat(180));
+    // TEST has none.
+    let sources = Pictures([Some(flat(60)), Some(flat(120)), Some(flat(180)), None]);
 
     let socket = folder.path().join("page.sock");
     let mut program = Command::new(env!("CARGO_BIN_EXE_streamer-view"));
@@ -70,15 +73,23 @@ fn a_page_gets_what_goes_out_and_the_preview() {
     let (mut rest, mut decoder, mut number, mut seen) = (Vec::new(), Decoder::new().unwrap(), 0, 0);
     while seen < 30 {
         assert!(Instant::now() < end, "only {seen} pictures");
-        maker.make(number, Shown::only(Some(first.clone())), Some(preview.clone()), number == 0).unwrap();
+        maker.make(number, sources.clone(), Shown::only(Pre), Post, number == 0).unwrap();
         number += 1;
         while let Some(message) = message(&mut server, &mut rest) {
             let Message::Picture(head, stream) = Message::decode(&message).unwrap() else { continue };
-            assert_eq!((head.width, head.height, head.key), (1280, 1440, seen == 0));
+            assert_eq!((head.width, head.height, head.key), (VIEW.0 as u16, VIEW.1 as u16, seen == 0));
             assert!((0..1_000_000_000).contains(&(head.encoded_ns - head.grid_ns)), "{head:?}");
             let picture = decoder.decode(stream).unwrap().expect("a picture for each message");
-            let grey = |row: usize| picture.y()[row * picture.strides().0 + 640];
-            assert!(grey(360).abs_diff(60) <= 2 && grey(1080).abs_diff(180) <= 2, "{seen}: {}", grey(360));
+            let is = |part: Part, grey: u8| {
+                let (x, y) = (part.left + part.width / 2, part.top + part.height / 2);
+                let found = picture.y()[y as usize * picture.strides().0 + x as usize];
+                assert!(found.abs_diff(grey) <= 2, "{seen}: {part:?} is {found} and not {grey}");
+            };
+            is(Part::PROGRAM, 60);
+            is(Part::PREVIEW, 180);
+            for (source, grey) in SourceId::ALL.into_iter().zip([60, 120, 180, 16]) {
+                is(Part::of(source).unwrap(), grey);
+            }
             seen += 1;
         }
         sleep(Duration::from_millis(33));

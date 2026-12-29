@@ -11,7 +11,7 @@ use opus::{Channels, Decoder};
 use serde_json::json;
 use st_api::{Level, Levels};
 use st_core::Setup;
-use st_server::{Ears, Identity};
+use st_server::{Ears, Engine, Eyes, Identity};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::{Error, Message};
@@ -29,9 +29,9 @@ async fn simulator() -> SocketAddr {
         people: vec!["companion".into()],
     };
     let simulator = st_sim::start(setup, None).unwrap();
-    let ears = Ears::here(simulator.sounds);
+    let engine = Engine { link: simulator.link, ears: Ears::here(simulator.sounds), eyes: Eyes::shut() };
     let beside = st_sim::control(simulator.pretend);
-    let router = st_server::router("1", Identity::named("stream-test"), simulator.link, ears, beside);
+    let router = st_server::router("1", Identity::named("stream-test"), engine, beside);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(st_server::serve(listener, router, std::future::pending()));

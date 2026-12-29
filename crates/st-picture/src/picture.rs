@@ -7,8 +7,8 @@ pub enum Error {
     UnusableSize(usize, usize),
     #[error("the planes are neither those of 4:2:2 nor of 4:2:0 in {} x {}", .0.width, .0.height)]
     WrongPlanes(Size),
-    #[error("two thirds of {} x {} are no size", .0.width, .0.height)]
-    NotInThirds(Size),
+    #[error("two thirds and a sixth of {} x {} are no sizes", .0.width, .0.height)]
+    NoPage(Size),
     #[error("a picture of {} x {} does not go with one of {} x {}", .0.width, .0.height, .1.width, .1.height)]
     OtherSize(Size, Size),
 }

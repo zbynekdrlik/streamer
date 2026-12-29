@@ -8,7 +8,7 @@ use std::time::Duration;
 use axum::Router;
 use futures_util::StreamExt;
 use st_beside::sound::{Heard, Sounds, serve, sounds};
-use st_server::{Ears, Identity};
+use st_server::{Ears, Eyes, Identity};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
 use tokio::task::JoinHandle;
 use tokio::time::{interval, sleep, timeout};
@@ -65,8 +65,8 @@ impl Engine {
 
 async fn server(socket: &Path) -> SocketAddr {
     let link = Link::to(socket.with_file_name("no-engine.sock"));
-    let router =
-        st_server::router("1", Identity::named("x"), link, Ears::to(socket.to_owned()), Router::new());
+    let engine = st_server::Engine { link, ears: Ears::to(socket.to_owned()), eyes: Eyes::shut() };
+    let router = st_server::router("1", Identity::named("x"), engine, Router::new());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(st_server::serve(listener, router, std::future::pending()));

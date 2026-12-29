@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use st_api::{Ask, Changed, ErrorCode, OnAir, Settings, Signal, StreamerApi};
 use st_beside::sound::sounds;
 use st_core::Setup;
-use st_server::{Ears, Identity};
+use st_server::{Ears, Engine, Eyes, Identity};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
@@ -40,7 +40,8 @@ async fn simulator(folder: Option<PathBuf>) -> SocketAddr {
 async fn serve(identity: Identity, link: Link<StreamerApi>, beside: Router) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let router = st_server::router("1.2.3", identity, link, Ears::here(sounds()), beside);
+    let engine = Engine { link, ears: Ears::here(sounds()), eyes: Eyes::shut() };
+    let router = st_server::router("1.2.3", identity, engine, beside);
     tokio::spawn(st_server::serve(listener, router, std::future::pending()));
     address
 }

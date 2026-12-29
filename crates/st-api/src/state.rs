@@ -30,7 +30,7 @@ pub struct State {
 }
 
 /// The pictures that streamer has, each with its sound. There are no others and nobody adds any.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum SourceId {
     /// Before the service.

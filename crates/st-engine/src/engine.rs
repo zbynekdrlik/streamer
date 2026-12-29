@@ -78,15 +78,31 @@ impl Out {
     }
 }
 
+/// What each source has in a slot, in the order of [`SourceId::ALL`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pictures<P>(pub [P; SourceId::ALL.len()]);
+
+impl<P> Pictures<P> {
+    /// The place of a source. The rules know no other ones.
+    pub fn place(source: SourceId) -> usize {
+        SourceId::ALL.iter().position(|it| *it == source).unwrap_or_default()
+    }
+
+    pub fn of(&self, source: SourceId) -> &P {
+        &self.0[Self::place(source)]
+    }
+}
+
 /// Makes the picture of the broadcast and encodes it. What is encoded goes into the queues by itself.
 pub trait Maker<P> {
-    /// `number` is that of the picture in the broadcast. The preview is only for who works here. A source without a
-    /// picture is black. After an error it is of no use any more.
+    /// `number` is that of the picture in the broadcast, which goes by `shown`. The preview and the other sources are only
+    /// for who works here. A source without a picture is black. After an error it is of no use any more.
     fn make(
         &mut self,
         number: i64,
-        shown: Shown<Option<P>>,
-        preview: Option<P>,
+        sources: Pictures<Option<P>>,
+        shown: Shown<SourceId>,
+        preview: SourceId,
         is_key: bool,
     ) -> anyhow::Result<()>;
 }
@@ -176,20 +192,16 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
     }
 
     fn picture(&mut self, shown: Shown<SourceId>, slot: Slot, now: Now) -> anyhow::Result<()> {
-        let pictures = SourceId::ALL.map(|source| (source, self.sources.picture(source, slot)));
+        let pictures = Pictures(SourceId::ALL.map(|source| self.sources.picture(source, slot)));
         for source in SourceId::ALL {
             self.desk.hear(News::Signal(source, self.sources.signal(source)), now);
         }
-        let picture = |wanted| {
-            let found = pictures.iter().find(|(source, _)| *source == wanted);
-            found.and_then(|(_, picture)| picture.clone())
-        };
-        let preview = picture(self.desk.state().preview);
+        let preview = self.desk.state().preview;
         // Both are asked, because each says it once.
         let is_wanted = self.out.air.queue.wants_key() | self.out.reel.queue.wants_key();
         let is_key = is_wanted || self.since_key >= KEY;
         self.since_key = if is_key { 1 } else { self.since_key + 1 };
-        self.maker.make(self.first + self.passed as i64, shown.map(picture), preview, is_key)
+        self.maker.make(self.first + self.passed as i64, pictures, shown, preview, is_key)
     }
 
     fn sound(&mut self, shown: Shown<SourceId>, slot: Slot) {

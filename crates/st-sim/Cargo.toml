@@ -9,6 +9,10 @@ license.workspace = true
 name = "streamer-sim"
 path = "src/main.rs"
 
+[features]
+# With the page for a browser.
+ui = ["st-server/ui"]
+
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true

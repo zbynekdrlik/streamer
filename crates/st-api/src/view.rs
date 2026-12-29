@@ -6,6 +6,9 @@ use crate::SourceId;
 /// The width and the height of all of it.
 pub const VIEW: (u32, u32) = (1280, 1620);
 
+/// Its bits a second, and the steps down for those whose line does not carry it.
+pub const VIEW_RATES: (u32, [u32; 3]) = (10_000_000, [5_000_000, 3_000_000, 1_500_000]);
+
 /// Where something is in the picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Part {

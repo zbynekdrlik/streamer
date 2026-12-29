@@ -11,6 +11,7 @@ use leptos::prelude::*;
 use leptos::wasm_bindgen::JsCast;
 use st_api::StreamerApi;
 use web_sys::HtmlButtonElement;
+use wstack_look::page::{How, Message, Said};
 use wstack_state::page::{Page, Remote};
 
 use crate::{control as rules, words};
@@ -34,6 +35,13 @@ pub fn App() -> impl IntoView {
     provide_context(clock);
     window_event_listener(leptos::ev::keydown, press_once);
 
+    let said = RwSignal::new(None);
+    Effect::new(move |_| {
+        if let Some(words) = remote.notice.get() {
+            said.set(Some(Said::new(How::Bad, words)));
+        }
+    });
+
     let state = remote.show(|_| ());
     let is_live = remote.show(|state| state.broadcast.on);
     let on_air = remote.show(rules::on_air);
@@ -51,8 +59,6 @@ pub fn App() -> impl IntoView {
                 <span id="version">{version}</span>
                 <span class="clock">{move || clock.time()}</span>
             </header>
-            // Over everything, so that nothing under it moves while somebody cuts.
-            <p class="notice" role="status">{remote.notice}</p>
             <Show
                 when=move || state.get().is_some()
                 fallback=move || view! { <p class="wait">{move || words::waiting(remote.is_off.get())}</p> }
@@ -60,6 +66,7 @@ pub fn App() -> impl IntoView {
                 <Control/>
             </Show>
         </div>
+        <Message said/>
     }
 }
 

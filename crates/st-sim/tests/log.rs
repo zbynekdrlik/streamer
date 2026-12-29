@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use common::fetch;
 use serde_json::json;
 use st_core::Setup;
-use st_server::{Ears, Identity};
+use st_server::{Ears, Engine, Eyes, Identity};
 use tokio::net::TcpListener;
 
 #[derive(Clone, Default)]
@@ -34,13 +34,8 @@ async fn a_change_of_the_settings_is_logged_with_who_and_what() {
     let simulator = st_sim::start(setup, None).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let router = st_server::router(
-        "1",
-        Identity::named("x"),
-        simulator.link,
-        Ears::here(simulator.sounds),
-        axum::Router::new(),
-    );
+    let engine = Engine { link: simulator.link, ears: Ears::here(simulator.sounds), eyes: Eyes::shut() };
+    let router = st_server::router("1", Identity::named("x"), engine, axum::Router::new());
     tokio::spawn(st_server::serve(listener, router, std::future::pending()));
 
     let headers = "if-match: *\r\nx-client: dcontroller\r\n";

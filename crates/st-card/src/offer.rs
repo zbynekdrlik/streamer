@@ -4,9 +4,9 @@ use card_compute::ash::vk;
 use card_compute::{Card, Image, Job, point};
 use card_share::vulkan::{CardDevice, CardError, CardWriter, Drawing};
 use card_share::{MIN_SLOTS, PixelFormat, ShareName, ShareSpec};
-use st_picture::{Page, Size};
+use st_picture::{Page, Seen, Size};
 
-use crate::{Held, Pager, Shown};
+use crate::{Held, Pager};
 
 /// The page has no picture any more. The broadcast does not need it.
 #[derive(Debug, thiserror::Error)]
@@ -25,8 +25,8 @@ pub struct Offer {
 }
 
 impl Offer {
-    /// So many pictures of the sources it holds until it draws again.
-    pub const HOLDS: usize = 3;
+    /// So many pictures it holds until it draws again: one of each source.
+    pub const HOLDS: usize = 4;
 
     /// Draws on this lane of the card. `sharing` is of the same one.
     pub(crate) fn new(
@@ -52,7 +52,7 @@ impl Offer {
 
     /// Draws the picture that is due at this time, in ns since 1970, unless the card is still busy with the last one.
     /// Says whether it did.
-    pub fn show(&mut self, shown: Shown, preview: Held, due_ns: i64) -> Result<bool, NoPage> {
+    pub fn show(&mut self, sources: [Held; 4], seen: &Seen, due_ns: i64) -> Result<bool, NoPage> {
         let Self { writer, pager } = self;
         let drawing = writer.begin();
         let family = pager.card().family();
@@ -60,7 +60,7 @@ impl Offer {
         let signals = [point(writer.timeline(), drawing.signal())];
         // SAFETY: the images are only read. The writer lives until its last picture is done, and it gave this value only
         // for this drawing.
-        let is_drawn = unsafe { pager.draw(shown, preview, copied, &signals)? }.is_some();
+        let is_drawn = unsafe { pager.draw(sources, seen, copied, &signals)? }.is_some();
         if is_drawn {
             writer.commit(drawing, due_ns)?;
         }

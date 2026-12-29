@@ -14,7 +14,7 @@ use st_api::{Inputs, OnAir, Outcome, Signal, SourceId, State, StreamerApi, Writi
 use st_beside::sound::{Sounds, sounds};
 use st_core::{Now, Setup};
 use st_desk::Desk;
-use st_engine::{Engine, Maker, Out, Shown, Sources, Way};
+use st_engine::{Engine, Maker, Out, Pictures, Shown, Sources, Way};
 use st_picture::{Picture, Plan, Program, Share, Size, cpu};
 use st_send::{Packet, Queue};
 use st_sound::{Frame, PICTURE};
@@ -88,11 +88,13 @@ impl Maker<u8> for Small {
     fn make(
         &mut self,
         number: i64,
-        shown: Shown<Option<u8>>,
-        preview: Option<u8>,
+        sources: Pictures<Option<u8>>,
+        shown: Shown<SourceId>,
+        preview: SourceId,
         is_key: bool,
     ) -> anyhow::Result<()> {
-        self.rig.0.lock().unwrap().preview = preview;
+        self.rig.0.lock().unwrap().preview = *sources.of(preview);
+        let shown = shown.map(|source| *sources.of(source));
         let size = Size::new(WIDTH, HEIGHT)?;
         let share = shown.fade.map(|fade| Share::of(fade.passed, fade.all));
         let greys = [Some(shown.first), shown.fade.map(|fade| fade.to)];

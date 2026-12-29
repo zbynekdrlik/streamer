@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use leptos::html::Canvas;
 use leptos::prelude::*;
 use leptos::web_sys::HtmlCanvasElement;
 use st_api::{Level, Part, SourceId, VIEW};
@@ -21,23 +22,23 @@ const LONG: Duration = Duration::from_secs(6);
 /// Where the pictures are drawn, and how it goes with them.
 #[derive(Clone, Copy)]
 struct Screens {
-    all: RwSignal<Vec<(HtmlCanvasElement, Part)>, LocalStorage>,
+    preview: NodeRef<Canvas>,
+    program: NodeRef<Canvas>,
+    sources: [NodeRef<Canvas>; SourceId::ALL.len()],
     shown: RwSignal<Shown>,
 }
 
 impl Screens {
-    /// Draws a part of the picture into this one for as long as it is on the page.
-    fn draw(self, canvas: NodeRef<leptos::html::Canvas>, part: Part) {
-        Effect::new(move |_| {
-            if let Some(canvas) = canvas.get() {
-                self.all.update(|all| all.push((canvas, part)));
-            }
-        });
-        on_cleanup(move || {
-            // Without the canvas nobody knows which one it was, and then the page is gone too.
-            let Some(canvas) = canvas.try_get_untracked().flatten() else { return };
-            self.all.try_update(|all| all.retain(|(other, _)| *other != canvas));
-        });
+    fn new() -> Self {
+        let sources = SourceId::ALL.map(|_| NodeRef::new());
+        Self { preview: NodeRef::new(), program: NodeRef::new(), sources, shown: RwSignal::default() }
+    }
+
+    /// All of them with what they show, as soon as they are on the page.
+    fn all(self) -> Option<Vec<(HtmlCanvasElement, Area)>> {
+        let small = SourceId::ALL.into_iter().filter_map(Part::of).zip(self.sources);
+        let both = [(Part::PREVIEW, self.preview), (Part::PROGRAM, self.program)];
+        both.into_iter().chain(small).map(|(part, canvas)| Some((canvas.get()?, area(part)))).collect()
     }
 
     fn is_live(self) -> bool {
@@ -55,15 +56,16 @@ fn area(part: Part) -> Area {
 /// The preview and the program, and what is under them.
 #[component]
 pub fn Films(children: Children) -> impl IntoView {
-    let screens = Screens { all: RwSignal::new_local(Vec::new()), shown: RwSignal::new(Shown::default()) };
+    let screens = Screens::new();
     provide_context(screens);
     provide_context(Levels::start());
     provide_context(Hearing::new());
     let player = StoredValue::new_local(None);
     Effect::new(move |_| {
-        let parts = screens.all.get().into_iter().map(|(canvas, part)| (canvas, area(part)));
-        let tell = move |now: &Shown| screens.shown.set(now.clone());
-        player.set_value(Some(Player::of(parts, PICTURE, tell)));
+        if let Some(all) = screens.all() {
+            let tell = move |now: &Shown| screens.shown.set(now.clone());
+            player.set_value(Some(Player::of(all, PICTURE, tell)));
+        }
     });
     // It has to be a good while without one: the picture takes a moment.
     let is_long = RwSignal::new(false);
@@ -84,8 +86,8 @@ pub fn Films(children: Children) -> impl IntoView {
     });
     view! {
         <main class="cut">
-            <Film side=Side::Preview part=Part::PREVIEW why/>
-            <Film side=Side::Program part=Part::PROGRAM why/>
+            <Film side=Side::Preview canvas=screens.preview why/>
+            <Film side=Side::Program canvas=screens.program why/>
             {children()}
         </main>
     }
@@ -93,11 +95,9 @@ pub fn Films(children: Children) -> impl IntoView {
 
 /// One of the two, with its meter.
 #[component]
-fn Film(side: Side, part: Part, why: Memo<Option<String>>) -> impl IntoView {
+fn Film(side: Side, canvas: NodeRef<Canvas>, why: Memo<Option<String>>) -> impl IntoView {
     let remote = expect_context::<Streamer>();
     let screens = expect_context::<Screens>();
-    let canvas = NodeRef::new();
-    screens.draw(canvas, part);
     let film = remote.show(move |state| rules::film(state, side));
     let name = move || film.get().map(|film| film.name);
     // What is wrong with the broadcast comes before what is wrong with this page.
@@ -122,12 +122,10 @@ fn Film(side: Side, part: Part, why: Memo<Option<String>>) -> impl IntoView {
 #[component]
 pub fn Picture(source: SourceId) -> impl IntoView {
     let screens = expect_context::<Screens>();
-    let part = Part::of(source)?;
-    let canvas = NodeRef::new();
-    screens.draw(canvas, part);
+    let place = SourceId::ALL.iter().position(|it| *it == source)?;
     Some(view! {
         <span class="small" class:live=move || screens.is_live() aria-hidden="true">
-            <canvas node_ref=canvas></canvas>
+            <canvas node_ref=screens.sources[place]></canvas>
         </span>
     })
 }

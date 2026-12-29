@@ -27,8 +27,6 @@ pub fn Control() -> impl IntoView {
 fn Sources() -> impl IntoView {
     let remote = expect_context::<Streamer>();
     let keys = remote.show(rules::keys);
-    let sources =
-        move || keys.get().unwrap_or_default().into_iter().map(|key| key.source).collect::<Vec<_>>();
     let one = move |source: SourceId| {
         let key = Memo::new(move |_| keys.get()?.into_iter().find(|key| key.source == source));
         let side = move || key.get().and_then(|key| key.side);
@@ -41,6 +39,7 @@ fn Sources() -> impl IntoView {
         view! {
             <button
                 class="source"
+                hidden=move || key.get().is_none()
                 class:in-preview=move || side() == Some(Side::Preview)
                 class:in-program=move || side() == Some(Side::Program)
                 on:click=press
@@ -55,7 +54,8 @@ fn Sources() -> impl IntoView {
     };
     view! {
         <div class="sources" role="group" aria-label="Do náhľadu">
-            <For each=sources key=|source| *source children=one/>
+            // The live picture has a place for each from the start, also for one that has no key now.
+            {SourceId::ALL.map(one)}
         </div>
     }
 }

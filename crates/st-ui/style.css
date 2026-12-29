@@ -1,0 +1,137 @@
+/* What only this page has. The colours, the letters and the shared controls are wstack-look's, in the layer `ws`. */
+:root {
+  --preview: var(--green);
+  /* What has the colour of the preview, or of nothing. */
+  --on-preview: #04160b; --off: #4c4c5f;
+}
+html, body { height: 100%; }
+body { font-size: 14px; line-height: 1.4; -webkit-font-smoothing: antialiased; }
+button { border: 0; margin: 0; padding: 0; background: none; text-align: inherit; touch-action: manipulation; }
+h2, p { margin: 0; }
+[hidden] { display: none !important; }
+#shell, .wait { padding: 24px 16px; color: var(--muted); }
+#failed p { margin-bottom: 14px; }
+.app { min-height: 100%; display: grid; grid-template-rows: 52px minmax(0, 1fr); }
+
+/* The bar. */
+.bar { display: flex; align-items: center; gap: 20px; padding: 0 16px; background: var(--bar); }
+.app-name { font-size: 15px; font-weight: 600; }
+.news { flex: 1; min-width: 0; display: flex; justify-content: flex-end; }
+.alert, .all-well { display: flex; align-items: center; gap: 9px; min-width: 0; height: 34px; padding: 0 12px; border-radius: 8px; font-weight: 500; }
+.alert { background: #33270c; color: var(--warn); }
+.alert span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.all-well { color: var(--soft); white-space: nowrap; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.dot.bad { background: var(--warn); }
+.dot.none { background: var(--off); }
+.on-air { display: flex; align-items: center; height: 30px; padding: 0 12px; border-radius: 7px; background: var(--hi); color: var(--muted); font-size: 13px; font-weight: 700; letter-spacing: .03em; white-space: nowrap; }
+.on-air[data-mood="Good"] { background: var(--live); color: #fff; }
+.on-air[data-mood="Bad"] { background: var(--warn); color: #1f1602; }
+.box { color: var(--muted); font-weight: 500; white-space: nowrap; }
+#version { color: var(--faint); font-size: 12.5px; }
+.clock { min-width: 62px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+
+/* The two pictures. */
+.cut { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 8px; align-content: start; padding: 10px 16px 16px; }
+/* Both and what is under them fit into the window. */
+@media (min-width: 761px) { .cut { width: 100%; max-width: max(760px, calc((100vh - 290px) / 9 * 32)); margin: 0 auto; } }
+.film { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 6px; background: #000; container-type: inline-size; isolation: isolate; }
+.film::after { content: ""; position: absolute; z-index: 5; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 3px var(--mark); pointer-events: none; }
+.film canvas, .small canvas { display: block; width: 100%; height: 100%; visibility: hidden; }
+.film.live canvas, .small.live canvas { visibility: visible; }
+.of-preview { --mark: var(--preview); --on-mark: var(--on-preview); }
+.of-program { --mark: var(--off); --on-mark: #fff; }
+.is-live .of-program { --mark: var(--live); }
+.tag { position: absolute; z-index: 6; top: 0; left: 0; padding: 5px 12px 5px 11px; border-radius: 6px 0 6px 0; background: var(--mark); color: var(--on-mark); font-size: 13px; line-height: 1.4; font-weight: 700; letter-spacing: .02em; }
+.tag b { margin-left: 6px; font-weight: 500; letter-spacing: 0; }
+/* While there is no live picture, the name says what it would show. */
+.stands-for { position: absolute; z-index: 1; inset: 0; display: grid; place-items: center; color: var(--off); font-size: 11cqw; font-weight: 700; letter-spacing: .02em; }
+.live .stands-for { display: none; }
+.gone { position: absolute; z-index: 4; left: 50%; bottom: 6%; transform: translateX(-50%); width: max-content; max-width: 70%; padding: 5px 12px; border-radius: 6px; background: rgba(0, 0, 0, .78); color: var(--warn); font-weight: 600; text-align: center; }
+.away .film canvas, .away .small canvas { opacity: .35; }
+
+/* How loud it is, in the picture as in vswitcher. */
+.meter { position: absolute; z-index: 4; right: 3px; bottom: 3px; top: 3px; width: 62px; padding: 12px 8px 8px; display: grid; grid-template: minmax(0, 1fr) auto / 1fr 9px 9px; gap: 6px 3px; background: rgba(7, 7, 12, .72); }
+.meter .ws-level { width: 9px; border-radius: 1px; }
+.meter.off { color: var(--muted); }
+.scale { position: relative; font-size: 10px; line-height: 1; color: #b9b9cb; font-variant-numeric: tabular-nums; }
+.scale i { position: absolute; right: 3px; transform: translateY(-50%); font-style: normal; }
+.lufs { grid-column: 1 / -1; text-align: center; font-size: 15px; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.lufs span { display: block; }
+.lufs small { display: block; margin-top: 2px; font-size: 9.5px; font-weight: 500; color: #b9b9cb; letter-spacing: .04em; }
+.listen { position: absolute; z-index: 6; left: 10px; bottom: 10px; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 9px; background: rgba(7, 7, 12, .72); color: #d5d5e2; }
+.listen svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.listen .waves { opacity: .35; }
+.listen[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.listen[aria-pressed="true"] .waves { opacity: 1; }
+
+/* What can be put into the preview. */
+.sources { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; align-content: start; }
+.source { position: relative; display: block; overflow: hidden; border-radius: 6px; background: var(--hi); }
+.source::after { content: ""; position: absolute; z-index: 5; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 3px var(--mark, transparent); pointer-events: none; }
+.small { display: block; aspect-ratio: 16 / 9; background: #000; }
+.foot { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 11px; }
+.foot b { font-weight: 650; }
+.foot em { margin-left: auto; font-style: normal; font-weight: 500; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.source.in-preview { --mark: var(--preview); --on-mark: var(--on-preview); }
+.source.in-program { --mark: var(--off); --on-mark: #fff; }
+.is-live .source.in-program { --mark: var(--live); }
+.source.in-preview .foot, .source.in-program .foot { background: var(--mark); color: var(--on-mark); }
+.source.in-preview em, .source.in-program em { color: inherit; }
+
+/* The cut, and under it what runs. */
+.takes { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 8px; }
+.take { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: 10px; height: 64px; border-radius: 9px; background: var(--hi); font-size: 18px; font-weight: 650; }
+.take small { font-size: 13.5px; font-weight: 500; }
+.take span, .take small { position: relative; }
+.take.main { background: var(--accent); color: var(--on-accent); }
+.take.main:disabled { opacity: 1; }
+.runs { position: absolute; top: 0; bottom: 0; left: 0; width: 100%; transform-origin: left; background: rgba(0, 25, 23, .24); animation: runs linear both; }
+@keyframes runs { from { transform: scaleX(0); } }
+.lines { margin-top: 8px; }
+.line { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 4px; }
+.line + .line { border-top: 1px solid var(--line); }
+.line b { flex: none; width: 82px; font-weight: 600; }
+.line span { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.line time { font-weight: 600; font-variant-numeric: tabular-nums; }
+.key { display: inline-flex; align-items: center; justify-content: center; height: 34px; min-width: 92px; padding: 0 13px; border-radius: 9px; background: var(--hi); color: var(--soft); font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+.key.main { background: var(--accent); color: var(--on-accent); }
+.key.end { background: var(--live); color: #fff; }
+
+@media (hover: hover) {
+  .key:not(.main):not(.end):hover { background: var(--line); color: var(--text); }
+  .take:not(:disabled):hover, .key.main:hover, .key.end:hover, .listen:hover { filter: brightness(1.1); }
+  .source:not(.in-program):not(.in-preview):hover { --mark: var(--muted); }
+}
+@media (min-width: 1700px) {
+  .take { height: 76px; font-size: 21px; }
+  .line { min-height: 54px; font-size: 16px; }
+  .line b { width: 100px; }
+}
+/* A phone: the program first, big keys, and nothing that only repeats. */
+@media (max-width: 760px) {
+  body { font-size: 15px; }
+  .app { display: block; padding-bottom: env(safe-area-inset-bottom); }
+  .bar { height: 48px; padding: 0 12px; gap: 10px; }
+  .app-name, .box, .clock { display: none; }
+  .on-air { order: -1; }
+  .alert { font-size: 13.5px; }
+  .cut { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0 0 12px; }
+  .cut > .film { border-radius: 0; }
+  .cut > .film .tag { border-radius: 0 0 6px 0; }
+  .cut > .of-program { order: 1; }
+  .cut > .of-preview { order: 2; }
+  .sources { order: 3; }
+  .right { order: 4; }
+  .sources, .right { padding: 0 10px; }
+  .small { display: none; }
+  .foot { flex-direction: column; justify-content: center; gap: 0; height: 48px; padding: 0 4px; font-size: 16px; line-height: 1.2; }
+  .foot em { margin: 0; max-width: 100%; font-size: 12px; }
+  .take { height: 58px; }
+  .key { height: 44px; }
+  .line { min-height: 54px; }
+  .right .line b { width: auto; flex: 1; }
+  .right .line span { display: none; }
+  .meter { width: 54px; padding: 10px 6px 6px; }
+}
+@media (prefers-reduced-motion: reduce) { .runs { animation: none; } }

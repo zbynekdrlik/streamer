@@ -6,14 +6,11 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use clap::Parser;
+use st_api::VIEW_RATES;
 use tracing_subscriber::EnvFilter;
 use wstack_view::Rates;
 use wstack_view::card::card_share::ShareName;
 use wstack_view::card::{Source, run};
-
-/// Bits a second of the picture, and the steps for those whose line does not carry it. The server has to be given the
-/// same ones (#7).
-const RATES: (u32, [u32; 3]) = (10_000_000, [5_000_000, 3_000_000, 1_500_000]);
 
 /// Gives the picture of streamer to its server, for the pages in browsers. The card has work with it only while somebody
 /// looks.
@@ -40,7 +37,7 @@ fn main() -> anyhow::Result<()> {
         .init();
     let args = Args::parse();
     let share = ShareName::under(args.share, &args.picture)?;
-    let rates = Rates::new(RATES.0, &RATES.1);
+    let rates = Rates::new(VIEW_RATES.0, &VIEW_RATES.1);
     let Err(error) = run(&Source { rates, ..Source::new(share, args.socket) });
     Err(error.into())
 }

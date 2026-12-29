@@ -1,4 +1,5 @@
-use std::io::{Error, Result};
+use std::io::{Error, ErrorKind, Result};
+use std::pin::pin;
 use std::time::Duration;
 
 use st_send::Queue;
@@ -66,9 +67,16 @@ async fn serve(
             _ = end.wait_for(|_| false) => return,
         };
         let (from, to) = connection.into_split();
+        let mut hears = pin!(listen(from, &note, &tell));
         let ended = tokio::select! {
-            ended = give(to, config, queue, &mut wanted) => ended,
-            ended = listen(from, &note, &tell) => ended,
+            ended = give(to, config, queue, &mut wanted) => {
+                // What it said before it hung up is still there. One that takes nothing any more did not hang up.
+                if ended.as_ref().is_err_and(|e| e.kind() != ErrorKind::Other) {
+                    let _ = timeout(PAUSE, &mut hears).await;
+                }
+                ended
+            }
+            ended = &mut hears => ended,
         };
         queue.close();
         tell(Told::Room(None));

@@ -169,6 +169,9 @@ async fn a_tool_does_not_change_the_fade_during_a_service() {
 #[tokio::test]
 async fn settings_that_do_not_come_or_do_not_end_are_refused() {
     let address = simulator(None).await;
+    // There is room for more settings than there are now.
+    let (_, body) = save(address, "*", json!("x".repeat(60_000))).await;
+    assert!(body["error"].as_str().unwrap().contains("invalid type"), "it was not read: {body}");
     let (code, body) = save(address, "*", json!("x".repeat(100_000))).await;
     assert_eq!(code, 400, "{body}");
     assert!(body["error"].as_str().unwrap().contains("did not come"), "{body}");

@@ -25,7 +25,7 @@ use wstack_state::{Code, Link, OneLine, Who};
 const SHAPE: u32 = 1;
 /// How long the settings may take to come, and how many bytes they have at most.
 const PATIENCE: Duration = Duration::from_secs(3);
-const LONGEST: usize = 64 * 1024;
+const LONGEST: usize = 65_536;
 
 /// How the server knows on which computer it runs.
 #[derive(Clone, Debug)]

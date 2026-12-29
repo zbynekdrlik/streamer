@@ -1,19 +1,18 @@
 //! The picture of the card against that of the processor, on the Vulkan that computes on the processor
 //! (`mesa-vulkan-drivers`). Without it these tests fail.
 
+mod common;
+
 use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use card_compute::ash::vk;
-use card_compute::{
-    Card, Choice, DOWNLOADING, DRAWN, Found, Image, Job, Kit, Mapped, READING, UPLOADED, Wants, point,
-};
-use st_card::{Both, Broken, Drawer, Full, Held, Pager, Shelf, Shown, card_compute};
+use card_compute::{Card, Choice, DOWNLOADING, DRAWN, Found, Image, Job, Kit, Wants, point};
+use card_share::vulkan::Plane;
+use common::{Copies, LIMIT, Planes, first_wrong};
+use st_card::{Both, Broken, Drawer, Full, Held, Pager, Shelf, Shown, card_compute, card_share};
 use st_picture::{Page, Picture, Plan, Program, Share, Size, cpu};
-
-/// More than any work here takes on a busy machine.
-const LIMIT: Duration = Duration::from_secs(20);
 
 fn card() -> Arc<Card> {
     let wants = |found: &Found| {
@@ -25,94 +24,24 @@ fn card() -> Arc<Card> {
     Arc::new(card.expect("Vulkan on the processor (mesa-vulkan-drivers)"))
 }
 
-/// Planes of a picture with everything in them: noise, steps from black to white, and flat parts.
-struct Planes(Size, [Vec<u8>; 3]);
-
-impl Planes {
-    fn new(size: Size, is_halved: bool, seed: u32) -> Self {
-        let mut noise = seed;
-        let mut plane = |width: usize, height: usize| -> Vec<u8> {
-            let mut sample = |x: usize, y: usize| {
-                noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                match (x / 9 + y / 7 + seed as usize) % 3 {
-                    0 => (noise >> 24) as u8,
-                    1 => 255 * ((x + y) % 2) as u8,
-                    _ => 90,
-                }
-            };
-            (0..height).flat_map(|y| (0..width).map(move |x| (x, y))).map(|(x, y)| sample(x, y)).collect()
-        };
-        let (width, height) = (size.width(), size.height());
-        let rows = if is_halved { height / 2 } else { height };
-        Self(size, [plane(width, height), plane(width / 2, rows), plane(width / 2, rows)])
-    }
-
-    fn picture(&self) -> Picture<'_> {
-        let Self(size, [y, u, v]) = self;
-        Picture::new(*size, y, u, v).unwrap()
-    }
-}
-
-/// Copies images back.
-struct Copies {
-    buffers: [(vk::Buffer, Mapped); 2],
-    /// All of their memory is its.
-    _kit: Kit,
-}
-
-impl Copies {
-    fn of(card: &Arc<Card>, images: &[Image; 2]) -> Self {
-        let mut kit = Kit::new(card);
-        let buffers = images.map(|image| {
-            let bytes = image.extent.width * image.extent.height;
-            let bytes = if image.format == vk::Format::R8_UNORM { bytes } else { 2 * bytes };
-            kit.system_buffer(bytes as usize, vk::BufferUsageFlags::TRANSFER_DST).unwrap()
-        });
-        Self { buffers, _kit: kit }
-    }
-
-    /// The images were drawn, and stay as they are until the job is done.
-    fn record(&self, job: &Job, images: &[Image; 2]) {
-        let whole =
-            vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1);
-        // SAFETY: everything is of this card and lives until the wait is over.
-        unsafe {
-            for (image, (buffer, _)) in images.iter().zip(&self.buffers) {
-                let region = [vk::BufferImageCopy::default()
-                    .image_subresource(whole)
-                    .image_extent(image.extent.into())];
-                let (from, layout) = (image.image, vk::ImageLayout::GENERAL);
-                job.card().device().cmd_copy_image_to_buffer(job.commands(), from, layout, *buffer, &region);
-            }
-            job.barrier(UPLOADED, READING);
-        }
-    }
-
-    fn read(&self, card: &Card, number: u64) -> [Vec<u8>; 2] {
-        card.wait_for(0, number, LIMIT).unwrap();
-        // SAFETY: the card is done with them.
-        [0, 1].map(|n| unsafe { self.buffers[n].1.bytes() }.to_vec())
-    }
+/// The brightness and the colour, for [`Copies`].
+fn both(images: &[Image; 2]) -> [Plane; 2] {
+    images.map(|Image { image, format, extent, .. }| Plane { image, format, extent })
 }
 
 /// What was drawn in a place.
 fn read(card: &Arc<Card>, drawer: &Drawer, place: usize) -> [Vec<u8>; 2] {
-    let copies = Copies::of(card, drawer.program(place));
+    let copies = Copies::of(card, both(drawer.program(place)));
     let mut kit = Kit::new(card);
     let commands = kit.command_buffers(1).unwrap()[0];
     // SAFETY: the images were drawn, everything is of this card and lives until the wait is over.
     let number = unsafe {
         let job = Job::begin(card, commands, None).unwrap();
         job.barrier(DRAWN, DOWNLOADING);
-        copies.record(&job, drawer.program(place));
+        copies.record(&job, both(drawer.program(place)));
         job.submit(0, &[], &[]).unwrap()
     };
     copies.read(card, number)
-}
-
-fn first_wrong(drawn: &[u8], right: &[u8]) -> Option<usize> {
-    assert_eq!(drawn.len(), right.len());
-    drawn.iter().zip(right).position(|(drawn, right)| drawn != right)
 }
 
 /// Draws the same with both and compares every sample.
@@ -186,6 +115,7 @@ fn the_page_is_the_one_of_the_processor() {
             let shown = Shown { first, fade: share.map(|share| (second, share)) };
             let mut copies = None;
             let then = |job: &Job, images: &[Image; 2]| {
+                let images = both(images);
                 copies.insert(Copies::of(&card, images)).record(job, images);
             };
             // SAFETY: the images are only read, and the buffers live until the wait is over.

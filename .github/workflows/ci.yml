@@ -54,7 +54,7 @@ jobs:
         run: |
           cargo clippy --locked --workspace --all-targets -- -D warnings
           # Nobody runs them here, for want of a card that encodes, so `--all-targets` leaves them out.
-          cargo clippy --locked -p st-card --test encoder -- -D warnings
+          cargo clippy --locked -p st-card --test encoder --test offer -- -D warnings
           cargo clippy --locked -p st-engine --test card --test program -- -D warnings
       - name: Tests
         run: cargo nextest run --locked --workspace

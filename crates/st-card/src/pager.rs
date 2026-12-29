@@ -55,6 +55,10 @@ impl Pager {
         Ok(Self { card, lane, sources, pass, commands, pictures, page, held: None, drawn: 0, kit })
     }
 
+    pub(crate) fn card(&self) -> &Arc<Card> {
+        &self.card
+    }
+
     /// Draws what goes out and the preview. `then` records what is to be done with the images after that, which are in the
     /// layout `GENERAL`. Gives the number of the work on the lane, or none when the card is not done with the last one:
     /// then this one is left out.

@@ -205,8 +205,9 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
 
     fn picture(&mut self, shown: Shown<SourceId>, slot: Slot, now: Now) -> anyhow::Result<()> {
         let st_api::State { program, preview, .. } = *self.desk.state();
-        // TEST is work that nobody needs in a service, and a page shows its picture only then as well.
-        let is_there = |source| source != SourceId::Test || [program, preview].contains(&source);
+        // TEST is work that nobody needs in a service, and a page shows its picture only then as well. While it fades
+        // away the preview can be another one.
+        let is_there = |source| source != SourceId::Test || [program, preview, shown.first].contains(&source);
         let pictures = Pictures(
             SourceId::ALL
                 .map(|source| is_there(source).then(|| self.sources.picture(source, slot)).flatten()),

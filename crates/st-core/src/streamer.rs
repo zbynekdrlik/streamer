@@ -402,7 +402,7 @@ fn alerts(state: &State, faults: Faults) -> Vec<Alert> {
     }
     if let Some(hours) = state.recording.fits_hours.filter(|hours| *hours < FEW_HOURS) {
         let text = match hours {
-            0 => "Záznam sa nemá kam zapísať, disk je plný alebo chýba".into(),
+            0 => "Na záznam ostáva menej než hodina, disk je skoro plný alebo chýba".into(),
             _ => format!("Na záznam ostáva miesto už len na {hours} h"),
         };
         alerts.push(Alert { code: AlertCode::DiskLow, source: None, text });

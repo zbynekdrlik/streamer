@@ -172,7 +172,7 @@ This guards against mistakes, not against an attacker: there is no password in t
 
 ### TEST
 
-TEST is the strih's program with a marker in the lower right corner of each picture: a square code with a number that goes up by one from picture to picture, and with the time when it goes out. By it the rig test finds a picture that was lost. Nothing switches the marker on or off, and no other source has one.
+TEST is the strih's program with a marker in the lower right corner of each picture: a square code with a number that goes up by one from picture to picture, and with the time when it goes out. By it the rig test finds a picture that was lost. Nothing switches the marker on or off, and no other source has one. It is drawn only while TEST is in the preview or on the air, so wait two seconds after TEST was put there: the pictures that had arrived before have none.
 
 TEST is refused (`in_service`) while something else than TEST is broadcast, in the preview too. A tool gets `people_only` then.
 

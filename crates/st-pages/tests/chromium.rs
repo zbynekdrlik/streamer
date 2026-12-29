@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::{Child, Command};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::http::StatusCode;
@@ -110,7 +110,9 @@ async fn both_pages_are_seen_and_heard_and_come_again_after_a_crash() {
     // Four flashes, and where their sound begins. What belongs together comes at nearly the same time, in any order.
     let (mut flashes, mut tones) = (Vec::new(), Vec::new());
     let (mut was_white, mut was_loud, mut greys) = (true, true, Vec::new());
+    let began = Instant::now();
     while flashes.len() < 5 || tones.len() < 5 {
+        assert!(began.elapsed() < SOON, "flashes at {flashes:?}, tones at {tones:?}, greys {greys:?}");
         match engine.next().await {
             Message::Picture { page: Page::Pre, at_ns, planes } => {
                 let is_white = middle(&planes) == 235;

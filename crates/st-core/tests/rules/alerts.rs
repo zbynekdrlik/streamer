@@ -113,6 +113,6 @@ fn it_is_said_before_the_disk_is_full() {
     assert_eq!([told(Some(8)), told(None)], [None, None]);
     let few = "Na záznam ostáva miesto už len na 7 h".to_owned();
     assert_eq!(told(Some(7)), Some((AlertCode::DiskLow, few)));
-    let none = "Záznam sa nemá kam zapísať, disk je plný alebo chýba".to_owned();
+    let none = "Na záznam ostáva menej než hodina, disk je skoro plný alebo chýba".to_owned();
     assert_eq!(told(Some(0)), Some((AlertCode::DiskLow, none)));
 }

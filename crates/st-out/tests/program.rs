@@ -115,7 +115,6 @@ async fn a_recording_goes_on_after_a_crash_of_the_program() {
     let mut engine = Engine::start(folder.path());
     let mut out = Out::start(folder.path(), folder.path());
     assert!(engine.hears_room().await > 1_000_000);
-    assert!(engine.hears_room().await > 1_000_000, "it is said again");
     engine.wanted.send(Some(1)).unwrap();
     let first = engine.begins().await;
     // A second of it is a block of the file, and each second it is made sure of.

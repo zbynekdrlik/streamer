@@ -301,6 +301,20 @@ fn it_makes_a_picture_and_its_sound_for_each_slot() {
     assert!(rig.asked(SourceId::Test).is_empty(), "it is only looked at while it is somewhere");
 }
 
+/// Somebody can put another one into the preview meanwhile.
+#[test]
+fn test_is_made_until_it_has_faded_away() {
+    let mut bench = Bench::new();
+    let _cut = bench.ask("program", json!({"source": "test", "kind": "cut"}));
+    bench.beats(2);
+    let _fade = bench.ask("program", json!({"source": "post", "kind": "fade"}));
+    bench.beats(3);
+    let _next = bench.ask("preview", json!({"source": "pro"}));
+    bench.beats(20);
+    let asked = bench.rig.0.lock().unwrap().asked(SourceId::Test);
+    assert_eq!(asked, (FIRST..FIRST + 2 + 15).collect::<Vec<_>>());
+}
+
 #[test]
 fn test_is_made_only_while_it_is_somewhere() {
     let mut bench = Bench::new();

@@ -75,6 +75,9 @@ async fn the_engine_hears_everything_and_a_new_one_how_both_look() {
     let frames = vec![[0.5, -0.5]; 480];
     news.play(Page::Post, 2, &frames);
     assert_eq!(engine.next().await, Message::Sound { page: Page::Post, at_ns: 2, frames });
+    // Nobody knows how long ago the first one was on a busy computer.
+    let pre = draw(&news, Page::Pre, 4, 70);
+    assert_eq!(engine.next().await, pre);
     // That it works is known before one sees it.
     let post = draw(&news, Page::Post, 3, 90);
     engine.hears_that([true, true]).await;

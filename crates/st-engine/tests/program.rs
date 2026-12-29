@@ -406,6 +406,27 @@ async fn test_has_a_number_in_each_picture_and_pro_has_none() {
     assert!(!log.contains("no marker"), "{log}");
 }
 
+/// The rig can be tested while PRO is on the air, and that must not cost PRO a picture.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_comes_and_goes_and_no_picture_is_lost() {
+    let rig = Rig::new();
+    let log = rig.folder.path().join("log");
+    let _engine = Engine(rig.command().stdout(File::create(&log).unwrap()).spawn().unwrap());
+    let mut out = rig.connected("out.sock").await;
+    rig.done(json!({"name": "program", "args": {"source": "pro", "kind": "cut"}})).await;
+    rig.done(json!({"name": "recording", "args": {"on": true}})).await;
+    tokio::spawn(async move { while let Ok(Some(_)) = hear::<Message>(&mut out).await {} });
+    sleep(Duration::from_secs(3)).await;
+    let lost = || std::fs::read_to_string(&log).unwrap().matches("pictures were left out").count();
+    let before = lost();
+    // The last pictures with a marker are gone some four seconds after nobody needs them any more.
+    for (source, seconds) in [("test", 2), ("post", 5)] {
+        rig.done(json!({"name": "preview", "args": {"source": source}})).await;
+        sleep(Duration::from_secs(seconds)).await;
+    }
+    assert_eq!(lost(), before, "{}", std::fs::read_to_string(&log).unwrap());
+}
+
 fn listener(config: &[u8]) -> AacDecoder {
     let mut how = AudioCodecParameters::new();
     how.for_codec(CODEC_ID_AAC).with_extra_data(config.into());

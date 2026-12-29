@@ -12,15 +12,13 @@ use crate::marker::{Marker, Need, Twin};
 
 /// Copies each picture to the card, and while TEST is needed a second time with the marker.
 pub struct Keeper {
-    card: Arc<Card>,
     grid: Grid,
-    size: Size,
-    rooms: usize,
     plain: Shelf,
+    /// It stays while TEST is not needed too: to make or to free that much memory of the card takes longer than a
+    /// picture, and PRO would wait for it.
+    marked: Shelf,
     need: Need,
     marker: Marker,
-    /// Only while TEST is needed.
-    marked: Option<Shelf>,
     is_told: bool,
 }
 
@@ -35,14 +33,11 @@ impl Keeper {
         need: Need,
     ) -> Result<Self, st_card::card_compute::Error> {
         Ok(Self {
-            card: Arc::clone(card),
             grid,
-            size,
-            rooms,
             plain: Shelf::new(card, size, rooms)?,
+            marked: Shelf::new(card, size, rooms)?,
             need,
             marker: Marker::new(grid, latency_ms),
-            marked: None,
             is_told: false,
         })
     }
@@ -57,10 +52,9 @@ impl Keeper {
         let plain = self.plain.keep(&picture).map_err(|e| e.to_string())?;
         let slot = self.grid.slot_of_stamp(arrived.stamp);
         if !self.need.is_there(slot) {
-            self.marked = None;
             return Ok(Twin { plain, marked: None });
         }
-        // PRO does not suffer from it.
+        // One that fails costs only TEST its marker.
         let marked = self.mark(&picture, slot);
         if let Err(e) = &marked
             && !self.is_told
@@ -72,11 +66,6 @@ impl Keeper {
     }
 
     fn mark(&mut self, picture: &Picture, slot: Slot) -> anyhow::Result<Held> {
-        if self.marked.is_none() {
-            self.marked = Some(Shelf::new(&self.card, self.size, self.rooms)?);
-        }
-        let marked = self.marker.draw(picture, slot)?;
-        let shelf = self.marked.as_ref().unwrap_or(&self.plain);
-        Ok(shelf.keep(&marked)?)
+        Ok(self.marked.keep(&self.marker.draw(picture, slot)?)?)
     }
 }

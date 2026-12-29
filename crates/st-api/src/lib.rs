@@ -9,6 +9,7 @@ mod inputs;
 mod levels;
 mod settings;
 mod state;
+mod view;
 
 pub use command::*;
 pub use door::*;
@@ -16,6 +17,7 @@ pub use inputs::*;
 pub use levels::*;
 pub use settings::*;
 pub use state::*;
+pub use view::*;
 
 /// The version of the API. It only changes when an old client would break.
 pub const API_VERSION: u32 = 1;

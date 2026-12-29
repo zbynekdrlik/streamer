@@ -1,6 +1,7 @@
 //! What people read, in Slovak.
 
 use st_api::{ErrorCode, StreamerApi, Warning};
+use wstack_listen::rules::Phase;
 use wstack_state::page::Notice;
 use wstack_view::rules::Why;
 
@@ -77,6 +78,21 @@ pub fn no_picture(why: Why, detail: &str, is_long: bool) -> Option<String> {
         Why::NoWriter => "streamer teraz živý obraz nedáva",
         Why::Refused => return Some(format!("Živý obraz sa nedá ukázať: {detail}")),
         Why::Stalled => "Živý obraz stojí",
+    };
+    Some(words.into())
+}
+
+/// Why nothing is heard in this browser. `None` while it plays or begins to.
+pub fn unheard(phase: &Phase) -> Option<String> {
+    let words = match phase {
+        Phase::Off | Phase::Opening | Phase::Playing => return None,
+        Phase::Silent(why) | Phase::Ended(why) => return Some(why.clone()),
+        Phase::Lost => "Počúvanie vypadlo, skúša sa to znova",
+        Phase::Stopped => "Prehliadač zvuk zastavil. Ťukni kamkoľvek na stránku.",
+        Phase::Fault => "Prehliadač zvuk neprehral. Vypni počúvanie a zapni ho znova.",
+        Phase::TooOld => "Tento prehliadač je na počúvanie starý, treba novší",
+        Phase::NotSecure => "Počúvať sa dá len na adrese, ktorá sa začína https://",
+        Phase::NoServer => "streamer zvuk nedáva. Skús to znova o chvíľu.",
     };
     Some(words.into())
 }

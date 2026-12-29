@@ -230,7 +230,7 @@ impl Streamer {
                 // One that is to end soon is asked to go on.
                 if on != self.tape.wanted.on || on && self.tape.wanted.ends_at_ms.is_some() {
                     self.may_run(client)?;
-                    if on { self.tape.begin(Some(client)) } else { self.tape.end(Some(client)) }
+                    if on { self.tape.begin(Some(client), self.now) } else { self.tape.end(Some(client)) }
                 }
                 Ok(false)
             }
@@ -300,7 +300,7 @@ impl Streamer {
         let came = |source| self.switch.program == source && program != source;
         let has_begun = on && !was_on;
         if on && came(SourceId::Pro) || has_begun && self.switch.program == SourceId::Pro {
-            self.tape.begin(None);
+            self.tape.begin(None, self.now);
         }
         if was_on && !on || on && came(SourceId::Post) {
             self.tape.end_later(self.now);

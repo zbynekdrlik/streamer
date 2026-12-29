@@ -27,9 +27,10 @@ dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.6.0" }
 grid-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.9.0" }
 recording-file = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.9.0" }
 rig-service = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.9.0" }
-wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.21.0" }
-wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.21.0" }
-wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.21.0" }
+wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", rev = "4c51a4c61d8713e7ab8c4f28a2d126759faa3514" }
+wstack-look = { git = "https://github.com/zbynekdrlik/wstack", rev = "4c51a4c61d8713e7ab8c4f28a2d126759faa3514" }
+wstack-state = { git = "https://github.com/zbynekdrlik/wstack", rev = "4c51a4c61d8713e7ab8c4f28a2d126759faa3514" }
+wstack-view = { git = "https://github.com/zbynekdrlik/wstack", rev = "4c51a4c61d8713e7ab8c4f28a2d126759faa3514" }
 astack-core = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.15.0" }
 astack-loudness = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.15.0" }
 aide = { version = "0.15", features = ["axum", "axum-json"] }

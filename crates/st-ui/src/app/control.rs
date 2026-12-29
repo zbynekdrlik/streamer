@@ -1,0 +1,164 @@
+//! The screen with which a service is cut.
+
+use leptos::prelude::*;
+use st_api::{Command, OnArgs, SourceId, Switch, TakeArgs, TransitionKind};
+use wstack_look::page::Dialog;
+
+use super::film::{Films, Picture};
+use super::{Clock, Streamer};
+use crate::control::{self as rules, Mood, Row, Side};
+use crate::words;
+
+#[component]
+pub fn Control() -> impl IntoView {
+    view! {
+        <Films>
+            <Sources/>
+            <div class="right">
+                <Takes/>
+                <Lines/>
+            </div>
+        </Films>
+    }
+}
+
+/// What can be put into the preview.
+#[component]
+fn Sources() -> impl IntoView {
+    let remote = expect_context::<Streamer>();
+    let keys = remote.show(rules::keys);
+    let sources =
+        move || keys.get().unwrap_or_default().into_iter().map(|key| key.source).collect::<Vec<_>>();
+    let one = move |source: SourceId| {
+        let key = Memo::new(move |_| keys.get()?.into_iter().find(|key| key.source == source));
+        let side = move || key.get().and_then(|key| key.side);
+        let press = move |_| {
+            let command = remote.state.with_untracked(|state| rules::pressed(state.as_deref()?, source));
+            if let Some(command) = command {
+                remote.send(command);
+            }
+        };
+        view! {
+            <button
+                class="source"
+                class:in-preview=move || side() == Some(Side::Preview)
+                class:in-program=move || side() == Some(Side::Program)
+                on:click=press
+            >
+                <Picture source/>
+                <span class="foot">
+                    <b>{move || key.get().map(|key| key.name)}</b>
+                    <em>{move || key.get().map(|key| key.note)}</em>
+                </span>
+            </button>
+        }
+    };
+    view! {
+        <div class="sources" role="group" aria-label="Do náhľadu">
+            <For each=sources key=|source| *source children=one/>
+        </div>
+    }
+}
+
+/// The two keys that change what goes out.
+#[component]
+fn Takes() -> impl IntoView {
+    let remote = expect_context::<Streamer>();
+    let clock = expect_context::<Clock>();
+    let fade = remote.show(rules::fade);
+    let fade = Memo::new(move |_| fade.get().flatten());
+    let lasts = remote.show(|state| words::seconds(state.fade_ms));
+    let take = move |kind| move |_| remote.send(Command::Take(TakeArgs { kind, duration_ms: None }));
+    // A page that came during the fade shows the rest of it.
+    let runs = move || {
+        let fade = fade.get()?;
+        let gone = clock.0.get_untracked() - fade.began_ms as f64;
+        let gone = gone.clamp(0.0, f64::from(fade.duration_ms));
+        let time = format!("animation-duration: {}ms; animation-delay: -{gone:.0}ms", fade.duration_ms);
+        Some(view! { <i class="runs" style=time></i> })
+    };
+    view! {
+        <div class="takes">
+            <button
+                class="take main"
+                disabled=move || fade.get().is_some()
+                on:click=take(TransitionKind::Fade)
+            >
+                {runs}
+                <span>"Prelínačka"</span>
+                <small>{lasts}</small>
+            </button>
+            <button class="take" on:click=take(TransitionKind::Cut)>"Strih"</button>
+        </div>
+    }
+}
+
+/// The broadcast and the recording.
+#[component]
+fn Lines() -> impl IntoView {
+    let remote = expect_context::<Streamer>();
+    let clock = expect_context::<Clock>();
+    let broadcast = remote.show(rules::broadcast);
+    let recording = remote.show(|state| state.recording.clone());
+    let recording = Memo::new(move |_| recording.get().map(|it| rules::recording(&it, clock.ms())));
+    let asks = RwSignal::new(false);
+    let turn = move |of: fn(OnArgs) -> Command, row: Memo<Option<Row>>| {
+        if let Some(row) = row.get_untracked() {
+            remote.send(of(rules::turned(&row)));
+        }
+    };
+    let press = move |_| match broadcast.get_untracked() {
+        Some(row) if row.is_on => asks.set(true),
+        _ => turn(Command::Broadcast, broadcast),
+    };
+    let end = move |_| {
+        asks.set(false);
+        remote.send(Command::Broadcast(OnArgs { on: Switch::Set(false) }));
+    };
+    view! {
+        <div class="lines">
+            <Line name="Vysielanie" row=broadcast keys=("Začať", "Ukončiť") press/>
+            <Line
+                name="Záznam"
+                row=recording
+                keys=("Nahrávať", "Zastaviť")
+                press=move |_| turn(Command::Recording, recording)
+            />
+        </div>
+        <Dialog name="Ukončiť vysielanie?" open=asks close=move || asks.set(false) closes="Zavrieť" beside=true>
+            <p>"Ľudia na YouTube a Facebooku prestanú vidieť obraz."</p>
+            <div class="ws-foot">
+                <button class="key" data-ws-first="" on:click=move |_| asks.set(false)>"Vysielať ďalej"</button>
+                <button class="key end" on:click=end>"Ukončiť"</button>
+            </div>
+        </Dialog>
+    }
+}
+
+#[component]
+fn Line(
+    name: &'static str,
+    row: Memo<Option<Row>>,
+    /// What the key says while it is off, and while it is on.
+    keys: (&'static str, &'static str),
+    press: impl Fn(leptos::ev::MouseEvent) + 'static,
+) -> impl IntoView {
+    let clock = expect_context::<Clock>();
+    let mood = move || row.get().map_or(Mood::Off, |row| row.mood).class();
+    let is_on = move || row.get().is_some_and(|row| row.is_on);
+    let time = move || {
+        let since = row.get()?.since_ms?;
+        Some(words::length(clock.ms().saturating_sub(since)))
+    };
+    view! {
+        <div class="line" role="group" aria-label=name>
+            <i class=mood></i>
+            <b>{name}</b>
+            <span>{move || row.get().map(|row| row.says)}</span>
+            <time>{time}</time>
+            <button class="key" class:main=move || !is_on() on:click=press>
+                {move || if is_on() { keys.1 } else { keys.0 }}
+            </button>
+        </div>
+    }
+}

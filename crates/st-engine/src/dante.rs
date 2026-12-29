@@ -77,8 +77,8 @@ fn cut(tape: &Tape, begin: u64) -> [Frame; PICTURE] {
     sound
 }
 
-/// Whether the sound is there when it has to be heard. `dlink` counts what never came; this is about its thread that was
-/// held up, and about a clock that is off.
+/// Whether the sound is there when it has to be heard. `dlink` counts what never came; this is about its thread, which can
+/// be held up or gone.
 #[derive(Default)]
 struct Watch {
     has_come: bool,
@@ -112,9 +112,9 @@ impl Watch {
         }
     }
 
-    /// For two seconds nothing was heard, or not all of it.
+    /// Two seconds were without the whole of it, at once or in one outage that comes and goes.
     fn is_late(&self) -> bool {
-        self.missing >= 2 * RATE
+        self.missing.max(self.outage.unwrap_or(0)) >= 2 * RATE
     }
 }
 
@@ -175,7 +175,7 @@ mod tests {
         assert_eq!(counted(TIMING, false, Counts::default(), &watch).signal, Signal::Off);
     }
 
-    /// As with a device whose clock is off: it comes, and none of it is ever heard.
+    /// As with a thread that is gone: `dlink` still says that it comes.
     #[test]
     fn sound_that_comes_too_late_for_seconds_is_said() {
         let mut watch = Watch::default();

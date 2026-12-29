@@ -81,9 +81,56 @@ jobs:
           tool: cargo-llvm-cov,cargo-nextest
       - name: Coverage
         run: |
-          # Only a real card can test these, see .cargo/mutants.toml.
+          # Only a real card or a browser can test these, see .cargo/mutants.toml.
           cargo llvm-cov nextest --locked --workspace --fail-under-lines 97 \
-            --ignore-filename-regex 'st-card/src/(encoder|offer)\.rs|st-engine/src/(card|main)\.rs'
+            --ignore-filename-regex 'st-card/src/(encoder|offer)\.rs|st-engine/src/(card|main)\.rs|st-ui/src/(app(/.*)?|lib)\.rs'
+
+  page:
+    name: The page in browsers
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@0.22.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Clippy
+        run: cargo clippy --locked -p st-ui --target wasm32-unknown-unknown -- -D warnings
+      - name: The page
+        run: scripts/build-ui.sh
+      - name: The simulator with the page
+        run: |
+          set -euo pipefail
+          cargo clippy --locked -p st-server -p st-sim --features ui --all-targets -- -D warnings
+          cargo build --locked -p st-sim --features ui
+      - name: Browsers
+        working-directory: e2e
+        run: |
+          set -euo pipefail
+          npm ci
+          npx playwright install --with-deps chromium webkit
+      - name: The tests
+        working-directory: e2e
+        run: |
+          set -euo pipefail
+          npm run check
+          npm test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: page-in-browsers
+          path: e2e/playwright-report/
+          retention-days: 7
 
   deny:
     name: cargo deny

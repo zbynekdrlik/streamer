@@ -1,0 +1,162 @@
+import { spawn } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createServer, type Server, type Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createInterface } from 'node:readline';
+import { test as base, expect, type Locator } from '@playwright/test';
+
+export { expect };
+
+type Source = 'pre' | 'pro' | 'post' | 'test';
+
+/** The simulator: the real server and the real rules, without pictures. */
+export class Streamer {
+  constructor(readonly address: string, private readonly folder: string) {}
+
+  async state() {
+    const answer = await fetch(`${this.address}/api/v1/state`);
+    return await answer.json();
+  }
+
+  /** What another client does meanwhile. */
+  async command(name: string, body: object): Promise<void> {
+    await this.ask('POST', `/api/v1/${name}`, body);
+  }
+
+  async signal(source: Source, signal: 'ok' | 'late' | 'lost' | 'off'): Promise<void> {
+    await this.ask('PUT', `/sim/sources/${source}/signal`, { signal });
+  }
+
+  /** Whether restreamer takes the broadcast, or the disk the recording. */
+  async works(what: 'restreamer' | 'disk', works: boolean): Promise<void> {
+    await this.ask('PUT', `/sim/${what}`, { works });
+  }
+
+  /** Begins to give the live picture. */
+  async card(): Promise<Card> {
+    return Card.at(path.join(this.folder, 'view.sock'));
+  }
+
+  private async ask(method: string, where: string, body: object): Promise<void> {
+    const answer = await fetch(this.address + where, {
+      method,
+      headers: { 'content-type': 'application/json', 'x-client': 'companion' },
+      body: JSON.stringify(body),
+    });
+    expect(answer.ok, `${method} ${where}: ${await answer.text()}`).toBe(true);
+  }
+}
+
+/** What `streamer-view` does: gives a picture that it has encoded, always the same one here. */
+export class Card {
+  private readonly open = new Set<Socket>();
+  /** One for the whole picture and one for that in fewer bits, which a page gets when its line or its computer is slow. */
+  private readonly servers: Server[];
+
+  private constructor(private readonly picture: Buffer) {
+    const serve = (socket: Socket) => {
+      this.open.add(socket);
+      let number = 0n;
+      const again = setInterval(() => socket.write(this.message((number += 1n))), 1000 / 30);
+      // It has nothing to answer.
+      socket.on('data', () => {});
+      socket.on('error', () => {});
+      socket.on('close', () => {
+        clearInterval(again);
+        this.open.delete(socket);
+      });
+      const live = Buffer.from([2, 1, LIVE]);
+      socket.write(Buffer.concat([length(live), live]));
+    };
+    this.servers = [createServer(serve), createServer(serve)];
+  }
+
+  static async at(socket: string): Promise<Card> {
+    const card = new Card(await readFile(path.join(import.meta.dirname, 'live-picture.h264')));
+    for (const [n, at] of [socket, socket.replace('.sock', '-small.sock')].entries()) {
+      await new Promise<void>((resolve) => card.servers[n]!.listen(at, resolve));
+    }
+    return card;
+  }
+
+  /** How many connections take it: some while a page watches. */
+  get takers(): number {
+    return this.open.size;
+  }
+
+  close(): void {
+    for (const server of this.servers) server.close();
+    for (const socket of this.open) socket.destroy();
+  }
+
+  /** As in `message.rs` of wstack-view. */
+  private message(number: bigint): Buffer {
+    const head = Buffer.alloc(32);
+    const now = BigInt(Date.now()) * 1_000_000n;
+    head.set([1, 1, 1, 1]);
+    head.writeUInt16LE(1280, 4);
+    head.writeUInt16LE(1620, 6);
+    head.writeBigUInt64LE(number, 8);
+    head.writeBigInt64LE(now, 16);
+    head.writeBigInt64LE(now, 24);
+    const whole = Buffer.concat([head, this.picture]);
+    return Buffer.concat([length(whole), whole]);
+  }
+}
+
+const LIVE = 5;
+
+function length(message: Buffer): Buffer {
+  const length = Buffer.alloc(4);
+  length.writeUInt32LE(message.length);
+  return length;
+}
+
+const program = path.resolve(import.meta.dirname, process.env.STREAMER_SIM ?? '../target/debug/streamer-sim');
+
+type Press = (what: Locator) => Promise<void>;
+
+export const test = base.extend<{ givesPicture: boolean; streamer: Streamer; press: Press }>({
+  /** With a finger where the device has a touch screen, else with the mouse. */
+  press: async ({ hasTouch }, use) => use((what) => (hasTouch ? what.tap() : what.click())),
+
+  /** Whether there is a program for the live picture. It is `streamer.card`, and it does not run yet. */
+  givesPicture: [false, { option: true }],
+
+  streamer: async ({ givesPicture }, use) => {
+    // The way to a socket has to be short.
+    const folder = await mkdtemp(path.join(tmpdir(), 'st-e2e-'));
+    const args = ['--listen', '127.0.0.1:0', '--box', 'stream-test', '--fade-ms', '1500'];
+    if (givesPicture) args.push('--view', path.join(folder, 'view.sock'));
+    const child = spawn(program, args, { env: { ...process.env, RUST_LOG: 'info' }, stdio: ['ignore', 'pipe', 'inherit'] });
+    const address = await new Promise<string>((resolve, reject) => {
+      child.on('error', reject);
+      child.on('exit', (code) => reject(new Error(`the simulator ended with ${code}`)));
+      createInterface(child.stdout).on('line', (line) => {
+        const found = /listening at (http:\S+)/.exec(line);
+        if (found?.[1]) resolve(found[1]);
+      });
+    });
+    await use(new Streamer(address, folder));
+    child.removeAllListeners('exit');
+    const ended = new Promise((resolve) => child.on('exit', resolve));
+    child.kill();
+    await ended;
+    await rm(folder, { recursive: true });
+  },
+
+  /** The page is open, and at the end of the test its console has to be empty. */
+  page: async ({ page, streamer }, use) => {
+    const said: string[] = [];
+    page.on('console', (message) => {
+      if (['error', 'warning'].includes(message.type())) said.push(`${message.type()}: ${message.text()}`);
+    });
+    page.on('pageerror', (error) => said.push(`broken: ${error.message}`));
+    await page.goto(streamer.address);
+    await expect(page.locator('#version')).toHaveText(/^v\d+\.\d+\.\d+$/);
+    await expect(page.getByRole('region', { name: 'Program' })).toBeVisible();
+    await use(page);
+    expect(said).toEqual([]);
+  },
+});

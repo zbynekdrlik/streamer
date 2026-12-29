@@ -3921,7 +3921,7 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 [[package]]
 name = "wstack-listen"
 version = "0.22.0"
-source = "git+https://github.com/zbynekdrlik/wstack?rev=4c51a4c61d8713e7ab8c4f28a2d126759faa3514#4c51a4c61d8713e7ab8c4f28a2d126759faa3514"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.22.0#68618359bf6e07326404c6324ab4eeebc8b8ab32"
 dependencies = [
  "js-sys",
  "opus",
@@ -3933,7 +3933,7 @@ dependencies = [
 [[package]]
 name = "wstack-look"
 version = "0.22.0"
-source = "git+https://github.com/zbynekdrlik/wstack?rev=4c51a4c61d8713e7ab8c4f28a2d126759faa3514#4c51a4c61d8713e7ab8c4f28a2d126759faa3514"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.22.0#68618359bf6e07326404c6324ab4eeebc8b8ab32"
 dependencies = [
  "js-sys",
  "leptos",
@@ -3944,7 +3944,7 @@ dependencies = [
 [[package]]
 name = "wstack-state"
 version = "0.22.0"
-source = "git+https://github.com/zbynekdrlik/wstack?rev=4c51a4c61d8713e7ab8c4f28a2d126759faa3514#4c51a4c61d8713e7ab8c4f28a2d126759faa3514"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.22.0#68618359bf6e07326404c6324ab4eeebc8b8ab32"
 dependencies = [
  "aide",
  "axum",
@@ -3966,7 +3966,7 @@ dependencies = [
 [[package]]
 name = "wstack-view"
 version = "0.22.0"
-source = "git+https://github.com/zbynekdrlik/wstack?rev=4c51a4c61d8713e7ab8c4f28a2d126759faa3514#4c51a4c61d8713e7ab8c4f28a2d126759faa3514"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.22.0#68618359bf6e07326404c6324ab4eeebc8b8ab32"
 dependencies = [
  "axum",
  "bytes",

@@ -6,9 +6,13 @@ all-features = true
 [advisories]
 # By default only what is asked for directly is looked at.
 unsound = "all"
+ignore = [
+    # `paste` is finished rather than faulty, and only builds code. Leptos 0.8 brings it.
+    "RUSTSEC-2024-0436",
+]
 
 [licenses]
-allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
+allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Zlib"]
 # These licences only ask for their text beside a program that is given away.
 exceptions = [
     # Finds the address of a request for axum.
@@ -19,8 +23,9 @@ exceptions = [
     { crate = "pixelforge", allow = ["MIT", "BSD-2-Clause"] },
     # The encoder of Opus itself, for listening, inside of wstack-listen.
     { crate = "opusic-sys", allow = ["BSD-3-Clause"] },
-    # Only while building, for the compiler of the shader.
-    { crate = "foldhash", allow = ["Zlib"] },
+    # Of Leptos, for the page. Both ask for nothing in a program that is not given away as source.
+    { crate = "base16", allow = ["CC0-1.0"] },
+    { crate = "xxhash-rust", allow = ["BSL-1.0"] },
 ]
 confidence-threshold = 0.9
 

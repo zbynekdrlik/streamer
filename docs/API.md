@@ -37,7 +37,7 @@ The exact description is made from the code and served by streamer itself: a pag
     { "id": "test", "name": "TEST", "signal": "off" }
   ],
   "broadcast": { "on": true, "by": "companion", "sinceMs": 1797931800000, "state": "retrying" },
-  "recording": { "on": true, "endsAtMs": 1797932542033, "state": "writing", "file": "2026-12-22 10-00-00.mkv" },
+  "recording": { "on": true, "sinceMs": 1797932100000, "endsAtMs": 1797932542033, "state": "writing", "file": "2026-12-22 10-00-00.mkv" },
   "alerts": [ { "code": "broadcast_down", "text": "Vysielanie nejde von, streamer sa pripája znova" } ]
 }
 ```
@@ -47,7 +47,7 @@ The exact description is made from the code and served by streamer itself: a pag
 - `program` goes out, `preview` goes out next. They are never the same. During a fade `program` is the new source from the first picture on, and `transition.from` the one that fades away.
 - `signal` is `ok`, `late` (pictures come, but too late for their place), `lost` (they stopped), or `off` (none since the start). With `late` and `lost` the last picture stays.
 - **`broadcast`: `on` is what was asked for, `state` what is.** `on: false` is a wanted end, and `by` says who wanted it. `on: true` with a `state` other than `live` is no end: `connecting` was not live yet, `retrying` is an outage, and streamer connects again by itself.
-- `recording.state` is `off`, `starting` (nothing is in the file yet), `writing`, with the name of the `file`, or `failed` (streamer tries again by itself). `by` is missing when streamer began or ended it by its own rule. `endsAtMs` says when it ends by itself.
+- `recording.state` is `off`, `starting` (nothing is in the file yet), `writing`, with the name of the `file`, or `failed` (streamer tries again by itself). `by` is missing when streamer began or ended it by its own rule. `sinceMs` says since when it is on, `endsAtMs` when it ends by itself.
 - `alerts` are for the operator, in Slovak. Their codes: `no_picture` (of what is on the air or in the preview), `broadcast_down` (an outage, or 10 s without restreamer taking it), `recording_failed`, `forgotten` (streamer does not know what was on before its start; until a person does something, also over another start), `not_kept` (what is wanted, or a saved setting, does not get to the disk, so a restart would not go on with it), `settings_lost` (the settings on the disk are damaged; the usual ones hold until somebody saves some, also over another start).
 
 ## What comes from the strih
@@ -72,6 +72,12 @@ The exact description is made from the code and served by streamer itself: a pag
 - **`lost` of the pictures stands still during an outage** and grows when the next picture comes. After more than ten seconds without one it has only those that the sender says it has sent; it may have been off. Whether anything comes now is said by `signal`.
 - Of the sound, `lost` are samples, 48,000 for a second. From the first sound on also all the time in which nothing comes, as it passes. `underruns` says how often it was not there when it had to be heard, or did not go on where it ended. After two seconds of that `signal` is `late`, also when none of it is lost.
 - What nobody knows is left out and never 0. While the part that makes the picture does not answer, the answer is 503 (`unavailable`).
+
+## The live picture
+
+**`/api/v1/view`** is a WebSocket with one small picture of 1280x1620, in H.264, up to 30 times a second: what goes out above, the preview below it, each 1280x720, and under both a strip with the four sources in their order, each 320x180. So a page needs one decoder, and all its pictures are of the same moment. It is encoded only while somebody watches, and what goes out comes first: a picture is left out when the graphics card is late with the broadcast.
+
+The messages are those of `wstack-view`, and a page takes its `Player`. Where each part lies is said by `Part` in `crates/st-api/src/view.rs`. Browsers decode only on `https://` or on the computer itself.
 
 ## Levels and listening
 
@@ -212,7 +218,7 @@ Beside the API streamer serves the contract of the rig's services, version 2 (`d
 cargo run --release --bin streamer-sim -- --listen 0.0.0.0:8785
 ```
 
-People are `companion` and `page`; `--people` says others. `--box` is the name of the computer that it pretends to be. With `--keep <folder>` a new start goes on with what was on and with the settings, as the real one does. What a test makes happen is outside of the API and only here:
+People are `companion` and `page`; `--people` says others. `--box` is the name of the computer that it pretends to be. With `--keep <folder>` a new start goes on with what was on and with the settings, as the real one does. The operator's page is at `/` of a simulator that was built with `--features ui`, after `scripts/build-ui.sh`; it has no live picture unless `--view <socket>` names a program that gives one. What a test makes happen is outside of the API and only here:
 
 | `PUT` | Body | What happens |
 |---|---|---|

@@ -189,6 +189,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "camera-box-jxs"
+version = "2.7.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.7.0#9f9a4981c3d0ff6fbfcee3c43a7fd7baef60669a"
+dependencies = [
+ "libc",
+ "rig-core",
+ "svt-jpegxs-sys",
+ "tracing",
+]
+
+[[package]]
+name = "cc"
+version = "1.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7739e4728d64ba8d226aaa7b43327ae0f9c96845bd55e846e2611132900b3be4"
+dependencies = [
+ "find-msvc-tools",
+ "jobserver",
+ "libc",
+ "shlex",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -233,6 +256,15 @@ name = "clap_lex"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
+
+[[package]]
+name = "cmake"
+version = "0.1.58"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0f78a02292a74a88ac736019ab962ece0bc380e3f977bf72e376c5d78ff0678"
+dependencies = [
+ "cc",
+]
 
 [[package]]
 name = "colorchoice"
@@ -302,6 +334,12 @@ name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+
+[[package]]
+name = "find-msvc-tools"
+version = "0.1.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
 name = "form_urlencoded"
@@ -431,6 +469,17 @@ dependencies = [
  "cfg-if",
  "libc",
  "r-efi 7.2.0",
+]
+
+[[package]]
+name = "grid-source"
+version = "2.7.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.7.0#9f9a4981c3d0ff6fbfcee3c43a7fd7baef60669a"
+dependencies = [
+ "anyhow",
+ "camera-box-jxs",
+ "rig-core",
+ "tracing",
 ]
 
 [[package]]
@@ -601,6 +650,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "jobserver"
+version = "0.1.36"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2"
+dependencies = [
+ "getrandom 0.4.4",
+ "libc",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -663,6 +722,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nasm-rs"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "706bf8a5e8c8ddb99128c3291d31bd21f4bcde17f0f4c20ec678d85c74faa149"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "nu-ansi-term"
 version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -700,6 +768,27 @@ name = "once_cell_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
+
+[[package]]
+name = "openh264"
+version = "0.9.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a30840cd2b2cd6ae39af2544f66adf55357f68e0e4938a096fe0e9f8f412b59"
+dependencies = [
+ "openh264-sys2",
+ "wide",
+]
+
+[[package]]
+name = "openh264-sys2"
+version = "0.9.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8de206369120cab1be98e587adad1389e2ec00b63c62cdb3c13238000c1290a"
+dependencies = [
+ "cc",
+ "nasm-rs",
+ "walkdir",
+]
 
 [[package]]
 name = "oxideav-aac"
@@ -860,6 +949,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
+name = "rig-core"
+version = "2.7.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.7.0#9f9a4981c3d0ff6fbfcee3c43a7fd7baef60669a"
+dependencies = [
+ "libc",
+ "tracing",
+]
+
+[[package]]
 name = "rig-service"
 version = "2.7.0"
 source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.7.0#9f9a4981c3d0ff6fbfcee3c43a7fd7baef60669a"
@@ -886,6 +984,15 @@ name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
+name = "same-file"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
+dependencies = [
+ "winapi-util",
+]
 
 [[package]]
 name = "schemars"
@@ -1024,6 +1131,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "shlex"
+version = "2.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
 name = "signal-hook-registry"
 version = "1.4.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1057,7 +1170,7 @@ dependencies = [
 
 [[package]]
 name = "st-api"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "schemars",
  "serde",
@@ -1067,7 +1180,7 @@ dependencies = [
 
 [[package]]
 name = "st-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1077,7 +1190,7 @@ dependencies = [
 
 [[package]]
 name = "st-desk"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1091,32 +1204,68 @@ dependencies = [
 ]
 
 [[package]]
-name = "st-picture"
-version = "0.4.0"
+name = "st-engine"
+version = "0.5.0"
 dependencies = [
- "thiserror",
-]
-
-[[package]]
-name = "st-server"
-version = "0.4.0"
-dependencies = [
- "aide",
- "axum",
- "rig-service",
- "schemars",
- "serde",
+ "anyhow",
+ "camera-box-jxs",
+ "futures-util",
+ "grid-source",
+ "openh264",
  "serde_json",
- "serde_path_to_error",
  "st-api",
+ "st-core",
+ "st-desk",
+ "st-picture",
+ "st-send",
+ "st-sound",
+ "symphonia-codec-aac",
+ "symphonia-core",
  "tokio",
  "tracing",
  "wstack-state",
 ]
 
 [[package]]
+name = "st-picture"
+version = "0.5.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
+name = "st-send"
+version = "0.5.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
+name = "st-server"
+version = "0.5.0"
+dependencies = [
+ "aide",
+ "anyhow",
+ "axum",
+ "clap",
+ "rig-service",
+ "schemars",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "st-api",
+ "st-core",
+ "st-sim",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "wstack-state",
+]
+
+[[package]]
 name = "st-sim"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1139,7 +1288,7 @@ dependencies = [
 
 [[package]]
 name = "st-sound"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "oxideav-aac",
  "symphonia-codec-aac",
@@ -1152,6 +1301,15 @@ name = "strsim"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
+
+[[package]]
+name = "svt-jpegxs-sys"
+version = "2.7.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.7.0#9f9a4981c3d0ff6fbfcee3c43a7fd7baef60669a"
+dependencies = [
+ "cmake",
+ "libc",
+]
 
 [[package]]
 name = "symphonia-codec-aac"
@@ -1449,6 +1607,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "walkdir"
+version = "2.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
+dependencies = [
+ "same-file",
+ "winapi-util",
+]
+
+[[package]]
 name = "wasi"
 version = "0.11.1+wasi-snapshot-preview1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1461,6 +1629,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487"
 dependencies = [
  "wit-bindgen",
+]
+
+[[package]]
+name = "wide"
+version = "1.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbd369bff78f02972ae98b7c4f78e737b626266f55d779fb1e40e91babb72a09"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
+name = "winapi-util"
+version = "0.1.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -60,8 +60,8 @@ The exact description is made from the code and served by streamer itself: a pag
   "picture": {
     "from": "strih-snv", "way": "jpeg-xs", "signal": "ok",
     "received": 90000, "damaged": 0, "lost": 0,
-    "shown": 90000, "repeated": 0, "dropped": 0, "offClock": 0, "latencyMs": 910,
-    "resendHoldMs": 893, "asked": 12, "askedSlices": 30, "recovered": 12, "tooLate": 0
+    "shown": 90000, "repeated": 0, "dropped": 0, "offClock": 0, "latencyMs": 893,
+    "resendHoldMs": 800, "asked": 12, "askedSlices": 30, "recovered": 12, "tooLate": 0
   },
   "sound": { "signal": "ok", "delayMs": 147, "packets": 9000000, "lost": 0, "gaps": 0, "underruns": 0 }
 }
@@ -200,6 +200,6 @@ People are `companion` and `page`; `--people` says others. `--box` is the name o
 | `PUT` | Body | What happens |
 |---|---|---|
 | `/sim/sources/{id}/signal` | `{"signal": "ok"}`, `late`, `lost`, `off` | a picture comes, too late, or not at all; with `pro` its counts go that way too |
-| `/sim/inputs` | `{"picture": {"lost": 3}, "sound": {"lost": 480, "signal": "lost"}}`, or a part of it | so many of the next pictures and samples are lost, less than half a second of them (an outage is the `signal` above), and the sound comes (`ok`) or not |
+| `/sim/inputs` | `{"picture": {"lost": 3}, "sound": {"lost": 480, "signal": "lost"}}`, or a part of it | so many of the next pictures and samples are lost, less than half a second of them, and the sound comes (`ok`) or not. An outage of the picture is the `signal` above, one of the sound the `signal` here |
 | `/sim/restreamer` | `{"works": false}` | an outage of the broadcast |
 | `/sim/disk` | `{"works": false}` | the recording cannot be written |

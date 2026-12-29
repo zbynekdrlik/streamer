@@ -1,0 +1,31 @@
+[package]
+name = "st-engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+grid-source.workspace = true
+st-api.workspace = true
+st-core.workspace = true
+st-desk.workspace = true
+st-send.workspace = true
+st-sound.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+wstack-state = { workspace = true, features = ["link"] }
+
+[dev-dependencies]
+# The sender of the strih, for the tests of what comes from it.
+camera-box-jxs.workspace = true
+futures-util.workspace = true
+openh264 = "0.9"
+serde_json.workspace = true
+st-picture.workspace = true
+symphonia-codec-aac.workspace = true
+symphonia-core.workspace = true
+
+[lints]
+workspace = true

@@ -1,7 +1,7 @@
 //! The sound of what is broadcast: the fade between two sources, and AAC.
 //!
 //! Sound is counted in samples at 48 kHz. A picture and the [`PICTURE`] samples that belong to it have the same number
-//! on the grid, so the two never have to be brought together later.
+//! in the broadcast, so the two never have to be brought together later.
 
 mod aac;
 mod fade;

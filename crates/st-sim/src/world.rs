@@ -21,6 +21,8 @@ pub enum Pretended {
     Restreamer(bool),
     /// Whether a recording can be written.
     Disk(bool),
+    /// So many hours of a recording still fit on the disk.
+    Room(u32),
 }
 
 /// What is around streamer: the pictures, restreamer and the disk. All is well until a test says something else.
@@ -31,6 +33,8 @@ pub struct World {
     arrivals: Arrivals,
     is_restreamer_up: bool,
     is_disk_well: bool,
+    /// The hours that still fit on the disk, when streamer has not heard it yet.
+    room: Option<u32>,
     broadcast: Option<Broadcast>,
     recording: Option<Recording>,
     zone: TimeZone,
@@ -58,6 +62,7 @@ impl World {
             arrivals: Arrivals::new(box_name, now),
             is_restreamer_up: true,
             is_disk_well: true,
+            room: Some(40),
             broadcast: None,
             recording: None,
             zone,
@@ -75,6 +80,7 @@ impl World {
             Pretended::Missing(missing) => self.arrivals.miss(missing),
             Pretended::Restreamer(is_up) => self.is_restreamer_up = is_up,
             Pretended::Disk(is_well) => self.is_disk_well = is_well,
+            Pretended::Room(hours) => self.room = Some(hours),
         }
     }
 
@@ -85,6 +91,7 @@ impl World {
         let mut news: Vec<_> = signals.map(|(source, signal)| News::Signal(source, signal)).collect();
         news.extend(self.broadcast(wanted, now.run_ms));
         news.extend(self.record(wanted, now.wall_ms));
+        news.extend(self.room.take().map(|hours| News::Room(Some(hours))));
         news
     }
 

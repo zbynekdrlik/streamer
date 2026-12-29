@@ -6,4 +6,4 @@ mod message;
 mod offer;
 
 pub use message::{Answer, Message};
-pub use offer::offer;
+pub use offer::{Told, offer};

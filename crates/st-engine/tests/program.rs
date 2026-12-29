@@ -1,6 +1,9 @@
 //! The whole program with a played strih. It needs a card that encodes H.264, and without `--release` it is too slow:
 //! `cargo nextest run --release -p st-engine --test program`.
 
+#[path = "../../st-send/tests/common/mod.rs"]
+mod restreamer;
+
 use std::f64::consts::TAU;
 use std::fs::File;
 use std::net::UdpSocket;
@@ -12,25 +15,28 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
+use burn_geom::code::Payload;
 use camera_box_jxs::jxs_send::{BppMode, JxsSender, LinkConfig, RawFrame, RawLayout, SenderOptions};
 use grid_source::{Grid, Ticks};
 use openh264::decoder::Decoder;
 use openh264::formats::YUVSource;
+use restreamer::Server;
+use rqrr::PreparedImage;
 use serde_json::{Value, json};
-use st_api::{Ask, Inputs, PictureInput, Signal, SourceId, StreamerApi};
+use st_api::{Ask, Inputs, OnAir, PictureInput, Signal, SourceId, StreamerApi};
 use st_beside::pages::{self, Page};
 use st_beside::reel::Message;
 use st_beside::sound::Heard;
 use st_beside::{hear, say};
 use st_card::card_share::{ShareName, ShareReader};
-use st_send::{Packet, Picture};
+use st_send::{Kind, Packet, Picture};
 use symphonia_codec_aac::AacDecoder;
 use symphonia_core::codecs::audio::well_known::CODEC_ID_AAC;
 use symphonia_core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia_core::packet::Packet as Sent;
 use symphonia_core::units::Timestamp;
 use tempfile::TempDir;
-use tokio::net::UnixStream;
+use tokio::net::{TcpListener, UnixStream};
 use tokio::time::{sleep, timeout};
 use wstack_state::{Link, Outcome};
 
@@ -72,6 +78,7 @@ fn strih(target: String, ends: &AtomicBool) {
 struct Rig {
     folder: TempDir,
     listen: String,
+    restreamer: TcpListener,
     ends: Arc<AtomicBool>,
     strih: Option<JoinHandle<()>>,
 }
@@ -84,7 +91,10 @@ impl Rig {
             let (listen, ends) = (listen.clone(), Arc::clone(&ends));
             move || strih(listen, &ends)
         });
-        Self { folder: tempfile::tempdir().unwrap(), listen, ends, strih: Some(strih) }
+        let restreamer = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        restreamer.set_nonblocking(true).unwrap();
+        let restreamer = TcpListener::from_std(restreamer).unwrap();
+        Self { folder: tempfile::tempdir().unwrap(), listen, restreamer, ends, strih: Some(strih) }
     }
 
     fn command(&self) -> Command {
@@ -95,6 +105,8 @@ impl Rig {
         command.arg("--sounds").arg(folder.join("sounds.sock"));
         command.arg("--link").arg(folder.join("engine.sock")).arg("--keep").arg(folder);
         command.args(["--box", "test", "--strih", "strih-test", "--listen", &self.listen]);
+        let restreamer = self.restreamer.local_addr().unwrap();
+        command.arg("--restreamer").arg(format!("rtmp://{restreamer}/live/stream-test"));
         command.args(["--hold-ms", "60", "--latency-ms", "600", "--sound-ms", "147"]);
         command.arg("--share").arg(folder);
         command.args(["--dante", "no-such-net", "--dante-name", "streamer-test"]);
@@ -235,6 +247,64 @@ async fn after_a_crash_it_goes_on() {
     assert_eq!((state.program, state.recording.on), (SourceId::Test, true));
 }
 
+/// To restreamer, and after a crash it goes on by itself.
+#[tokio::test]
+async fn the_broadcast_goes_out() {
+    let rig = Rig::new();
+    let mut engine = Engine(rig.command().spawn().unwrap());
+    let link = rig.link();
+    let on_air = async |wanted| {
+        let is_so = async {
+            while !link.watch().await.is_ok_and(|now| now.state.broadcast.state == wanted) {
+                sleep(POLL).await;
+            }
+        };
+        timeout(SOON, is_so).await.unwrap_or_else(|_| panic!("it is not {wanted:?}"));
+    };
+    on_air(OnAir::Off).await;
+    rig.done(json!({"name": "program", "args": {"source": "test", "kind": "cut"}})).await;
+    rig.done(json!({"name": "broadcast", "args": {"on": true}})).await;
+    let mut server = timeout(SOON, Server::of(&rig.restreamer)).await.expect("it does not connect");
+    let first = [server.tag().await.unwrap(), server.tag().await.unwrap()];
+    assert_eq!(
+        first.map(|tag| (tag.kind, tag.ms, tag.body[1])),
+        [(Kind::Picture, 0, 0), (Kind::Sound, 0, 0)]
+    );
+    let (mut pictures, mut sound) = (Vec::new(), Vec::new());
+    while pictures.len() < 90 {
+        let tag = server.tag().await.unwrap();
+        match tag.kind {
+            Kind::Picture => pictures.push(tag),
+            Kind::Sound => sound.push(tag.ms),
+        }
+    }
+    // A computer with a lot to do leaves a picture out now and then, and its time as well.
+    let times: Vec<_> = pictures.iter().map(|tag| tag.ms).collect();
+    assert!(times[0] == 0 && times.windows(2).all(|two| two[1] - two[0] >= 33), "{times:?}");
+    assert!(pictures[0].body[0] == 0x17 && pictures[0].body.len() > 1000);
+    assert!(sound[0] < 22 && sound.windows(2).all(|two| (21..=22).contains(&(two[1] - two[0]))), "{sound:?}");
+    let apart = i64::from(*times.last().unwrap()) - i64::from(*sound.last().unwrap());
+    println!("the picture is {apart} ms after the sound on the line");
+    on_air(OnAir::Live).await;
+
+    // What is wanted gets to the disk on a thread of its own.
+    sleep(Duration::from_secs(1)).await;
+    engine.0.kill().unwrap();
+    engine.0.wait().unwrap();
+    let crash = Instant::now();
+    let _engine = Engine(rig.command().spawn().unwrap());
+    let mut server = timeout(SOON, Server::of(&rig.restreamer)).await.expect("it does not connect again");
+    server.tag().await.unwrap();
+    let took = crash.elapsed();
+    println!("the broadcast goes on {} ms after the crash", took.as_millis());
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    on_air(OnAir::Live).await;
+
+    rig.done(json!({"name": "broadcast", "args": {"on": false}})).await;
+    while server.tag().await.is_some() {}
+    on_air(OnAir::Off).await;
+}
+
 /// Also when nobody draws it any more.
 #[tokio::test]
 async fn a_page_goes_out() {
@@ -350,6 +420,79 @@ async fn a_page_goes_out_at_its_time() {
     assert_eq!(timeout(SOON, tone_heard).await.expect("no tone").unwrap(), expected);
     let log = std::fs::read_to_string(log).unwrap();
     assert!(!log.contains("cannot be"), "{log}");
+}
+
+/// The number in the marker of a picture in 4K, if it has one.
+fn number(y: &[u8], stride: usize) -> Option<u32> {
+    const SIDE: usize = 720;
+    let at = |x: usize, y: usize| (2160 - SIDE + y) * stride + 3840 - SIDE + x;
+    let mut corner = PreparedImage::prepare_from_greyscale(SIDE, SIDE, |x, row| y[at(x, row)]);
+    let code = corner.detect_grids().first()?.decode().unwrap().1;
+    let Payload { run_id, frame_id, .. } = Payload::decode(&code).unwrap();
+    assert_eq!(run_id, 911_004);
+    Some(frame_id)
+}
+
+/// The rig test finds a picture that was lost by the numbers.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_has_a_number_in_each_picture_and_pro_has_none() {
+    let rig = Rig::new();
+    let log = rig.folder.path().join("log");
+    let _engine = Engine(rig.command().stdout(File::create(&log).unwrap()).spawn().unwrap());
+    let mut out = rig.connected("out.sock").await;
+    rig.done(json!({"name": "program", "args": {"source": "pro", "kind": "cut"}})).await;
+    rig.done(json!({"name": "preview", "args": {"source": "test"}})).await;
+    // For the first pictures of TEST that go out with it.
+    sleep(Duration::from_secs(3)).await;
+    rig.done(json!({"name": "program", "args": {"source": "test", "kind": "cut"}})).await;
+    rig.done(json!({"name": "recording", "args": {"on": true}})).await;
+    let begin = timeout(SOON, hear(&mut out)).await.expect("nothing to record").unwrap();
+    assert!(matches!(begin, Some(Message::Begin { .. })), "{begin:?}");
+
+    let mut packets = Vec::new();
+    for n in 0..90 {
+        if n == 60 {
+            rig.done(json!({"name": "program", "args": {"source": "pro", "kind": "cut"}})).await;
+        }
+        packets.push(next_picture(&mut out).await);
+    }
+    // To decode them takes longer than to make them.
+    let mut decoder = Decoder::new().unwrap();
+    let numbers = packets.iter().map(|packet| {
+        let picture = decoder.decode(&packet.data).unwrap().expect("a picture for each packet");
+        Some((packet.slot, i64::from(number(picture.y(), picture.strides().0)?)))
+    });
+    let numbers: Vec<_> = numbers.collect();
+    let marked: Vec<_> = numbers.iter().map_while(|it| *it).collect();
+    assert!((60..90).contains(&marked.len()), "{numbers:?}");
+    assert!(numbers[marked.len()..].iter().all(Option::is_none), "{numbers:?}");
+    // Both count the slots, from different ones. When the strih of this test is late, its last picture goes out again.
+    let apart = marked.iter().map(|(slot, number)| number - slot).max().unwrap();
+    let is_right = |two: &[(i64, i64)]| two[1].1 == two[1].0 + apart || two[1].1 == two[0].1;
+    assert!(marked.windows(2).all(is_right), "{numbers:?}");
+    let log = std::fs::read_to_string(log).unwrap();
+    assert!(!log.contains("no marker"), "{log}");
+}
+
+/// Somebody can put TEST into the preview while PRO is recorded, and that must not cost PRO a picture.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_comes_and_goes_and_no_picture_is_lost() {
+    let rig = Rig::new();
+    let log = rig.folder.path().join("log");
+    let _engine = Engine(rig.command().stdout(File::create(&log).unwrap()).spawn().unwrap());
+    let mut out = rig.connected("out.sock").await;
+    rig.done(json!({"name": "program", "args": {"source": "pro", "kind": "cut"}})).await;
+    rig.done(json!({"name": "recording", "args": {"on": true}})).await;
+    tokio::spawn(async move { while let Ok(Some(_)) = hear::<Message>(&mut out).await {} });
+    sleep(Duration::from_secs(3)).await;
+    let lost = || std::fs::read_to_string(&log).unwrap().matches("pictures were left out").count();
+    let before = lost();
+    // For three seconds after TEST they are still made, and the last one waits almost another one for its turn.
+    for (source, seconds) in [("test", 2), ("post", 5)] {
+        rig.done(json!({"name": "preview", "args": {"source": source}})).await;
+        sleep(Duration::from_secs(seconds)).await;
+    }
+    assert_eq!(lost(), before, "{}", std::fs::read_to_string(&log).unwrap());
 }
 
 fn listener(config: &[u8]) -> AacDecoder {

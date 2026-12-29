@@ -1,0 +1,23 @@
+# PRE and POST of streamer, which are web pages. How it is installed: docs/INSTALL.md.
+# The program lives in one folder with the files of Chromium.
+[Unit]
+Description=streamer: PRE and POST
+PartOf=streamer.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+# OPTIONS=--pre ADDRESS --post ADDRESS
+EnvironmentFile=%h/.config/streamer/pages.env
+ExecStart=%h/.local/lib/streamer/pages/streamer-pages %t/streamer/pages.sock --store %h/.local/state/streamer-pages $OPTIONS
+WatchdogSec=10
+TimeoutStopSec=5
+Restart=always
+RestartSec=1
+# After its start Chromium takes two cores for some seconds, and on strih-snv that made pictures late (23.12.2026).
+# Everything else comes before it. `Nice=` would not do that: it counts only inside of one slice, and the engine is in
+# another one.
+Slice=streamerpages.slice
+
+[Install]
+WantedBy=streamer.target

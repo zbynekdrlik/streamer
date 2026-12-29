@@ -1,23 +1,10 @@
 [build]
 target = "index.html"
 dist = "dist"
-# In place of Trunk's own loader and preload (as in vswitcher): when the code does not arrive, the page
-# says so and offers to try again. A panic in the code stays a loud error. The code is not preloaded, because
-# WebKit does not use such a preload and warns about it.
+# In place of Trunk's own loader: this one says when the program does not come or cannot start. The server gives it
+# (`wstack-page`). The code is not preloaded, because WebKit does not use such a preload and warns about it.
 pattern_script = '''
-<script type="module">
-let app;
-let code;
-try {
-    app = await import("{base}{js}");
-    code = await WebAssembly.compileStreaming(fetch("{base}{wasm}"));
-} catch (error) {
-    window.notLoaded(error);
-}
-if (code) {
-    await app.default({ module_or_path: code });
-    document.getElementById("shell").remove();
-}
-</script>
+<script type="module" src="{base}wstack-load.js" data-js="{base}{js}" data-wasm="{base}{wasm}"
+  onerror="document.getElementById('loading').hidden = true; document.getElementById('failed').hidden = false"></script>
 '''
 pattern_preload = '<link rel="modulepreload" href="{base}{js}" crossorigin="anonymous">'

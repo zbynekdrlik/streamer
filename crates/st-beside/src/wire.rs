@@ -1,4 +1,5 @@
 use std::io::{Error, ErrorKind, Result};
+use std::path::Path;
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -8,6 +9,9 @@ use tracing::{info, warn};
 
 /// Longer than any picture. More than this is no message.
 const LONGEST: usize = 16 << 20;
+
+/// Between two tries to reach the engine, or to let somebody in.
+const TURN: Duration = Duration::from_millis(100);
 
 /// Something that is said over the socket. Its first byte is its kind.
 pub trait Said: Sized {
@@ -37,9 +41,22 @@ pub(crate) async fn accept(socket: &UnixListener, who: &str) -> UnixStream {
             }
             Err(e) => {
                 warn!("{who} cannot be let in: {e}");
-                sleep(Duration::from_millis(100)).await;
+                sleep(TURN).await;
             }
         }
+    }
+}
+
+/// The engine at this socket, as soon as it is there.
+pub async fn connected(engine: &Path) -> UnixStream {
+    let mut is_told = false;
+    loop {
+        match UnixStream::connect(engine).await {
+            Ok(connection) => return connection,
+            Err(e) if !std::mem::replace(&mut is_told, true) => warn!("the engine is not there: {e}"),
+            Err(_) => {}
+        }
+        sleep(TURN).await;
     }
 }
 

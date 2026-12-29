@@ -9,4 +9,4 @@ pub mod reel;
 pub mod sound;
 mod wire;
 
-pub use wire::{Said, hear, say};
+pub use wire::{Said, connected, hear, say};

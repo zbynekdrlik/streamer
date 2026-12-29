@@ -9,17 +9,18 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use clap::Parser;
 use dlink::{Config, Place};
-use grid_source::{Arrived, Decoded, Grid, Ticks};
+use grid_source::{Grid, Ticks};
 use sd_notify::NotifyState;
+use st_beside::reel::Told;
 use st_beside::sound;
 use st_card::card_compute::Choice;
 use st_card::card_share::ShareName;
 use st_card::{Both, Encoder, Held, Offer, Shelf};
 use st_core::Setup;
 use st_desk::{Clock, Desk};
-use st_engine::{Dante, Engine, Line, Live, OnCard, Out, Pages, Strih, Timing, Way};
+use st_engine::{Dante, Engine, Keeper, Line, Live, Need, OnCard, Out, Pages, Strih, Timing, Way, hours};
 use st_picture::{Picture, Size};
-use st_send::Queue;
+use st_send::{Queue, Restreamer};
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
@@ -54,6 +55,9 @@ struct Args {
     /// The unix socket where `streamer-server` hears what goes out and the preview.
     #[arg(long)]
     sounds: PathBuf,
+    /// Where the broadcast goes: `rtmp://127.0.0.1:1234/live/KEY`, with the name of the broadcast in restreamer.
+    #[arg(long)]
+    restreamer: Restreamer,
     /// The name of this computer.
     #[arg(long = "box")]
     box_name: String,
@@ -118,20 +122,13 @@ fn main() -> anyhow::Result<()> {
     let size = Size::new(1920, 1080)?;
     let both = Both::open(&Choice::Best)?;
     let waiting = (u64::from(args.latency_ms) * u64::from(RATE)).div_ceil(1000) as usize;
-    let shelf = Shelf::new(both.card(), size, waiting + HELD)?;
     // Of their own, so that no page takes a room of the strih.
     let page_shelf = Shelf::new(both.card(), size, Pages::<Held>::HOLDS + HELD)?;
     let line =
         Line { from: args.strih, listen: args.listen, hold_ms: args.hold_ms, latency_ms: args.latency_ms };
-    let keep = move |arrived: &Arrived| {
-        let Decoded::Whole(picture) = arrived.picture else {
-            return Err("only half of it was decoded".into());
-        };
-        let size = Size::new(arrived.size.width as usize, arrived.size.height as usize);
-        let picture = size.and_then(|size| Picture::new(size, picture.y, picture.u, picture.v));
-        shelf.keep(&picture.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
-    };
-    let strih = Strih::start(line, grid, keep)?;
+    let need = Need::default();
+    let mut keeper = Keeper::new(both.card(), size, waiting + HELD, grid, args.latency_ms, need.clone())?;
+    let strih = Strih::start(line, grid, move |arrived| keeper.keep(arrived))?;
     let timing = Timing { picture_ms: args.latency_ms, sound_ms: args.sound_ms };
     let device = Config::new(args.dante_name, args.keep.join("dante.toml"))
         .rx(["Program L", "Program R"])
@@ -139,7 +136,7 @@ fn main() -> anyhow::Result<()> {
         .product("streamer", "streamer");
     let dante = Dante::start(device, Place::Iface(args.dante), timing).context("the Dante device")?;
     let pages = Pages::new(args.latency_ms);
-    let live = Live::new(strih, dante, pages.clone(), clock.now().wall_ms);
+    let live = Live::new(strih, need, dante, pages.clone(), clock.now().wall_ms);
 
     let setup = Setup {
         version: env!("CARGO_PKG_VERSION").into(),
@@ -165,11 +162,11 @@ fn main() -> anyhow::Result<()> {
     }));
     drop(inside);
 
-    // Nobody is at the other end yet: the connection comes with the next version of restreamer (#4).
-    let air = way().0;
+    let (air, (air_wanted, air_tell)) = way();
     let (reel, (reel_wanted, reel_tell)) = way();
-    let out = Out { air, reel, sounds };
-    let reel_queue = Arc::clone(&out.reel.queue);
+    let (room, room_told) = watch::channel(None);
+    let out = Out { air, reel, room: room_told, sounds };
+    let [air_queue, reel_queue] = out.queues();
     let page = args.share.and_then(|folder| {
         let offer = ShareName::under(folder, PAGE).map_err(anyhow::Error::from);
         let offer = offer.and_then(|name| Ok(both.offer(size, &name, None)?));
@@ -180,9 +177,22 @@ fn main() -> anyhow::Result<()> {
     let mut tick = ticks.wait();
     let mut engine = Engine::new(desk, requests, live, maker, args.sound_bits, tick.slot.0 as i64, out)?;
     let config = engine.config().to_vec();
+    let bits = args.picture_bits + args.sound_bits;
+    let sender = runtime.spawn({
+        let config = config.clone();
+        async move {
+            let tell = |run, goes_out| {
+                air_tell.send_replace(Some((run, goes_out)));
+            };
+            st_send::broadcast(&args.restreamer, &config, &air_queue, air_wanted, tell).await;
+        }
+    });
     runtime.spawn(async move {
         // The engine is gone when nobody hears it.
-        let tell = |run, file| drop(reel_tell.send(Some((run, file))));
+        let tell = |told| match told {
+            Told::File(run, file) => drop(reel_tell.send(Some((run, file)))),
+            Told::Room(left) => drop(room.send(left.map(|left| hours(left, bits)))),
+        };
         st_beside::reel::offer(reel_socket, &config, &reel_queue, reel_wanted, tell).await;
     });
     let mut systemd = Systemd::ready();
@@ -194,6 +204,10 @@ fn main() -> anyhow::Result<()> {
         if let Err(e) = engine.beat(tick, clock.now()) {
             error!("{e:#}");
             // Without the usual end: letting go of a card that hangs can take for ever. systemd starts it again.
+            std::process::exit(1);
+        }
+        if sender.is_finished() {
+            error!("nobody sends the broadcast any more");
             std::process::exit(1);
         }
         systemd.lives();

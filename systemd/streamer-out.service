@@ -1,0 +1,19 @@
+# The recording of streamer. How it is installed: docs/INSTALL.md.
+# It is a program of its own, so that a disk that stands does not hold up the broadcast.
+[Unit]
+Description=streamer: the recording
+PartOf=streamer.target
+StartLimitIntervalSec=0
+
+[Service]
+# FOLDER=/srv/_REC, and when something else than 5 GB has to stay free, OPTIONS=--keep-free-gb 20
+EnvironmentFile=%h/.config/streamer/out.env
+ExecStart=%h/.local/lib/streamer/bin/streamer-out %t/streamer/out.sock --folder ${FOLDER} $OPTIONS
+# What was taken already still gets into the file.
+TimeoutStopSec=15
+Restart=always
+RestartSec=1
+MemorySwapMax=0
+
+[Install]
+WantedBy=streamer.target

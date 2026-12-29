@@ -6,13 +6,12 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, sleep_until};
 use tracing::warn;
 
-use super::Answer;
-
 /// So long nobody has to write. `streamer-out` is there much sooner, also after a new start.
 const PATIENCE: Duration = Duration::from_secs(5);
 
 pub(super) enum News {
-    Said(Answer),
+    /// The name of the file into which this recording is written, or none when it cannot be written.
+    Said(u64, Option<String>),
     /// The one that was there ended by itself, or was let go.
     Gone,
     /// It was waited for long enough.
@@ -62,8 +61,8 @@ pub(super) async fn judge(
         let now = Instant::now();
         let file = match (news, &stand) {
             // It is about an earlier one.
-            (News::Said(answer), _) if Some(answer.run) != run => continue,
-            (News::Said(answer), _) => answer.file,
+            (News::Said(about, _), _) if Some(about) != run => continue,
+            (News::Said(_, file), _) => file,
             (News::Gone, Stand::Waits { .. } | Stand::Fails) => continue,
             (News::Gone, Stand::Written { since }) if now - *since >= PATIENCE => {
                 stand = Stand::Waits { until: now + PATIENCE };

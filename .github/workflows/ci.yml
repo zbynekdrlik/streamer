@@ -41,6 +41,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
+      # For the assembler code of SVT-JPEG-XS, which `grid-source` builds.
+      - name: nasm
+        run: sudo apt-get update -q && sudo apt-get install -y -q nasm
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
@@ -62,6 +65,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: llvm-tools-preview
+      # For the assembler code of SVT-JPEG-XS, which `grid-source` builds.
+      - name: nasm
+        run: sudo apt-get update -q && sudo apt-get install -y -q nasm
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
@@ -93,6 +99,9 @@ jobs:
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
+      # For the assembler code of SVT-JPEG-XS, which `grid-source` builds.
+      - name: nasm
+        run: sudo apt-get update -q && sudo apt-get install -y -q nasm
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:

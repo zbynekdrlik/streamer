@@ -49,9 +49,8 @@ impl Size {
 #[derive(Debug, Clone, Copy)]
 pub struct Picture<'a> {
     size: Size,
-    pub(crate) planes: [&'a [u8]; 3],
-    /// Whether the colour has only every second row (4:2:0).
-    pub(crate) is_halved: bool,
+    planes: [&'a [u8]; 3],
+    is_halved: bool,
 }
 
 impl<'a> Picture<'a> {
@@ -69,6 +68,16 @@ impl<'a> Picture<'a> {
 
     pub fn size(&self) -> Size {
         self.size
+    }
+
+    /// Y, U and V.
+    pub fn planes(&self) -> [&'a [u8]; 3] {
+        self.planes
+    }
+
+    /// Whether the colour has only every second row (4:2:0).
+    pub fn is_halved(&self) -> bool {
+        self.is_halved
     }
 }
 
@@ -121,7 +130,7 @@ mod tests {
             let size = Size::new(4, height).unwrap();
             let picture = Picture::new(size, &[0; 99][..y], &[0; 99][..u], &[0; 99][..v]);
             picture
-                .map(|picture| (picture.size() == size, picture.is_halved))
+                .map(|picture| (picture.size() == size, picture.is_halved()))
                 .map_err(|e| e == Error::WrongPlanes(size))
         };
         assert_eq!(of(4, 16, 8, 8), Ok((true, false)));

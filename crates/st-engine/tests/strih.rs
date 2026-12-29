@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 use camera_box_jxs::jxs_send::{
     BppMode, JxsHandoff, JxsSender, LinkConfig, RawFrame, RawLayout, SenderOptions,
 };
+use dlink::{Config, Place};
 use grid_source::{Decoded, Grid, Slot, Ticks};
-use st_api::Signal;
-use st_engine::{Line, Strih};
+use st_api::{Signal, SourceId};
+use st_engine::{Dante, Line, Live, Sources, Strih, Timing};
 
 const WIDTH: u32 = 256;
 const HEIGHT: u32 = 64;
@@ -101,4 +102,39 @@ fn the_picture_of_a_slot_is_the_one_that_the_strih_sent_for_it() {
     };
     assert!(last.is_some());
     assert!(strih.input().repeated >= 15);
+}
+
+/// PRO and TEST are both the program of the strih, and the pages are not there yet.
+#[test]
+fn the_strih_is_seen_as_pro_and_as_test() {
+    let listen = free_port();
+    let line = Line { from: "strih-test".into(), listen, hold_ms: 20, latency_ms: 400 };
+    let keep = |arrived: &grid_source::Arrived| Ok::<_, Infallible>(arrived.stamp);
+    let strih = Strih::start(line, grid(), keep).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let config = Config::new("streamer-test", folder.path().join("dante.toml")).rx(["L", "R"]);
+    let timing = Timing { picture_ms: 400, sound_ms: 147 };
+    let dante = Dante::start(config, Place::Iface("no-such-net".into()), timing).unwrap();
+    let mut live = Live::new(strih, dante, 5);
+
+    let sender = sender(listen);
+    let mut ticks = Ticks::new(grid());
+    let (mut slots, mut seen) = (0, 0);
+    while seen < 10 {
+        let slot = ticks.wait().slot;
+        let [pre, pro, post, test] = SourceId::ALL.map(|source| live.picture(source, slot.back(DELAY)));
+        assert_eq!((pre, post), (None, None));
+        assert_eq!(pro, test);
+        (slots, seen) = (slots + 1, seen + u32::from(pro.is_some()));
+        send(&sender, slot);
+        assert!(slots < 600, "nothing comes");
+    }
+    let signals = SourceId::ALL.map(|source| live.signal(source));
+    assert_eq!(signals, [Signal::Off, Signal::Ok, Signal::Off, Signal::Ok]);
+    let inputs = live.inputs();
+    let (picture, sound) = (inputs.picture.unwrap(), inputs.sound.unwrap());
+    // Both asked, and each slot is counted once.
+    assert_eq!((inputs.since_ms, picture.shown + picture.repeated), (5, 10));
+    assert_eq!((sound.signal, sound.delay_ms), (Signal::Off, 147));
+    assert!(SourceId::ALL.iter().all(|source| live.sound(*source, Slot(1)) == [[0.0; 2]; st_sound::PICTURE]));
 }

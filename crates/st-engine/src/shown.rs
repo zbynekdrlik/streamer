@@ -1,7 +1,7 @@
 use st_api::{SourceId, State};
 
 /// Slots of the grid in a second.
-const RATE: u64 = 30;
+pub(crate) const RATE: u64 = 30;
 
 /// What goes out in one slot, as a source or as what that source has there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -2,14 +2,14 @@
 
 mod common;
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Lines};
 use std::net::SocketAddr;
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use common::{Client, get, post};
+use common::{Client, fetch, get, post};
 use serde_json::json;
 use st_api::{OnAir, Signal};
 
@@ -25,13 +25,24 @@ impl Program {
     }
 
     fn start_in(folder: &Path, options: &[&str]) -> Self {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_streamer-sim"));
-        command.current_dir(folder).args(["--listen", "127.0.0.1:0"]).args(options).env_remove("RUST_LOG");
-        let mut process = command.stdout(Stdio::piped()).spawn().unwrap();
-        let mut lines = BufReader::new(process.stdout.take().unwrap()).lines().map(Result::unwrap);
-        let address = lines.find_map(|line| line.split_once("listening at http://")?.1.parse().ok());
         // Whoever stops reading must not stop the program.
-        std::thread::spawn(move || lines.for_each(drop));
+        Self::spawn(Self::command(folder).args(options), |lines| {
+            std::thread::spawn(move || lines.for_each(drop));
+        })
+    }
+
+    fn command(folder: &Path) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_streamer-sim"));
+        command.current_dir(folder).args(["--listen", "127.0.0.1:0"]).env_remove("RUST_LOG");
+        command
+    }
+
+    /// `rest` gets what it says after that.
+    fn spawn(command: &mut Command, rest: impl FnOnce(Lines<BufReader<ChildStdout>>)) -> Self {
+        let mut process = command.stdout(Stdio::piped()).spawn().unwrap();
+        let mut lines = BufReader::new(process.stdout.take().unwrap()).lines();
+        let address = lines.find_map(|line| line.unwrap().split_once("listening at http://")?.1.parse().ok());
+        rest(lines);
         Self { process, address: address.expect("it ended before it listened") }
     }
 
@@ -84,6 +95,19 @@ async fn a_new_start_goes_on_with_the_broadcast() {
     let mut client = Client::connect(program.address).await;
     let state = client.until("live again", |s| s.broadcast.state == OnAir::Live).await;
     assert_eq!(state.program, st_api::SourceId::Pro);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_goes_on_when_nobody_takes_its_log() {
+    let mut command = Program::command(Path::new("."));
+    let mut program = Program::spawn(command.stderr(Stdio::piped()), drop);
+    drop(program.process.stderr.take());
+    // Each change of the settings is logged.
+    for fade_ms in [700, 900] {
+        let body = Some(json!({"version": 1, "fadeMs": fade_ms}));
+        assert_eq!(fetch(program.address, "PUT", "/api/config", "if-match: *\r\n", body).await.0, 200);
+    }
+    assert_eq!(get(program.address, "/api/v1/state").await["fadeMs"], 900);
 }
 
 #[tokio::test(flavor = "multi_thread")]

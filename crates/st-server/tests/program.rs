@@ -3,13 +3,15 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use st_core::Setup;
 use tokio::runtime::Runtime;
+
+type Lines = std::io::Lines<BufReader<ChildStdout>>;
 
 const SOON: Duration = Duration::from_secs(10);
 
@@ -21,14 +23,25 @@ struct Server {
 impl Server {
     /// Gives it once it listens.
     fn start(folder: &Path) -> Self {
+        // Whoever stops reading must not stop the program.
+        Self::spawn(&mut Self::command(folder), |lines| {
+            std::thread::spawn(move || lines.for_each(drop));
+        })
+    }
+
+    fn command(folder: &Path) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_streamer-server"));
         command.current_dir(folder).env_remove("RUST_LOG").stdout(Stdio::piped());
         command.args(["--listen", "127.0.0.1:0", "--link", "engine.sock", "--machine", "machine.json"]);
+        command
+    }
+
+    /// `rest` gets what it says after that.
+    fn spawn(command: &mut Command, rest: impl FnOnce(Lines)) -> Self {
         let mut process = command.spawn().unwrap();
-        let mut lines = BufReader::new(process.stdout.take().unwrap()).lines().map(Result::unwrap);
-        let address = lines.find_map(|line| line.split_once("listening at http://")?.1.parse().ok());
-        // Whoever stops reading must not stop the program.
-        std::thread::spawn(move || lines.for_each(drop));
+        let mut lines = BufReader::new(process.stdout.take().unwrap()).lines();
+        let address = lines.find_map(|line| line.unwrap().split_once("listening at http://")?.1.parse().ok());
+        rest(lines);
         Self { process, address: address.expect("it ended before it listened") }
     }
 
@@ -66,6 +79,22 @@ impl Drop for Server {
         // It may have ended already.
         let _ = self.process.kill();
         let _ = self.process.wait();
+    }
+}
+
+/// The log goes to journald, and that can end as well.
+#[test]
+fn it_goes_on_when_nobody_takes_its_log() {
+    let folder = tempfile::tempdir().unwrap();
+    let _engine = engine(folder.path());
+    let mut command = Server::command(folder.path());
+    let mut server = Server::spawn(command.stderr(Stdio::piped()), drop);
+    drop(server.process.stderr.take());
+    server.until("/api/v1/state", |status, _| status == 200);
+    for source in ["test", "post"] {
+        let cut = json!({"source": source, "kind": "cut"}).to_string();
+        let (status, answer) = server.fetch("POST", "/api/v1/program", &cut);
+        assert_eq!(status, 200, "{answer}");
     }
 }
 

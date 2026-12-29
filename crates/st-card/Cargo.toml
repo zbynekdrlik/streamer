@@ -1,0 +1,33 @@
+[package]
+name = "st-card"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+card-compute.workspace = true
+card-encode.workspace = true
+card-share.workspace = true
+st-picture.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# Needs a card that encodes, and fails without one. CI has none, so nobody runs it who does not name it.
+[[test]]
+name = "encoder"
+test = false
+
+[build-dependencies]
+naga = { version = "31", features = ["spv-out", "wgsl-in"] }
+
+# Vulkan cannot be called without `unsafe`. Every block says why it is sound.
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+undocumented_unsafe_blocks = "deny"

@@ -6,7 +6,7 @@ use st_core::{News, Now};
 use st_desk::Desk;
 use st_send::{Packet, Queue, Sound};
 use st_sound::{Aac, Frame, PICTURE, fade};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tracing::error;
 use wstack_state::Request;
 
@@ -34,6 +34,16 @@ pub trait Sources {
     fn inputs(&self) -> Inputs;
 }
 
+/// The way of the broadcast out. `st_send::broadcast` is at its other end.
+pub struct Air {
+    /// What is encoded.
+    pub queue: Arc<Queue>,
+    /// The number of the broadcast that is wanted, or none.
+    pub wanted: watch::Sender<Option<u64>>,
+    /// The number of a broadcast, and whether it goes out.
+    pub told: mpsc::UnboundedReceiver<(u64, bool)>,
+}
+
 /// Makes the picture of the broadcast and encodes it. What is encoded goes into the queue by itself.
 pub trait Maker<P> {
     /// `number` is that of the picture in the broadcast. A source without a picture is black. After an error it is of
@@ -47,7 +57,7 @@ pub struct Engine<S, M> {
     sources: S,
     maker: M,
     aac: Aac,
-    queue: Arc<Queue>,
+    air: Air,
     watcher: Watcher,
     /// The number of the first picture, and when it was made.
     first: i64,
@@ -59,7 +69,7 @@ pub struct Engine<S, M> {
 }
 
 impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
-    /// `aac` begins with the sound of the picture `first`, and what it makes goes into `queue`.
+    /// The broadcast is counted from the picture `first` on.
     pub fn new(
         desk: Desk,
         requests: mpsc::Receiver<Request<StreamerApi>>,
@@ -67,7 +77,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         maker: M,
         bits: u32,
         first: i64,
-        queue: Arc<Queue>,
+        air: Air,
     ) -> anyhow::Result<Self> {
         let aac = Aac::new(bits, first * PICTURE as i64)?;
         let watcher = Watcher::default();
@@ -77,7 +87,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
             sources,
             maker,
             aac,
-            queue,
+            air,
             watcher,
             first,
             began_ms: None,
@@ -107,7 +117,13 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         while let Ok(request) = self.requests.try_recv() {
             self.desk.serve(request, now, || self.sources.inputs());
         }
+        while let Ok((run, is_connected)) = self.air.told.try_recv() {
+            self.desk.hear(News::Connected { run, is_connected }, now);
+        }
         self.desk.step(now);
+        let broadcast = self.desk.wanted().broadcast;
+        let wanted = broadcast.on.then_some(broadcast.run);
+        self.air.wanted.send_if_modified(|last| std::mem::replace(last, wanted) != wanted);
         let shown = self.watcher.next(self.desk.state());
         self.picture(shown, tick.slot, now)?;
         self.sound(shown, tick.slot);
@@ -125,7 +141,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
             let found = pictures.iter_mut().find(|(source, _)| *source == wanted);
             found.and_then(|(_, picture)| picture.take())
         });
-        let is_key = self.queue.wants_key() || self.since_key >= KEY;
+        let is_key = self.air.queue.wants_key() || self.since_key >= KEY;
         self.since_key = if is_key { 1 } else { self.since_key + 1 };
         self.maker.make(self.first + self.passed as i64, shown, is_key)
     }
@@ -138,7 +154,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         };
         for packet in self.aac.write(&sound) {
             match packet {
-                Ok(st_sound::Packet { at, data }) => self.queue.put(Packet::Sound(Sound { at, data })),
+                Ok(st_sound::Packet { at, data }) => self.air.queue.put(Packet::Sound(Sound { at, data })),
                 Err(e) => error!("a piece of the sound is missing: {e}"),
             }
         }

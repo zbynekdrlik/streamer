@@ -1,3 +1,6 @@
 profile = "mutants"
 # What the server and the types do is tested through the simulator, over the network.
 test_workspace = true
+# Only a card that encodes can test these three, and CI has none. By hand: `cargo nextest run -p st-card --test encoder`,
+# `cargo nextest run -p st-engine --test card` and `cargo nextest run --release -p st-engine --test program`.
+exclude_globs = ["crates/st-card/src/encoder.rs", "crates/st-engine/src/card.rs", "crates/st-engine/src/main.rs"]

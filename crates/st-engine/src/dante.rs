@@ -1,0 +1,238 @@
+//! The sound of the strih over Dante.
+
+use std::ops::RangeInclusive;
+use std::sync::Arc;
+
+use anyhow::ensure;
+use dlink::tape::{Counts, Tape, Taped};
+use dlink::{Config, Place};
+use grid_source::Slot;
+use st_api::{Signal, SoundInput};
+use st_sound::{Frame, PICTURE};
+use tracing::{info, warn};
+
+use crate::shown::RATE;
+
+/// Places of the tape in a ms.
+const MS: i64 = 48;
+
+/// How long after it was heard the sound can go out, in ms. All of a slot has to be there then, and up to 12 ms pass
+/// until it is on the tape. The tape keeps ten seconds.
+const SOUND_MS: RangeInclusive<u32> = 55..=9000;
+
+/// Receives it on threads of its own, by its time.
+pub struct Dante {
+    taped: Taped,
+    pub(crate) tape: Arc<Tape>,
+    timing: Timing,
+    watch: Watch,
+}
+
+/// When the sound goes out. In ms after it was heard, and for the picture after it was captured.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timing {
+    pub picture_ms: u32,
+    pub sound_ms: u32,
+}
+
+impl Timing {
+    /// The place of the first sample that goes out with the picture of this slot.
+    pub(crate) fn begin(self, slot: Slot) -> u64 {
+        // The slots and the places are both counted from 1970.
+        let picture = slot.0 as i64 * PICTURE as i64;
+        let later = (i64::from(self.picture_ms) - i64::from(self.sound_ms)) * MS;
+        u64::try_from(picture + later).unwrap_or(0)
+    }
+}
+
+impl Dante {
+    /// The device `config` says, with two channels that it hears. It waits for its network by itself.
+    pub fn start(config: Config, place: Place, timing: Timing) -> anyhow::Result<Self> {
+        let sound_ms = timing.sound_ms;
+        ensure!(SOUND_MS.contains(&sound_ms), "{sound_ms} ms for the sound are not within {SOUND_MS:?}");
+        let tape = Arc::<Tape>::default();
+        let taped = Taped::start(config, place, Arc::clone(&tape))?;
+        Ok(Self { taped, tape, timing, watch: Watch::default() })
+    }
+
+    /// Notes whether the sound of this slot is there. To be asked once for each, when it has to be heard.
+    pub fn look(&mut self, slot: Slot) {
+        self.watch.look(self.tape.reaches(self.timing.begin(slot) + PICTURE as u64));
+    }
+
+    /// The sound for the picture of a slot, silence where nothing came.
+    pub fn sound(&self, slot: Slot) -> [Frame; PICTURE] {
+        cut(&self.tape, self.timing.begin(slot))
+    }
+
+    /// What has come until now.
+    pub fn input(&self) -> SoundInput {
+        counted(self.timing, self.taped.comes(), self.taped.counts(), &self.watch)
+    }
+}
+
+fn cut(tape: &Tape, begin: u64) -> [Frame; PICTURE] {
+    let mut sound = [[0.0; 2]; PICTURE];
+    sound.copy_from_slice(&tape.read(begin, PICTURE));
+    sound
+}
+
+/// Whether the sound is there when it has to be heard. `dlink` counts what never came; this is about its thread, which can
+/// be held up or gone.
+#[derive(Default)]
+struct Watch {
+    has_come: bool,
+    /// Slots in a row with it, and without the whole of it.
+    there: u64,
+    missing: u64,
+    /// So many slots were without it in the outage that goes on.
+    outage: Option<u64>,
+    outages: u64,
+}
+
+impl Watch {
+    fn look(&mut self, is_there: bool) {
+        if is_there {
+            (self.has_come, self.there, self.missing) = (true, self.there + 1, 0);
+            // One that comes and goes is told once.
+            if let Some(slots) = self.outage.take_if(|_| self.there >= RATE) {
+                info!("the sound of the strih is there again, {slots} pictures went without the whole of it");
+            }
+            return;
+        }
+        (self.there, self.missing) = (0, self.missing + 1);
+        match &mut self.outage {
+            Some(slots) => *slots += 1,
+            None if self.has_come => {
+                self.outage = Some(1);
+                self.outages += 1;
+                warn!("the sound of the strih is not there in time");
+            }
+            None => {}
+        }
+    }
+
+    /// Two seconds were without the whole of it, at once or in one outage that comes and goes.
+    fn is_late(&self) -> bool {
+        self.missing.max(self.outage.unwrap_or(0)) >= 2 * RATE
+    }
+}
+
+fn counted(timing: Timing, comes: bool, counts: Counts, watch: &Watch) -> SoundInput {
+    let signal = match (comes, counts.packets) {
+        (true, _) if watch.is_late() => Signal::Late,
+        (true, _) => Signal::Ok,
+        (false, 0) => Signal::Off,
+        (false, _) => Signal::Lost,
+    };
+    SoundInput {
+        signal,
+        delay_ms: timing.sound_ms,
+        packets: counts.packets,
+        lost: counts.lost,
+        gaps: counts.gaps,
+        underruns: counts.jumps + watch.outages,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TIMING: Timing = Timing { picture_ms: 893, sound_ms: 147 };
+
+    /// The picture is seen 893 ms after it was captured. What is heard then came 147 ms before that.
+    #[test]
+    fn the_sound_is_the_one_that_goes_out_with_the_picture() {
+        let slot = Slot(53_956_800_000);
+        let second = 53_956_800_000 / 30;
+        assert_eq!(TIMING.begin(slot), second * 48_000 + (893 - 147) * 48);
+        assert_eq!(TIMING.begin(Slot(slot.0 + 1)), TIMING.begin(slot) + 1600);
+        let later = Timing { picture_ms: 100, sound_ms: 364 };
+        assert_eq!(later.begin(slot), second * 48_000 - 264 * 48);
+        assert_eq!(later.begin(Slot(0)), 0, "there is nothing before 1970");
+    }
+
+    #[test]
+    fn what_did_not_come_is_silent() {
+        let tape = Tape::default();
+        let frames: Vec<Frame> = (0..2000).map(|n| [n as f32 / 2000.0, -0.5]).collect();
+        tape.write(1_000_000, &frames);
+        let whole = cut(&tape, 1_000_100);
+        assert_eq!((whole[0], whole[1599]), (frames[100], frames[1699]));
+        let end = cut(&tape, 1_001_000);
+        assert_eq!((end[999], end[1000], end[1599]), (frames[1999], [0.0; 2], [0.0; 2]));
+    }
+
+    #[test]
+    fn each_count_has_its_name() {
+        let counts = Counts { packets: 1, lost: 2, gaps: 3, jumps: 4 };
+        let watch = Watch { outages: 5, ..Watch::default() };
+        let input =
+            SoundInput { signal: Signal::Ok, delay_ms: 147, packets: 1, lost: 2, gaps: 3, underruns: 9 };
+        assert_eq!(counted(TIMING, true, counts, &watch), input);
+        assert_eq!(counted(TIMING, false, counts, &watch).signal, Signal::Lost);
+        assert_eq!(counted(TIMING, false, Counts::default(), &watch).signal, Signal::Off);
+    }
+
+    /// As with a thread that is gone: `dlink` still says that it comes.
+    #[test]
+    fn sound_that_comes_too_late_for_seconds_is_said() {
+        let mut watch = Watch::default();
+        let mut signals = Vec::new();
+        for n in 0..70 {
+            watch.look(n == 61);
+            signals.push(counted(TIMING, true, Counts::default(), &watch).signal);
+        }
+        let expected = |n| if (59..61).contains(&n) { Signal::Late } else { Signal::Ok };
+        assert_eq!(signals, (0..70).map(expected).collect::<Vec<_>>());
+        (0..60).for_each(|_| watch.look(false));
+        assert_eq!(counted(TIMING, false, Counts::default(), &watch).signal, Signal::Off, "it does not come");
+    }
+
+    /// A thread that is held up again and again.
+    #[test]
+    fn sound_with_a_hole_every_second_time_is_late() {
+        let mut watch = Watch::default();
+        let mut late = Vec::new();
+        for n in 0..240 {
+            watch.look(n >= 200 || n % 2 == 0);
+            if counted(TIMING, true, Counts::default(), &watch).signal == Signal::Late {
+                late.push(n);
+            }
+        }
+        // From the 60th hole on until there was none for a second.
+        assert_eq!(late, (119..229).collect::<Vec<_>>());
+        assert_eq!(watch.outages, 1);
+    }
+
+    #[test]
+    fn a_delay_that_the_tape_does_not_have_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = Config::new("streamer-test", folder.path().join("dante.toml")).rx(["L", "R"]);
+        let start = |sound_ms| {
+            let place = Place::Iface("no-such-net".into());
+            Dante::start(config.clone(), place, Timing { sound_ms, ..TIMING })
+                .map(drop)
+                .map_err(|e| e.to_string())
+        };
+        for right in [55, 9000] {
+            assert_eq!(start(right), Ok(()));
+        }
+        // The first ones are heard before they came, the others when they are not kept any more.
+        for wrong in [0, 20, 54, 9001, 10_100] {
+            assert!(start(wrong).is_err(), "{wrong} ms");
+        }
+    }
+
+    #[test]
+    fn it_waits_for_its_network() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = Config::new("streamer-test", folder.path().join("dante.toml")).rx(["L", "R"]);
+        let place = || Place::Iface("no-such-net".into());
+        let dante = Dante::start(config.clone(), place(), TIMING).unwrap();
+        assert_eq!(dante.input().signal, Signal::Off);
+        assert_eq!(dante.sound(Slot(53_956_800_000)), [[0.0; 2]; PICTURE]);
+        assert!(Dante::start(config.rx(["L"]), place(), TIMING).is_err(), "one channel is not enough");
+    }
+}

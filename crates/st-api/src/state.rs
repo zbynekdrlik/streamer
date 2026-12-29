@@ -73,7 +73,7 @@ pub struct Source {
 #[serde(rename_all = "lowercase")]
 pub enum Signal {
     Ok,
-    /// Pictures come, but too late for their place.
+    /// Pictures or sound come, but too late for their place.
     Late,
     /// There was a picture and it does not come any more. The last one stays.
     Lost,

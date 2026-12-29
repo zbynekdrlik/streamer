@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use st_api::{Inputs, OnAir, Outcome, Signal, SourceId, State, StreamerApi};
 use st_core::{Now, Setup};
 use st_desk::Desk;
-use st_engine::{Engine, Maker, Shown, Sources};
+use st_engine::{Air, Engine, Maker, Shown, Sources};
 use st_picture::{Picture, Plan, Program, Share, Size, cpu};
 use st_send::{Packet, Queue};
 use st_sound::{Frame, PICTURE};
@@ -22,7 +22,7 @@ use symphonia_core::codecs::audio::well_known::CODEC_ID_AAC;
 use symphonia_core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
 use symphonia_core::packet::Packet as Sent;
 use symphonia_core::units::{Duration, Timestamp};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use wstack_state::Request;
 
 /// The slot of the first picture, some time in 2026.
@@ -114,6 +114,9 @@ struct Bench {
     rig: Shared,
     requests: mpsc::Sender<Request<StreamerApi>>,
     queue: Arc<Queue>,
+    /// The broadcast that is wanted, and what is said about it.
+    wanted: watch::Receiver<Option<u64>>,
+    tell: mpsc::UnboundedSender<(u64, bool)>,
     slot: u64,
     /// Slots since the start, also those that were missed.
     passed: u64,
@@ -139,14 +142,17 @@ impl Bench {
         let encoder = Encoder::with_api_config(OpenH264API::from_source(), config).unwrap();
         let maker = Small { encoder, queue: Arc::clone(&queue) };
         let first = FIRST as i64;
-        let engine =
-            Engine::new(desk, taken, rig.clone(), maker, 320_000, first, Arc::clone(&queue)).unwrap();
+        let ((want, wanted), (tell, told)) = (watch::channel(None), mpsc::unbounded_channel());
+        let air = Air { queue: Arc::clone(&queue), wanted: want, told };
+        let engine = Engine::new(desk, taken, rig.clone(), maker, 320_000, first, air).unwrap();
         queue.open();
         Self {
             engine,
             rig,
             requests,
             queue,
+            wanted,
+            tell,
             slot: FIRST,
             passed: 0,
             late_ms: 0,
@@ -439,4 +445,25 @@ fn it_says_what_came_from_the_strih() {
         asked.await.unwrap()
     });
     assert_eq!(answer.unwrap().since_ms, 7);
+}
+
+#[test]
+fn a_broadcast_is_wanted_and_its_connection_said() {
+    let mut bench = Bench::new();
+    bench.beats(3);
+    assert!(!bench.wanted.has_changed().unwrap(), "nobody asked for one");
+    let mut answer = bench.ask("broadcast", json!({"on": true}));
+    bench.beat(0);
+    assert!(matches!(answer.try_recv().unwrap(), Outcome::Done(_)));
+    let run = bench.wanted.borrow_and_update().expect("it is wanted");
+    assert_eq!(bench.state().broadcast.state, OnAir::Connecting);
+    assert!(!bench.wanted.has_changed().unwrap(), "it is said once");
+    for (is_connected, state) in [(true, OnAir::Live), (false, OnAir::Retrying)] {
+        bench.tell.send((run, is_connected)).unwrap();
+        bench.beat(0);
+        assert_eq!(bench.state().broadcast.state, state);
+    }
+    let _answer = bench.ask("broadcast", json!({"on": false}));
+    bench.beat(0);
+    assert_eq!(*bench.wanted.borrow_and_update(), None);
 }

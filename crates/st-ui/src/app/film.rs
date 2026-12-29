@@ -69,7 +69,12 @@ pub fn Films(children: Children) -> impl IntoView {
     });
     // It has to be a good while without one: the picture takes a moment.
     let is_long = RwSignal::new(false);
-    let comes = Memo::new(move |_| !screens.is_live());
+    let is_seen = move || !document().hidden();
+    let seen = RwSignal::new(is_seen());
+    let turns = window_event_listener_untyped("visibilitychange", move |_| seen.set(is_seen()));
+    on_cleanup(move || turns.remove());
+    // A page that nobody sees lets go of it.
+    let comes = Memo::new(move |_| seen.get() && !screens.is_live());
     Effect::new(move |before: Option<Option<TimeoutHandle>>| {
         if let Some(before) = before.flatten() {
             before.clear();

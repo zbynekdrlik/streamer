@@ -1,7 +1,7 @@
 //! The screen with which a service is cut.
 
 use leptos::prelude::*;
-use st_api::{Command, OnArgs, SourceId, Switch, TakeArgs, TransitionKind};
+use st_api::{Command, OnArgs, SourceId, Switch, TransitionKind};
 use wstack_look::page::Dialog;
 
 use super::film::{Films, Picture};
@@ -30,19 +30,13 @@ fn Sources() -> impl IntoView {
     let one = move |source: SourceId| {
         let key = Memo::new(move |_| keys.get()?.into_iter().find(|key| key.source == source));
         let side = move || key.get().and_then(|key| key.side);
-        let press = move |_| {
-            let command = remote.state.with_untracked(|state| rules::pressed(state.as_deref()?, source));
-            if let Some(command) = command {
-                remote.send(command);
-            }
-        };
         view! {
             <button
                 class="source"
                 hidden=move || key.get().is_none()
                 class:in-preview=move || side() == Some(Side::Preview)
                 class:in-program=move || side() == Some(Side::Program)
-                on:click=press
+                on:click=move |_| remote.send(rules::pressed(source))
             >
                 <Picture source/>
                 <span class="foot">
@@ -68,13 +62,18 @@ fn Takes() -> impl IntoView {
     let fade = remote.show(rules::fade);
     let fade = Memo::new(move |_| fade.get().flatten());
     let lasts = remote.show(|state| words::seconds(state.fade_ms));
-    let take = move |kind| move |_| remote.send(Command::Take(TakeArgs { kind, duration_ms: None }));
-    // A page that came during the fade shows the rest of it.
+    let take = move |kind| {
+        move |_| {
+            let command = remote.state.with_untracked(|state| Some(rules::taken(state.as_deref()?, kind)));
+            if let Some(command) = command {
+                remote.send(command);
+            }
+        }
+    };
     let runs = move || {
         let fade = fade.get()?;
-        let gone = clock.0.get_untracked() - fade.began_ms as f64;
-        let gone = gone.clamp(0.0, f64::from(fade.duration_ms));
-        let time = format!("animation-duration: {}ms; animation-delay: -{gone:.0}ms", fade.duration_ms);
+        let gone = fade.gone_ms(clock.now());
+        let time = format!("animation-duration: {}ms; animation-delay: -{gone}ms", fade.duration_ms);
         Some(view! { <i class="runs" style=time></i> })
     };
     view! {
@@ -143,11 +142,13 @@ fn Line(
     keys: (&'static str, &'static str),
     press: impl Fn(leptos::ev::MouseEvent) + 'static,
 ) -> impl IntoView {
+    let remote = expect_context::<Streamer>();
     let clock = expect_context::<Clock>();
     let mood = move || row.get().map_or(Mood::Off, |row| row.mood).class();
     let is_on = move || row.get().is_some_and(|row| row.is_on);
     let time = move || {
-        let since = row.get()?.since_ms?;
+        // Nobody knows whether it still runs.
+        let since = row.get()?.since_ms.filter(|_| !remote.is_away.get())?;
         Some(words::length(clock.ms().saturating_sub(since)))
     };
     view! {

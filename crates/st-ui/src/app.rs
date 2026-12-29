@@ -43,16 +43,19 @@ pub fn App() -> impl IntoView {
     });
 
     let state = remote.show(|_| ());
-    let is_live = remote.show(|state| state.broadcast.on);
+    let broadcast = remote.show(|state| state.broadcast.on);
     let on_air = remote.show(rules::on_air);
+    // Without a connection nobody knows whether it is so.
+    let is_live = move || !remote.is_away.get() && broadcast.get() == Some(true);
+    let on_air = move || on_air.get().filter(|_| !remote.is_away.get());
     let box_name = remote.show(|state| state.box_name.clone());
     let version = move || remote.server.get().map(|it| format!("v{}", it.version));
     view! {
-        <div class="app" class:is-live=move || is_live.get() == Some(true) class:away=remote.is_away>
+        <div class="app" class:is-live=is_live class:away=remote.is_away>
             <header class="bar">
                 <b class="app-name">"streamer"</b>
                 <News/>
-                {move || on_air.get().map(|(words, mood)| view! {
+                {move || on_air().map(|(words, mood)| view! {
                     <span class="on-air" data-mood=format!("{mood:?}")>{words}</span>
                 })}
                 <span class="box">{box_name}</span>
@@ -104,6 +107,11 @@ impl Clock {
         let clock = RwSignal::new(now());
         set_interval(move || clock.set(now()), Duration::from_millis(250));
         Self(clock)
+    }
+
+    /// The same for somebody who does not follow it.
+    fn now(self) -> u64 {
+        self.0.get_untracked() as u64
     }
 
     /// In ms since 1970.

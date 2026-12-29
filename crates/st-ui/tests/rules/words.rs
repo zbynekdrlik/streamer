@@ -11,7 +11,10 @@ fn a_refusal_says_what_to_do() {
     assert_eq!(of(ErrorCode::TransitionActive), "Prelínačka ešte ide. Strih ju ukončí hneď.");
     assert_eq!(of(ErrorCode::InService), "Teraz sa vysiela, TEST sa nedá použiť.");
     assert_eq!(of(ErrorCode::PeopleOnly), "Táto stránka nesmie meniť program.");
-    assert_eq!(of(ErrorCode::Unavailable), "streamer neodpovedá. Skús to ešte raz.");
+    assert_eq!(
+        of(ErrorCode::Unavailable),
+        "streamer neodpovedal. Pozri, čo je v programe, a až potom to skús znova."
+    );
     assert_eq!(of(ErrorCode::Unknown), "Nedá sa to urobiť: in English");
     assert_eq!(notice(Notice::Warned(&Warning::NoSignal)), "Do programu išlo niečo bez obrazu");
     assert!(notice(Notice::Warned(&Warning::Unknown)).contains("nepozná"));

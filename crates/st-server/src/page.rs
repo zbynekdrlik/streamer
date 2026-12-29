@@ -139,4 +139,13 @@ mod tests {
         assert_eq!(ask(None, "POST", "/").await.0, StatusCode::NOT_FOUND);
         assert_eq!(ask(None, "GET", "/index.html").await.0, StatusCode::NOT_FOUND);
     }
+
+    /// With and without a page in this program.
+    #[tokio::test]
+    async fn an_unknown_address_is_refused_as_the_rest_of_the_api_does_it() {
+        let ask = Request::builder().uri("/api/nothing").body(Body::empty()).unwrap();
+        let answer = routes().oneshot(ask).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::NOT_FOUND);
+        assert_eq!(answer.headers()[CONTENT_TYPE], "application/json");
+    }
 }

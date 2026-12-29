@@ -1,3 +1,5 @@
+import type { Locator } from '@playwright/test';
+
 import { expect, test } from '../streamer.ts';
 
 test('everything that is needed for a cut fits on the screen', async ({ page }) => {
@@ -8,13 +10,19 @@ test('everything that is needed for a cut fits on the screen', async ({ page }) 
   expect(wide).toBeLessThanOrEqual(window);
 });
 
-test('both levels move', async ({ page }) => {
+test('both levels are seen, and they fall when it is silent', async ({ page, streamer }) => {
   const [preview, program] = ['Náhľad', 'Program'].map((name) => page.getByRole('region', { name }));
+  const high = (side: Locator) =>
+    side.locator('.ws-level').first().evaluate((bar) => parseFloat(bar.style.getPropertyValue('--ws-l')));
   for (const side of [preview!, program!]) {
     await expect(side.locator('.lufs span')).toHaveText(/^−\d+,\d$/);
-    const high = () => side.locator('.ws-level').first().evaluate((bar) => parseFloat(bar.style.getPropertyValue('--ws-l')));
-    await expect.poll(high).toBeGreaterThan(20);
+    await expect.poll(() => high(side)).toBeGreaterThan(20);
   }
+  // POST is in the preview.
+  await streamer.signal('post', 'off');
+  await expect.poll(() => high(preview!)).toBeLessThan(1);
+  await expect(preview!.locator('.lufs span')).toHaveText('–');
+  expect(await high(program!)).toBeGreaterThan(20);
 });
 
 test('without a live picture the page says so', async ({ page }) => {

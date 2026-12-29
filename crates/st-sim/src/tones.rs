@@ -8,8 +8,8 @@ use st_beside::sound::Heard;
 const RATE: i64 = 48_000;
 /// Samples of a slot.
 const SLOT: i64 = 1600;
-/// How many times it swells in five seconds.
-const SWELLS: i64 = 2;
+/// It swells twice in five seconds.
+const SWELLS: (i64, i64) = (2, 5 * RATE);
 
 /// What there is to hear in this slot.
 pub(crate) fn heard(state: &State, slot: i64) -> Heard {
@@ -28,10 +28,9 @@ fn tone(source: SourceId, slot: i64) -> Vec<[f32; 2]> {
         SourceId::Post => (330, 0.2),
         SourceId::Test | SourceId::Unknown => (1000, 0.125),
     };
-    let turn = |n: i64, times: i64, seconds: i64| {
-        let period = RATE * seconds;
-        (TAU * (n * times).rem_euclid(period) as f64 / period as f64).sin()
+    let turn = |n: i64, (times, samples): (i64, i64)| {
+        (TAU * (n * times).rem_euclid(samples) as f64 / samples as f64).sin()
     };
-    let sample = |n| highest * (0.55 + 0.45 * turn(n, SWELLS, 5)) * turn(n, hertz, 1);
+    let sample = |n| highest * (0.55 + 0.45 * turn(n, SWELLS)) * turn(n, (hertz, RATE));
     (slot * SLOT..(slot + 1) * SLOT).map(|n| [sample(n) as f32, 0.7 * sample(n) as f32]).collect()
 }

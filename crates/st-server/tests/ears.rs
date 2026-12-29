@@ -115,3 +115,17 @@ async fn the_engine_comes_and_goes_and_is_asked_only_while_somebody_listens() {
     let mut later = open(address, "levels").await;
     until(&mut later, "levels for a later one", |it| says(it, "peakDb")).await;
 }
+
+#[tokio::test]
+async fn whoever_listens_to_one_of_them_only_gets_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let socket = folder.path().join("sounds.sock");
+    let address = server(&socket).await;
+    let _engine = Engine::start(&socket);
+    for path in ["listen/preview", "listen/program"] {
+        let mut listens = open(address, path).await;
+        for _ in 0..20 {
+            until(&mut listens, path, |it| matches!(it, Message::Binary(_))).await;
+        }
+    }
+}

@@ -1,4 +1,4 @@
-import type { Locator } from '@playwright/test';
+import type { Locator, Page, WebSocketRoute } from '@playwright/test';
 
 import { expect, test } from '../streamer.ts';
 
@@ -50,14 +50,73 @@ test('each part is in its place, and only while somebody watches', async ({ page
   again.close();
 });
 
+/** What wstack's player counts. */
+const played = (page: Page): Promise<number> => page.evaluate('window.__listen().played');
+
 test('the browser sounds with one of the two', async ({ page, press }) => {
   const key = (name: string) => page.getByRole('button', { name: `Počúvať: ${name}` });
   await press(key('Program'));
   await expect(key('Program')).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => played(page)).toBeGreaterThan(20);
   await press(key('Náhľad'));
   await expect(key('Náhľad')).toHaveAttribute('aria-pressed', 'true');
   await expect(key('Program')).toHaveAttribute('aria-pressed', 'false');
+  const before = await played(page);
+  await expect.poll(() => played(page)).toBeGreaterThan(before + 20);
   await press(key('Náhľad'));
   await expect(key('Náhľad')).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('.ws-message')).not.toHaveClass(/ws-seen/);
+});
+
+test('that listening broke off is said once, however often it is tried again', async ({ page, press }) => {
+  const message = page.locator('.ws-message');
+  let isCut = false;
+  const open = new Set<WebSocketRoute>();
+  await page.routeWebSocket(/\/listen\/program$/, (socket) => {
+    if (isCut) return void socket.close();
+    socket.connectToServer();
+    open.add(socket);
+  });
+  await press(page.getByRole('button', { name: 'Počúvať: Program' }));
+  await expect.poll(() => played(page)).toBeGreaterThan(20);
+  isCut = true;
+  for (const socket of open) await socket.close();
+  await expect(message).toContainText('Počúvanie vypadlo');
+  const said = await page.evaluate(async () => {
+    const message = document.querySelector('.ws-message')!;
+    let times = 0;
+    new MutationObserver(() => (times += 1)).observe(message, { childList: true, characterData: true, subtree: true });
+    await new Promise((done) => setTimeout(done, 3500));
+    return times;
+  });
+  // At most that it is taken away.
+  expect(said).toBeLessThanOrEqual(2);
+});
+
+test('a page that was hidden does not say at once that the picture takes long', async ({ page, streamer }) => {
+  const card = await streamer.card();
+  const program = page.getByRole('region', { name: 'Program' });
+  await expect(program.locator('canvas')).toBeVisible();
+  const turn = (state: string) =>
+    page.evaluate((state) => {
+      Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+      Object.defineProperty(document, 'hidden', { value: state === 'hidden', configurable: true });
+      document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    }, state);
+  await turn('hidden');
+  await expect.poll(() => card.takers, { timeout: 15_000 }).toBe(0);
+  await page.waitForTimeout(7000);
+  const said = page.evaluate(async () => {
+    const all = new Set<string>();
+    const end = performance.now() + 1500;
+    while (performance.now() < end) {
+      for (const it of document.querySelectorAll('.gone')) all.add(it.textContent!);
+      await new Promise(requestAnimationFrame);
+    }
+    return [...all];
+  });
+  await turn('visible');
+  expect(await said).toEqual([]);
+  await expect(program.locator('canvas')).toBeVisible();
+  card.close();
 });

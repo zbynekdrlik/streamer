@@ -14,7 +14,10 @@ pub fn notice(notice: Notice<'_, StreamerApi>) -> String {
             ErrorCode::TransitionActive => "Prelínačka ešte ide. Strih ju ukončí hneď.",
             ErrorCode::InService => "Teraz sa vysiela, TEST sa nedá použiť.",
             ErrorCode::PeopleOnly => "Táto stránka nesmie meniť program.",
-            ErrorCode::Unavailable => "streamer neodpovedá. Skús to ešte raz.",
+            // It may have been done all the same.
+            ErrorCode::Unavailable => {
+                "streamer neodpovedal. Pozri, čo je v programe, a až potom to skús znova."
+            }
             _ => return format!("Nedá sa to urobiť: {}", error.message),
         },
     };

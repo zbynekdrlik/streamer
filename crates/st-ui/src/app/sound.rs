@@ -16,7 +16,8 @@ use crate::words;
 /// A connection of its own, beside the one with the state.
 struct Line {
     socket: WebSocket,
-    /// The server says something at least every second.
+    /// The server says something at least every second. Only a page that is behind does not hear it, and that one
+    /// connects anew.
     most_ms: u32,
 }
 
@@ -66,7 +67,6 @@ impl Levels {
         loop {
             if let Some(mut line) = Line::open("levels") {
                 while let Some(message) = line.next().await {
-                    // An empty word says only that the server is there.
                     if let Message::Text(text) = message
                         && let Ok(levels) = serde_json::from_str(&text)
                     {
@@ -106,9 +106,10 @@ impl Hearing {
             touches.into_iter().for_each(WindowListenerHandle::remove);
             hearing.act(vec![Act::Close, Act::Silence]);
         });
+        // It is tried again and again, and told once.
+        let trouble = Memo::new(move |_| hearing.rules.with(|rules| words::unheard(rules.phase())));
         Effect::new(move |_| {
-            let trouble = hearing.rules.with(|rules| words::unheard(rules.phase()));
-            if let Some(trouble) = trouble {
+            if let Some(trouble) = trouble.get() {
                 hearing.remote.tell(trouble);
             }
         });

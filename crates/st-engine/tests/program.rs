@@ -1,6 +1,8 @@
 //! The whole program with a played strih. It needs a card that encodes H.264, and without `--release` it is too slow:
 //! `cargo nextest run --release -p st-engine --test program`.
 
+use std::f64::consts::TAU;
+use std::fs::File;
 use std::net::UdpSocket;
 use std::num::NonZeroU32;
 use std::os::unix::net::UnixDatagram;
@@ -8,7 +10,7 @@ use std::process::{Child, Command};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use camera_box_jxs::jxs_send::{BppMode, JxsSender, LinkConfig, RawFrame, RawLayout, SenderOptions};
 use grid_source::{Grid, Ticks};
@@ -16,10 +18,16 @@ use openh264::decoder::Decoder;
 use openh264::formats::YUVSource;
 use serde_json::{Value, json};
 use st_api::{Ask, Inputs, Signal, SourceId, StreamerApi};
+use st_beside::pages::{self, Page};
 use st_beside::reel::Message;
-use st_beside::{hear, pages, say};
+use st_beside::{hear, say};
 use st_card::card_share::{ShareName, ShareReader};
 use st_send::{Packet, Picture};
+use symphonia_codec_aac::AacDecoder;
+use symphonia_core::codecs::audio::well_known::CODEC_ID_AAC;
+use symphonia_core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDecoderOptions};
+use symphonia_core::packet::Packet as Sent;
+use symphonia_core::units::Timestamp;
 use tempfile::TempDir;
 use tokio::net::UnixStream;
 use tokio::time::{sleep, timeout};
@@ -121,6 +129,12 @@ impl Rig {
         let begin = timeout(SOON, hear(&mut out)).await.expect("nothing to record").unwrap().unwrap();
         (begin, next_picture(&mut out).await)
     }
+}
+
+/// Where a page looks like this from `at_ns` on.
+fn grey(page: Page, at_ns: i64, level: u8) -> pages::Message {
+    let planes = [vec![level; 1920 * 1080], vec![128; 1920 * 1080]].concat();
+    pages::Message::Picture { page, at_ns, planes }
 }
 
 /// The next picture of a recording. There is sound between them, and it can also come first.
@@ -226,9 +240,7 @@ async fn a_page_goes_out() {
     let rig = Rig::new();
     let _engine = Engine(rig.command().spawn().unwrap());
     let mut drawn = rig.connected("pages.sock").await;
-    let planes = [vec![200; 1920 * 1080], vec![128; 1920 * 1080]].concat();
-    let picture = pages::Message::Picture { page: pages::Page::Pre, at_ns: 0, planes };
-    for message in [picture, pages::Message::Lives { works: [true, false] }] {
+    for message in [grey(Page::Pre, 0, 200), pages::Message::Lives { works: [true, false] }] {
         say(&mut drawn, &message).await.unwrap();
     }
     let link = rig.link();
@@ -259,4 +271,68 @@ async fn a_page_goes_out() {
         let seen = picture.y()[1080 * picture.strides().0 + 1920];
         assert!(seen.abs_diff(200) <= 2, "{n}: {seen}");
     }
+}
+
+/// Its picture and its sound go out with the slot of their time, and a flood of them takes nothing from the strih.
+#[tokio::test]
+async fn a_page_goes_out_at_its_time() {
+    let rig = Rig::new();
+    let log = rig.folder.path().join("log");
+    let engine = rig.command().stdout(File::create(&log).unwrap()).spawn().unwrap();
+    let _engine = Engine(engine);
+    let mut drawn = rig.connected("pages.sock").await;
+    let now = || UNIX_EPOCH.elapsed().unwrap().as_nanos() as i64;
+    say(&mut drawn, &pages::Message::Lives { works: [true; 2] }).await.unwrap();
+    for n in 0..60 {
+        for page in [Page::Pre, Page::Post] {
+            say(&mut drawn, &grey(page, now() + n, 50)).await.unwrap();
+        }
+    }
+    rig.done(json!({"name": "program", "args": {"source": "pre", "kind": "cut"}})).await;
+    rig.done(json!({"name": "recording", "args": {"on": true}})).await;
+    let mut out = rig.connected("out.sock").await;
+    let begin = timeout(SOON, hear(&mut out)).await.unwrap().unwrap();
+    let Some(Message::Begin { config, .. }) = begin else { panic!("{begin:?}") };
+
+    // The begin of a slot, so that it is clear which one is the nearest.
+    let slot = now() / 1_000_000 * 3 / 100 + 15;
+    let at_ns = slot * 100_000_000 / 3;
+    let tone = (0..24_000).map(|n| [(0.5 * (TAU * f64::from(n) / 48.0).sin()) as f32; 2]);
+    let sound = pages::Message::Sound { page: Page::Pre, at_ns, frames: tone.collect() };
+    for message in [grey(Page::Pre, at_ns, 200), sound] {
+        say(&mut drawn, &message).await.unwrap();
+    }
+    // The picture of a slot is made 600 ms after it, and the page goes out 100 ms after its time.
+    let expected = slot - 15;
+
+    let (mut decoder, mut bright) = (Decoder::new().unwrap(), None);
+    let (mut listener, mut loud) = (listener(&config), None);
+    while bright.is_none() || loud.is_none() {
+        match timeout(SOON, hear(&mut out)).await.expect("nothing comes").unwrap() {
+            Some(Message::Packet(Packet::Picture(picture))) => {
+                let seen = decoder.decode(&picture.data).unwrap().expect("a picture for each packet").y()[0];
+                assert!(seen.abs_diff(50) <= 2 || seen.abs_diff(200) <= 2, "{seen}");
+                bright = bright.or((seen > 100).then_some(picture.slot));
+            }
+            Some(Message::Packet(Packet::Sound(sound))) => {
+                let sent = Sent::new(0, Timestamp::ZERO, symphonia_core::units::Duration::ZERO, sound.data);
+                let mut samples = Vec::<f32>::new();
+                listener.decode(&sent).unwrap().copy_to_vec_interleaved(&mut samples);
+                let first = samples.iter().step_by(2).position(|sample| sample.abs() > 0.25);
+                loud = loud.or(first.map(|first| sound.at + first as i64));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(bright, Some(expected));
+    let late = loud.unwrap() - expected * 1600;
+    assert!((-240..240).contains(&late), "the tone comes {late} samples after the picture");
+    let log = std::fs::read_to_string(log).unwrap();
+    assert!(!log.contains("cannot be"), "{log}");
+}
+
+fn listener(config: &[u8]) -> AacDecoder {
+    let mut how = AudioCodecParameters::new();
+    how.for_codec(CODEC_ID_AAC).with_extra_data(config.into());
+    AacDecoder::try_new(&how, &AudioDecoderOptions::default()).unwrap()
 }

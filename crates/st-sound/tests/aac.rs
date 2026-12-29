@@ -25,7 +25,7 @@ fn sweep(samples: usize) -> Vec<Frame> {
 
 fn encode(sound: &[Frame], piece: usize) -> (Aac, Vec<Packet>) {
     let mut aac = Aac::new(BITS, START).unwrap();
-    let packets = sound.chunks(piece).flat_map(|piece| aac.write(piece).unwrap()).collect();
+    let packets = sound.chunks(piece).flat_map(|piece| aac.write(piece)).map(Result::unwrap).collect();
     (aac, packets)
 }
 
@@ -46,8 +46,8 @@ fn decode(config: &[u8], packets: &[Packet]) -> Vec<(i64, Vec<Frame>)> {
 /// How far the sound is above its difference from what went in, in dB, when it is `shift` samples off.
 fn clear(sound: &[Frame], heard: &[(i64, Vec<Frame>)], shift: i64) -> f64 {
     let (mut signal, mut noise) = (0.0, 0.0);
-    // The first two packets have only silence or half of the sound.
-    for (at, frames) in &heard[2..] {
+    // The first packet has what was before the start.
+    for (at, frames) in &heard[1..] {
         for (n, frame) in frames.iter().enumerate() {
             let Some(was) = sound.get((at - START + n as i64 + shift) as usize) else { continue };
             for side in 0..2 {

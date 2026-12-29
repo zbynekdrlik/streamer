@@ -17,3 +17,6 @@ pub const RATE: u32 = 48_000;
 
 /// Samples for one picture, of which there are 30 in a second.
 pub const PICTURE: usize = RATE as usize / 30;
+
+/// The place of a sample says to which picture it belongs, also to those who count in their own numbers.
+const _: () = assert!(PICTURE == 1600);

@@ -23,10 +23,7 @@ pub struct Packet {
 pub struct Aac {
     encoder: StreamEncoder,
     config: Vec<u8>,
-    /// Left and right in turns, less than a packet.
-    waits: Vec<f64>,
-    /// Where the first sample of the next packet belongs.
-    next: i64,
+    cutter: Cutter,
 }
 
 impl Aac {
@@ -37,7 +34,7 @@ impl Aac {
         // A decoder gives out each packet's sound with the next one. So the first packet has what was before the start,
         // which is silence.
         let next = start - encoder.priming_samples() as i64;
-        Ok(Self { encoder, config, waits: Vec::with_capacity(2 * LENGTH), next })
+        Ok(Self { encoder, config, cutter: Cutter { waits: Vec::with_capacity(2 * LENGTH), next } })
     }
 
     /// What a decoder has to know before the first packet (AudioSpecificConfig).
@@ -45,20 +42,38 @@ impl Aac {
         &self.config
     }
 
-    /// Takes what comes next, and gives the packets that are full.
-    pub fn write(&mut self, frames: &[Frame]) -> Result<Vec<Packet>, Error> {
+    /// Takes what comes next, all of it, and gives the packets that are full. One that could not be encoded is only a
+    /// hole: those after it are in their places.
+    pub fn write(&mut self, frames: &[Frame]) -> Vec<Result<Packet, Error>> {
+        self.cutter.write(frames, |samples| Ok(self.encoder.encode_access_unit_f64(samples)?))
+    }
+}
+
+/// Cuts the sound into pieces for the encoder and knows their places.
+struct Cutter {
+    /// Left and right in turns, less than a packet.
+    waits: Vec<f64>,
+    /// Where the first sample of the next packet belongs.
+    next: i64,
+}
+
+impl Cutter {
+    fn write(
+        &mut self,
+        frames: &[Frame],
+        mut encode: impl FnMut(&[f64]) -> Result<Vec<u8>, Error>,
+    ) -> Vec<Result<Packet, Error>> {
         let mut packets = Vec::new();
         for frame in frames {
             self.waits.extend(frame.map(clean));
             if self.waits.len() == 2 * LENGTH {
                 let at = self.next;
+                packets.push(encode(&self.waits).map(|data| Packet { at, data }));
                 self.next += LENGTH as i64;
-                let data = self.encoder.encode_access_unit_f64(&self.waits);
                 self.waits.clear();
-                packets.push(Packet { at, data: data? });
             }
         }
-        Ok(packets)
+        packets
     }
 }
 
@@ -75,5 +90,28 @@ mod tests {
     fn what_is_too_loud_is_cut() {
         let samples = [0.0, -0.25, 1.5, -7.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN];
         assert_eq!(samples.map(clean), [0.0, -0.25, 1.0, -1.0, 1.0, -1.0, 0.0]);
+    }
+
+    #[test]
+    fn a_packet_that_fails_is_only_a_hole() {
+        let mut cutter = Cutter { waits: Vec::new(), next: -1024 };
+        let mut n = 0;
+        let sound: Vec<Frame> = (0..5000).map(|n| [n as f32 / 5000.0, 0.0]).collect();
+        let mut packets = Vec::new();
+        for piece in sound.chunks(2500) {
+            packets.extend(cutter.write(piece, |samples| {
+                n += 1;
+                match n {
+                    2 => Err(oxideav_aac::Error::NotImplemented.into()),
+                    // The number of its first sample.
+                    _ => Ok(((samples[0] * 5000.0).round() as u16).to_be_bytes().into()),
+                }
+            }));
+        }
+        let packets: Vec<_> =
+            packets.into_iter().map(|packet| packet.ok().map(|it| (it.at, it.data))).collect();
+        let good = |n: u16| Some((i64::from(n) - 1024, n.to_be_bytes().to_vec()));
+        assert_eq!(packets, [good(0), None, good(2048), good(3072)]);
+        assert_eq!((cutter.waits.len(), cutter.next), (2 * (5000 - 4096), 3072));
     }
 }

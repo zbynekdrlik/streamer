@@ -1,19 +1,18 @@
+use std::array;
+
 use crate::Frame;
 
 /// The sound of one picture of a fade, of which `passed` pictures out of `all` are over. The first source goes and the
 /// second comes in a straight line, as in OBS, and the line goes on from one picture to the next. A fade that is over
 /// has only the second one.
-pub fn fade(first: &[Frame], second: &[Frame], passed: u64, all: u64) -> Vec<Frame> {
+pub fn fade<const N: usize>(first: &[Frame; N], second: &[Frame; N], passed: u64, all: u64) -> [Frame; N] {
     if passed >= all {
-        return second.to_vec();
+        return *second;
     }
-    let samples = first.len() as f64;
-    let both = first.iter().zip(second).enumerate();
-    both.map(|(n, (first, second))| {
-        let share = ((passed as f64 + n as f64 / samples) / all as f64) as f32;
-        std::array::from_fn(|side| first[side] * (1.0 - share) + second[side] * share)
+    array::from_fn(|n| {
+        let share = ((passed as f64 + n as f64 / N as f64) / all as f64) as f32;
+        array::from_fn(|side| first[n][side] * (1.0 - share) + second[n][side] * share)
     })
-    .collect()
 }
 
 #[cfg(test)]

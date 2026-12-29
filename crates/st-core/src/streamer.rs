@@ -25,21 +25,27 @@ pub struct Setup {
 
 /// What is wanted now. Kept on the disk, so that after a restart in the middle of a service all goes on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
 pub struct Wanted {
     pub program: SourceId,
     pub preview: SourceId,
+    #[serde(default)]
     pub broadcast: WantedBroadcast,
+    #[serde(default)]
     pub recording: WantedRecording,
+    /// What was wanted before could not be read, and no person has done anything since. Then what is on the air is
+    /// not what somebody wants.
+    #[serde(default)]
+    pub is_forgotten: bool,
 }
 
 impl Default for Wanted {
     fn default() -> Self {
         Self {
             program: SourceId::Pre,
-            preview: SourceId::Pro,
+            preview: SourceId::Post,
             broadcast: WantedBroadcast::default(),
             recording: WantedRecording::default(),
+            is_forgotten: false,
         }
     }
 }
@@ -59,8 +65,6 @@ pub enum News {
         run: u64,
         file: Option<String>,
     },
-    /// What was wanted before the start could not be read.
-    Forgotten,
     /// Whether what is wanted gets to the disk.
     Kept(bool),
 }
@@ -82,7 +86,6 @@ pub struct Streamer {
     air: Air,
     tape: Tape,
     signals: BTreeMap<SourceId, Signal>,
-    /// Until a person does something: then what is on the air is what somebody wants.
     is_forgotten: bool,
     is_kept: bool,
     /// As the clients know it.
@@ -93,6 +96,8 @@ impl Streamer {
     /// Goes on with what was wanted. What cannot be is replaced by what a new streamer begins with.
     pub fn new(mut setup: Setup, wanted: Wanted, now: Now) -> Self {
         setup.fade_ms = setup.fade_ms.min(MAX_FADE_MS);
+        // A client that does not say its name is not a person.
+        setup.people.retain(|name| !name.trim().is_empty());
         let usual = Wanted::default();
         let is_known = |source| SourceId::ALL.contains(&source);
         let is_whole =
@@ -107,9 +112,10 @@ impl Streamer {
         tape.step(now);
         let signals = SourceId::ALL.map(|source| (source, Signal::Off)).into();
         let mut state = show(&setup, &switch, &air, &tape, &signals);
-        state.alerts = alerts(&state, Faults { is_down: air.is_down(), ..Faults::default() });
+        let is_forgotten = wanted.is_forgotten || !is_whole;
+        state.alerts = alerts(&state, Faults { is_forgotten, ..Faults::default() });
         state.at_ms = now.wall_ms;
-        Self { setup, now, switch, air, tape, signals, is_forgotten: false, is_kept: true, state }
+        Self { setup, now, switch, air, tape, signals, is_forgotten, is_kept: true, state }
     }
 
     pub fn state(&self) -> &State {
@@ -122,6 +128,7 @@ impl Streamer {
             preview: self.switch.preview,
             broadcast: self.air.wanted.clone(),
             recording: self.tape.wanted.clone(),
+            is_forgotten: self.is_forgotten,
         }
     }
 
@@ -140,7 +147,6 @@ impl Streamer {
             }
             News::Connected { run, is_connected } => self.air.set_connected(run, is_connected),
             News::Recorded { run, file } => self.tape.set_file(run, file),
-            News::Forgotten => self.is_forgotten = true,
             News::Kept(is_kept) => self.is_kept = is_kept,
         }
         self.commit()

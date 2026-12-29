@@ -67,8 +67,7 @@ fn a_new_streamer_has_heard_of_no_picture() {
 /// The file of what was wanted is damaged. PRE is on the air then, and nobody has asked for it.
 #[test]
 fn a_streamer_that_forgot_says_so_until_a_person_does_something() {
-    let mut bench = Bench::new();
-    bench.hear(News::Forgotten);
+    let mut bench = Bench::with(Wanted { is_forgotten: true, ..Wanted::default() });
     let forgotten = [(AlertCode::Forgotten, None)];
     assert_eq!(alerts(&bench), forgotten);
     bench.ask(TOOL, &preview(Test)).unwrap();

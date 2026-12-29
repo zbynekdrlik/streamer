@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread::sleep;
@@ -88,10 +89,34 @@ fn the_same_again_does_not_go_to_the_disk() {
 fn a_damaged_file_is_put_aside() {
     let (_folder, path) = folder();
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(&path, "{\"program\": \"pr").unwrap();
-    assert_eq!(read(&path), Remembered::Lost);
-    assert_eq!(fs::read(path.with_extension("damaged")).unwrap(), b"{\"program\": \"pr");
-    assert_eq!(read(&path), Remembered::Nothing);
+    // Of two damaged ones the newer is kept.
+    for text in ["{\"program\": \"pr", "another"] {
+        fs::write(&path, text).unwrap();
+        // Until something else is written it stays lost, also over another start.
+        for _ in 0..2 {
+            assert_eq!(read(&path), Remembered::Lost);
+            assert_eq!(fs::read_to_string(path.with_extension("damaged")).unwrap(), text);
+        }
+        Memory::open(path.clone()).unwrap().0.keep(service(1), at(0));
+        assert_eq!(read(&path), Remembered::Wanted(service(1)));
+        assert_eq!(fs::read_to_string(path.with_extension("damaged")).unwrap(), text);
+    }
+}
+
+/// What is in it may be good, so a new one does not take its place without a trace.
+#[test]
+fn a_file_that_may_not_be_read_is_put_aside_too() {
+    let (_folder, path) = folder();
+    Memory::open(path.clone()).unwrap().0.keep(service(1), at(0));
+    fs::set_permissions(&path, Permissions::from_mode(0o000)).unwrap();
+    let (mut memory, remembered) = Memory::open(path.clone()).unwrap();
+    assert_eq!(remembered, Remembered::Lost);
+    memory.keep(service(2), at(0));
+    drop(memory);
+    assert_eq!(read(&path), Remembered::Wanted(service(2)));
+    let aside = path.with_extension("damaged");
+    fs::set_permissions(&aside, Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(read(&aside), Remembered::Wanted(service(1)));
 }
 
 #[test]
@@ -99,7 +124,9 @@ fn a_file_that_cannot_be_read_is_lost() {
     let (_folder, path) = folder();
     fs::create_dir_all(&path).unwrap();
     assert_eq!(read(&path), Remembered::Lost);
-    assert!(path.is_dir(), "it stays where it is");
+    assert!(path.with_extension("damaged").is_dir(), "a folder has only one name, so it goes away as it is");
+    Memory::open(path.clone()).unwrap().0.keep(service(1), at(0));
+    assert_eq!(read(&path), Remembered::Wanted(service(1)));
 }
 
 /// A file from another version of streamer: what it does not say is as at the first start.
@@ -107,8 +134,8 @@ fn a_file_that_cannot_be_read_is_lost() {
 fn a_file_may_say_more_or_less() {
     let (_folder, path) = folder();
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(&path, r#"{"program": "post", "music": 3}"#).unwrap();
-    let wanted = Wanted { program: SourceId::Post, ..Wanted::default() };
+    fs::write(&path, r#"{"program": "post", "preview": "pre", "music": 3}"#).unwrap();
+    let wanted = Wanted { program: SourceId::Post, preview: SourceId::Pre, ..Wanted::default() };
     assert_eq!(read(&path), Remembered::Wanted(wanted));
 }
 

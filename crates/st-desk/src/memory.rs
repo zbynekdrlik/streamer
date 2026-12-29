@@ -23,7 +23,7 @@ pub enum Remembered {
     /// No file yet: streamer starts for the first time.
     Nothing,
     Wanted(Wanted),
-    /// There is a file and it cannot be read. A damaged one is kept as `*.damaged`.
+    /// There is a file and it cannot be read. It is kept as `*.damaged`.
     Lost,
 }
 
@@ -111,22 +111,19 @@ impl Drop for Memory {
 }
 
 fn read(path: &Path) -> Remembered {
-    let text = match fs::read(path) {
-        Ok(text) => text,
+    let wanted = match fs::read(path) {
+        Ok(text) => serde_json::from_slice(&text).map_err(io::Error::from),
         Err(e) if e.kind() == ErrorKind::NotFound => {
             info!("nothing is remembered yet in {}", path.display());
             return Remembered::Nothing;
         }
-        Err(e) => {
-            error!("cannot read {}: {e}", path.display());
-            return Remembered::Lost;
-        }
+        Err(e) => Err(e),
     };
-    match serde_json::from_slice(&text) {
+    match wanted {
         Ok(wanted) => Remembered::Wanted(wanted),
         Err(e) => {
-            error!("{} is damaged: {e}", path.display());
-            if let Err(e) = fs::rename(path, path.with_extension("damaged")) {
+            error!("cannot read {}: {e}", path.display());
+            if let Err(e) = put_aside(path) {
                 error!("and it cannot be put aside: {e}");
             }
             Remembered::Lost
@@ -134,9 +131,22 @@ fn read(path: &Path) -> Remembered {
     }
 }
 
+/// Gives the file a second name. It keeps the first one until another takes its place: a start that ends before that
+/// must not look like the very first one. What the system gives no second name, such as a file of another user, goes
+/// away under the new one.
+fn put_aside(path: &Path) -> io::Result<()> {
+    let aside = path.with_extension("damaged");
+    // Mostly there is none. One that does not go away stops the next line, and that is told.
+    let _ = fs::remove_file(&aside);
+    fs::hard_link(path, &aside).or_else(|_| fs::rename(path, &aside))
+}
+
 /// Writes a new file and puts it in place of the old one, so that a power cut leaves one of the two whole.
 fn write(path: &Path, wanted: &Wanted) -> io::Result<()> {
-    let folder = path.parent().unwrap_or(Path::new("/"));
+    let folder = match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    };
     fs::create_dir_all(folder)?;
     let new = path.with_extension("new");
     let mut file = File::create(&new)?;
@@ -172,5 +182,39 @@ fn keep(path: &Path, jobs: &Receiver<Job>, disk: &OnDisk) {
                 Err(RecvTimeoutError::Disconnected) => is_end = true,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+    use std::time::Instant;
+
+    use st_core::WantedBroadcast;
+
+    use super::*;
+
+    /// Nobody asked how it goes between the first one, which got there, and the second.
+    #[test]
+    fn a_slow_disk_that_goes_on_is_not_stuck() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("wanted.json");
+        let wanted =
+            |run| Wanted { broadcast: WantedBroadcast { run, ..Default::default() }, ..Wanted::default() };
+        let at = |run_ms| Now { wall_ms: 0, run_ms };
+        let (mut memory, _) = Memory::open(path.clone()).unwrap();
+        memory.keep(wanted(1), at(0));
+        let began = Instant::now();
+        while memory.disk.number.load(Ordering::Relaxed) != 1 {
+            assert!(began.elapsed() < Duration::from_secs(10), "it is not written");
+            thread::sleep(Duration::from_millis(1));
+        }
+        // Opening the pipe waits until somebody reads it.
+        let pipe = path.with_extension("new");
+        assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        memory.keep(wanted(2), at(4_000));
+        assert!(!memory.is_behind(at(5_000)), "the second waits for one second");
+        assert!(!memory.is_behind(at(9_999)));
+        assert!(memory.is_behind(at(10_000)));
     }
 }

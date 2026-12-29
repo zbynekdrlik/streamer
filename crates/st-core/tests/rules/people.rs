@@ -3,9 +3,9 @@
 
 use st_api::SourceId::{Post, Pre, Pro, Test};
 use st_api::{Command, ErrorCode, OnArgs, Switch, TransitionKind};
-use st_core::Refused;
+use st_core::{Refused, Setup, Streamer, Wanted};
 
-use crate::{Bench, DECK, PAGE, TOOL, broadcast, cut_to, fade_to, preview, record, take};
+use crate::{Bench, DECK, PAGE, TOOL, broadcast, cut_to, fade_to, preview, record, setup, take};
 
 #[test]
 fn no_tool_selects_pro() {
@@ -179,4 +179,16 @@ fn a_service_after_a_test_has_no_way_back_to_it() {
     bench.deck(&cut_to(Test)).deck(&broadcast(true)).deck(&preview(Test)).deck(&cut_to(Pre));
     assert_eq!(bench.both(), (Pre, Test));
     assert_eq!(bench.ask(DECK, &take(TransitionKind::Cut)), Err(Refused::InService(Pre)));
+}
+
+/// `companion,` in the settings is a slip, and must not make everybody without a name a person.
+#[test]
+fn an_empty_name_in_the_settings_is_nobody() {
+    let people = ["", " ", DECK].map(String::from).into();
+    let now = Bench::new().now;
+    let mut streamer = Streamer::new(Setup { people, ..setup() }, Wanted::default(), now);
+    for nobody in ["", " "] {
+        assert_eq!(streamer.apply(&preview(Pro), nobody, now), Err(Refused::PeopleOnly), "{nobody:?}");
+    }
+    assert!(streamer.apply(&preview(Pro), DECK, now).is_ok());
 }

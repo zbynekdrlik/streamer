@@ -25,7 +25,7 @@ pub(crate) struct Bench {
 
 impl Bench {
     pub(crate) fn new() -> Self {
-        Self::with(Wanted::default())
+        Self::with(Wanted { preview: SourceId::Pro, ..Wanted::default() })
     }
 
     pub(crate) fn with(wanted: Wanted) -> Self {

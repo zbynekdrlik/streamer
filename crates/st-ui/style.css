@@ -11,7 +11,7 @@ h2, p { margin: 0; }
 [hidden] { display: none !important; }
 #loading, #failed, .wait { padding: 24px 16px; color: var(--muted); }
 #failed p { margin-bottom: 14px; }
-.app { min-height: 100%; display: grid; grid-template-rows: 52px minmax(0, 1fr); }
+.app { min-height: 100%; display: grid; grid-template: 52px minmax(0, 1fr) / minmax(0, 1fr); }
 
 /* The bar. */
 .bar { display: flex; align-items: center; gap: 20px; padding: 0 16px; background: var(--bar); }
@@ -34,7 +34,7 @@ h2, p { margin: 0; }
 /* The two pictures. */
 .cut { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 8px; align-content: start; padding: 10px 16px 16px; }
 /* Both and what is under them fit into the window. */
-@media (min-width: 761px), (orientation: landscape) { .cut { width: 100%; max-width: max(760px, calc((100vh - 290px) / 9 * 32)); margin: 0 auto; } }
+@media (min-width: 761px), (orientation: landscape) { .cut { width: 100%; max-width: max(760px, calc((100dvh - 290px) / 9 * 32)); margin: 0 auto; } }
 .film { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 6px; background: #000; container-type: inline-size; isolation: isolate; }
 .film::after { content: ""; position: absolute; z-index: 5; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 3px var(--mark); pointer-events: none; }
 .film canvas, .small canvas { display: block; width: 100%; height: 100%; visibility: hidden; }
@@ -121,8 +121,15 @@ h2, p { margin: 0; }
   .alert span { overflow: visible; white-space: normal; }
   .all-well { height: 38px; }
 }
-/* A phone held sideways. */
-@media (max-height: 380px) { .small { display: none; } }
+/* A phone held sideways, and a window as low. */
+@media (max-height: 390px) and (orientation: landscape) {
+  .small { display: none; }
+  .cut { max-width: max(580px, calc((100dvh - 150px) / 9 * 32)); }
+}
+@media (max-width: 620px) {
+  .line { gap: 6px; }
+  .line b { width: auto; }
+}
 /* A phone: the program first, big keys, and nothing that only repeats. */
 @media (max-width: 760px) and (orientation: portrait) {
   body { font-size: 15px; }

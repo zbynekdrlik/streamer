@@ -1,10 +1,11 @@
 //! The connection to restreamer, with one that does what the test wants. The time is tokio's own and costs none.
 
 use std::future::pending;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use st_send::{Connection, Kind, Packet, Picture, Queue, Tag, Target, broadcast};
+use st_send::{Connection, Kind, Packet, Picture, Queue, Sound, Tag, Target, broadcast};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
@@ -100,6 +101,8 @@ struct Rig {
     wanted: watch::Sender<Option<u64>>,
     told: Arc<Mutex<Vec<(u64, u64, bool)>>>,
     queue: Arc<Queue>,
+    /// There are no pictures any more, only sound.
+    is_blind: Arc<AtomicBool>,
     task: JoinHandle<()>,
     encoder: JoinHandle<()>,
 }
@@ -119,19 +122,24 @@ impl Rig {
                 broadcast(&restreamer, &[0x11, 0x90], &queue, wants, tell).await;
             }
         });
+        let is_blind = Arc::<AtomicBool>::default();
         let encoder = tokio::spawn({
-            let queue = Arc::clone(&queue);
+            let (queue, is_blind) = (Arc::clone(&queue), Arc::clone(&is_blind));
             async move {
                 for slot in 1000..100_000 {
                     let is_key = queue.wants_key() || slot % 60 == 0;
                     let sets = [0, 0, 1, 0x67, 77, 0, 30, 0, 0, 1, 0x68, 0xee].as_slice();
                     let data = [if is_key { sets } else { &[] }, &[0, 0, 1, 0x65, 1]].concat();
-                    queue.put(Packet::Picture(Picture { slot, is_key, data }));
+                    queue.put(if is_blind.load(Ordering::Relaxed) {
+                        Packet::Sound(Sound { at: slot * 1600, data: vec![1; 9] })
+                    } else {
+                        Packet::Picture(Picture { slot, is_key, data })
+                    });
                     sleep(Duration::from_millis(33)).await;
                 }
             }
         });
-        Self { restreamer, wanted, told, queue, task, encoder }
+        Self { restreamer, wanted, told, queue, is_blind, task, encoder }
     }
 
     async fn pass(&self, ms: u64) {
@@ -214,6 +222,42 @@ async fn an_outage_is_said_and_it_connects_again() {
     // The times begin at 0 again.
     let last = rig.restreamer.seen.lock().unwrap().got.last().unwrap()[..3].to_vec();
     assert_eq!(last, [(Kind::Picture, 0), (Kind::Sound, 0), (Kind::Picture, 0)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_broadcast_does_not_wait_for_the_next_try() {
+    let rig = Rig::new();
+    rig.restreamer.be(Mood::Refuses);
+    for run in 1..=10 {
+        rig.wanted.send(Some(run)).unwrap();
+        rig.pass(500).await;
+    }
+    assert_eq!(rig.connects(), (0..10).map(|n| 500 * n).collect::<Vec<_>>());
+    assert_eq!(rig.told(), (1..=10).map(|run| (run, false)).collect::<Vec<_>>());
+    // An end in the pause is the end.
+    rig.wanted.send(None).unwrap();
+    rig.pass(5000).await;
+    assert_eq!((rig.connects().len(), rig.told().len()), (10, 10));
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_pictures_nothing_goes_out() {
+    let rig = Rig::new();
+    rig.wanted.send(Some(1)).unwrap();
+    rig.pass(1000).await;
+    assert_eq!(rig.told(), [(1, true)]);
+    rig.is_blind.store(true, Ordering::Relaxed);
+    rig.pass(1900).await;
+    assert_eq!(rig.told(), [(1, true)]);
+    rig.pass(200).await;
+    assert_eq!((rig.told(), rig.open()), (vec![(1, true), (1, false)], 0));
+    // The next connection waits for a picture as well.
+    rig.pass(10_000).await;
+    assert!(rig.told()[2..].iter().all(|told| *told == (1, false)), "{:?}", rig.told());
+
+    rig.is_blind.store(false, Ordering::Relaxed);
+    rig.pass(1500).await;
+    assert_eq!((rig.told().last(), rig.open()), (Some(&(1, true)), 1));
 }
 
 #[tokio::test(start_paused = true)]

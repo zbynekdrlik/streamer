@@ -1,8 +1,9 @@
-//! A broadcast through the card and out of ffmpeg again. It needs a card that encodes H.264:
-//! `cargo nextest run -p st-card --test encoder`.
+//! What the card encodes, out of ffmpeg again, and how the encoders end. It needs a card that encodes H.264:
+//! `scripts/card_validated.sh --test encoder`. Only the validation layer sees some of the faults.
 
 use std::fs;
 use std::process::Command;
+use std::thread;
 use std::time::Duration;
 
 use st_card::card_compute::Choice;
@@ -97,4 +98,42 @@ fn a_broadcast_is_what_the_processor_draws() {
         println!("{n}: Y {:.1}, U {:.1}, V {:.1} dB", found[0], found[1], found[2]);
         assert!(found.iter().all(|psnr| *psnr > 38.0), "{n}: {found:?}");
     }
+}
+
+/// The card has one queue for all of them, as with a broadcast and its small picture for the page.
+#[test]
+fn two_encoders_at_once() {
+    let both = Both::open(&Choice::Best).expect("a card that computes and encodes H.264");
+    let size = Size::new(1280, 720).unwrap();
+    let planes = planes(size, 0, 40);
+    let encode = |bits| {
+        let (mut encoder, mut encoded) = both.encoder(size, bits).unwrap();
+        let shelf = Shelf::new(both.card(), size, 1).unwrap();
+        let first = shelf.keep(&picture(size, &planes)).unwrap();
+        for n in 0..60 {
+            encoder.make(n, Shown { first: first.clone(), fade: None }, n == 0).unwrap();
+            assert_eq!(encoded.next(LIMIT).unwrap().expect("a picture in time").grid_ns, n);
+        }
+    };
+    thread::scope(|scope| {
+        scope.spawn(|| encode(19_000_000));
+        scope.spawn(|| encode(4_000_000));
+    });
+}
+
+/// The last picture was drawn, and nobody encodes it.
+#[test]
+fn it_ends_after_a_refusal() {
+    let both = Both::open(&Choice::Best).expect("a card that computes and encodes H.264");
+    let size = Size::new(1920, 1080).unwrap();
+    let (mut encoder, mut encoded) = both.encoder(size, 19_000_000).unwrap();
+    let shelf = Shelf::new(both.card(), size, 1).unwrap();
+    let first = shelf.keep(&picture(size, &planes(size, 0, 40))).unwrap();
+    let mut make = |n| encoder.make(n, Shown { first: first.clone(), fade: None }, n == 0);
+    for n in 0..4 {
+        make(n).unwrap();
+    }
+    encoded.next(LIMIT).unwrap().expect("a picture in time");
+    drop(encoded);
+    make(4).unwrap_err();
 }

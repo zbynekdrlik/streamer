@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use card_compute::ash::vk;
 use card_compute::{Card, Choice, DOWNLOADING, DRAWN, Found, Job, Kit, READING, UPLOADED, Wants, point};
-use st_card::{Drawer, Full, Held, Shelf, Shown, card_compute};
+use st_card::{Both, Broken, Drawer, Full, Held, Shelf, Shown, card_compute};
 use st_picture::{Picture, Plan, Program, Share, Size, cpu};
 
 /// More than any work here takes on a busy machine.
@@ -215,4 +215,11 @@ fn what_the_card_still_needs_outlives_the_drawer() {
     }
     // SAFETY: the card is done with it.
     unsafe { card.device().destroy_semaphore(gate, None) };
+}
+
+/// No Vulkan on the processor encodes H.264.
+#[test]
+fn a_card_that_does_not_encode_is_refused_with_the_reason() {
+    let refused = Both::open(&Choice::Software).err().expect("a refusal");
+    assert!(matches!(refused, Broken::Encoding(_)), "{refused}");
 }

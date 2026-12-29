@@ -406,7 +406,7 @@ async fn test_has_a_number_in_each_picture_and_pro_has_none() {
     assert!(!log.contains("no marker"), "{log}");
 }
 
-/// The rig can be tested while PRO is on the air, and that must not cost PRO a picture.
+/// Somebody can put TEST into the preview while PRO is recorded, and that must not cost PRO a picture.
 #[tokio::test(flavor = "multi_thread")]
 async fn test_comes_and_goes_and_no_picture_is_lost() {
     let rig = Rig::new();
@@ -419,7 +419,7 @@ async fn test_comes_and_goes_and_no_picture_is_lost() {
     sleep(Duration::from_secs(3)).await;
     let lost = || std::fs::read_to_string(&log).unwrap().matches("pictures were left out").count();
     let before = lost();
-    // The last pictures with a marker are gone some four seconds after nobody needs them any more.
+    // For three seconds after TEST they are still made, and the last one waits almost another one for its turn.
     for (source, seconds) in [("test", 2), ("post", 5)] {
         rig.done(json!({"name": "preview", "args": {"source": source}})).await;
         sleep(Duration::from_secs(seconds)).await;

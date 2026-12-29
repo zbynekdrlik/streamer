@@ -165,7 +165,7 @@ A tool works with `test`. It gets `people_only` for everything else that would t
 
 Asking for what is so already is not refused, PRO excepted.
 
-So a test of the rig goes: TEST on the air, broadcast and recording on, both off, then the former picture back.
+So a test of the rig goes: TEST on the air, two seconds of [waiting for its marker](#test), broadcast and recording on, both off, then the former picture back.
 
 It may take PRO out of the preview when nothing is broadcast or recorded: after a service POST is on the air and PRO in the preview, and the rig is tested then.
 

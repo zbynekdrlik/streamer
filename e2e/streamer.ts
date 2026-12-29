@@ -4,11 +4,40 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { test as base, expect, type Locator } from '@playwright/test';
+import { test as base, expect, type Locator, type Page } from '@playwright/test';
 
 export { expect };
 
 type Source = 'pre' | 'pro' | 'post' | 'test';
+
+/** What the page hears of the server, which can be held back for a moment, as on a slow way. */
+export class Way {
+  private readonly held: (() => void)[] = [];
+  private isHeld = false;
+
+  static async of(page: Page): Promise<Way> {
+    const way = new Way();
+    await page.routeWebSocket(/\/api\/v1\/ws$/, (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage((message) => {
+        const pass = () => socket.send(message);
+        if (way.isHeld) way.held.push(pass);
+        else pass();
+      });
+    });
+    await page.reload();
+    return way;
+  }
+
+  hold(): void {
+    this.isHeld = true;
+  }
+
+  release(): void {
+    this.isHeld = false;
+    for (const pass of this.held.splice(0)) pass();
+  }
+}
 
 /** The simulator: the real server and the real rules, without pictures. */
 export class Streamer {

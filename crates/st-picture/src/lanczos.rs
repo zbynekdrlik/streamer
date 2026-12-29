@@ -16,18 +16,6 @@ pub(crate) type Weights = [[i32; 6]; 2];
 pub(crate) const BRIGHT: Weights = [[15, -139, 555, 1828, -273, 62], [62, -273, 1828, 555, -139, 15]];
 pub(crate) const COLOURED: Weights = [[4, -63, 247, 1992, -174, 42], [62, -303, 1573, 901, -217, 32]];
 
-/// The largest number that comes up: both directions of the brightness one after the other, and the rounding.
-const LARGEST: i64 = {
-    let mut sum = 0;
-    let mut n = 0;
-    while n < 6 {
-        sum += BRIGHT[0][n].unsigned_abs() as i64;
-        n += 1;
-    }
-    255 * sum * sum + (WHOLE as i64 * WHOLE as i64) / 2
-};
-const _: () = assert!(LARGEST <= i32::MAX as i64, "32 bits are enough");
-
 /// The old samples that a new one is made of, with their weights. `length` is the length of the old line. Beyond
 /// its ends the first and the last sample go on.
 pub(crate) fn around(at: usize, length: usize, weights: &Weights) -> [(usize, i32); 6] {
@@ -64,6 +52,16 @@ mod tests {
                 }
                 assert_eq!(weights[odd].iter().sum::<i32>(), WHOLE, "{place}");
             }
+        }
+    }
+
+    /// Both directions of the brightness one after the other, and the rounding.
+    #[test]
+    fn thirty_two_bits_are_enough() {
+        for weights in BRIGHT {
+            let sum: i64 = weights.iter().map(|weight| i64::from(weight.abs())).sum();
+            let whole = i64::from(WHOLE);
+            assert!(255 * sum * sum + whole * whole / 2 <= i64::from(i32::MAX));
         }
     }
 

@@ -4,7 +4,10 @@ use std::f64::consts::PI;
 
 use st_picture::{Error, Picture, Plan, Program, Share, Size, cpu};
 
-/// Three planes in one piece.
+/// How far a sample may be from the formula. Half of one is the rounding, the rest are the weights.
+const NEAR: f64 = 0.65;
+
+/// A picture with planes of its own.
 struct Frame {
     size: Size,
     y: Vec<u8>,
@@ -29,6 +32,14 @@ impl Frame {
             }
             (n >> 24) as u8
         })
+    }
+
+    /// The same in 4:2:0, with the first half of the rows of colour.
+    fn halved(mut self) -> Self {
+        let half = self.u.len() / 2;
+        self.u.truncate(half);
+        self.v.truncate(half);
+        self
     }
 
     fn picture(&self) -> Picture<'_> {
@@ -73,32 +84,67 @@ fn at(plane: &[u8], width: usize, (x, y): (f64, f64)) -> f64 {
 
 #[test]
 fn it_is_the_filter_in_both_directions() {
-    let frame = Frame::noise(24, 14, 1);
+    let frame = Frame::noise(48, 28, 1);
     let program = drawn(&frame, None);
     for (n, y) in program.y().iter().enumerate() {
-        let (column, row) = (n % 48, n / 48);
+        let (column, row) = (n % 96, n / 96);
         // From the middles of the new pixels to the middles of the old ones.
         let place = |new: usize| (new as f64 + 0.5) / 2.0 - 0.5;
-        let exact = at(&frame.y, 24, (place(column), place(row)));
-        assert!((f64::from(*y) - exact).abs() < 1.0, "{column}, {row}: {y} and {exact}");
+        let exact = at(&frame.y, 48, (place(column), place(row)));
+        assert!((f64::from(*y) - exact).abs() < NEAR, "{column}, {row}: {y} and {exact}");
     }
     for (n, both) in program.uv().as_chunks::<2>().0.iter().enumerate() {
-        let (column, row) = (n % 24, n / 24);
+        let (column, row) = (n % 48, n / 48);
         // The colour stands at the first of its two pixels: new pixel 2n, whose middle is at n + 0.25 old ones.
         let bright = (2.0 * column as f64 + 0.5) / 2.0 - 0.5;
         for (sample, plane) in both.iter().zip([&frame.u, &frame.v]) {
-            let exact = at(plane, 12, (bright / 2.0, row as f64));
-            assert!((f64::from(*sample) - exact).abs() < 1.0, "{column}, {row}: {sample} and {exact}");
+            let exact = at(plane, 24, (bright / 2.0, row as f64));
+            assert!((f64::from(*sample) - exact).abs() < NEAR, "{column}, {row}: {sample} and {exact}");
         }
     }
 }
 
 #[test]
+fn the_rows_of_colour_that_are_missing_are_made_first() {
+    let halved = Frame::noise(48, 28, 5).halved();
+    // A row of colour stands between the rows 2n and 2n + 1 of the brightness.
+    let rows = |plane: &[u8]| -> Vec<u8> {
+        let exact = (0..28 * 24).map(|n| at(plane, 24, ((n % 24) as f64, ((n / 24) as f64 - 0.5) / 2.0)));
+        exact.map(|sample| sample.round() as u8).collect()
+    };
+    let whole = Frame { size: halved.size, y: halved.y.clone(), u: rows(&halved.u), v: rows(&halved.v) };
+    let (program, exact) = (drawn(&halved, None), drawn(&whole, None));
+    assert_eq!(program.y(), exact.y());
+    // Now and then the two round a sample to different sides.
+    assert!(program.uv().iter().zip(exact.uv()).all(|(a, b)| a.abs_diff(*b) <= 2));
+    let same = program.uv().iter().zip(exact.uv()).filter(|(a, b)| a == b).count();
+    assert!(same * 10 > program.uv().len() * 9, "{same} of {}", program.uv().len());
+}
+
+/// The shader is held against these pictures too. Whoever changes a byte changes it there as well.
+#[test]
+fn the_bytes_are_agreed() {
+    let (whole, halved) = (Frame::noise(48, 28, 1), Frame::noise(48, 28, 5).halved());
+    let sum = |program: &Program| {
+        let bytes = program.y().iter().chain(program.uv());
+        let sum = bytes.fold(0xcbf2_9ce4_8422_2325_u64, |sum, byte| {
+            (sum ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
+        });
+        format!("{sum:016x}")
+    };
+    assert_eq!(sum(&drawn(&whole, None)), "1e9c4cb56592ad25");
+    assert_eq!(sum(&drawn(&halved, None)), "3cdf60d15a5bd843");
+    assert_eq!(sum(&drawn(&whole, Some((&halved, Share::of(7, 60))))), "2325f01a5c8b9f71");
+}
+
+#[test]
 fn an_even_picture_stays_as_it_is() {
     for value in 0..=255 {
-        let program = drawn(&Frame::new(4, 3, |plane, _, _| value ^ [0, 85, 170][plane]), None);
-        assert!(program.y().iter().all(|y| *y == value));
-        assert!(program.uv().chunks(2).all(|uv| uv == [value ^ 85, value ^ 170]), "U before V");
+        let frame = || Frame::new(4, 4, |plane, _, _| value ^ [0, 85, 170][plane]);
+        for program in [drawn(&frame(), None), drawn(&frame().halved(), None)] {
+            assert!(program.y().iter().all(|y| *y == value));
+            assert!(program.uv().chunks(2).all(|uv| uv == [value ^ 85, value ^ 170]), "U before V");
+        }
     }
 }
 

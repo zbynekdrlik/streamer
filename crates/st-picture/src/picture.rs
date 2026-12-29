@@ -5,7 +5,7 @@
 pub enum Error {
     #[error("a picture of {0} x {1} cannot be made larger: it is empty, or its width is odd")]
     UnusableSize(usize, usize),
-    #[error("the planes do not have the length of a picture of {} x {}", .0.width, .0.height)]
+    #[error("the planes are neither those of 4:2:2 nor of 4:2:0 in {} x {}", .0.width, .0.height)]
     WrongPlanes(Size),
     #[error("a picture of {} x {} does not go with one of {} x {}", .0.width, .0.height, .1.width, .1.height)]
     OtherSize(Size, Size),
@@ -39,26 +39,32 @@ impl Size {
         self.width * self.height
     }
 
-    /// How many samples each plane of the colour has.
+    /// How many samples each plane of the colour has in 4:2:2.
     pub(crate) fn coloured(self) -> usize {
         self.width / 2 * self.height
     }
 }
 
-/// A source's picture in 4:2:2, 8 bits. Its planes have no gaps between the rows.
+/// A source's picture in 8 bits. Its planes have no gaps between the rows.
 #[derive(Debug, Clone, Copy)]
 pub struct Picture<'a> {
     size: Size,
     pub(crate) planes: [&'a [u8]; 3],
+    /// Whether the colour has only every second row (4:2:0).
+    pub(crate) is_halved: bool,
 }
 
 impl<'a> Picture<'a> {
-    /// `u` and `v` have half the width of `y`.
+    /// `u` and `v` have half the width of `y`. They have as many rows (4:2:2) or half of them (4:2:0); their length
+    /// says which.
     pub fn new(size: Size, y: &'a [u8], u: &'a [u8], v: &'a [u8]) -> Result<Self, Error> {
-        if y.len() != size.bright() || u.len() != size.coloured() || v.len() != size.coloured() {
+        let whole = size.coloured();
+        let is_halved = u.len() != whole;
+        let fits = !is_halved || (size.height.is_multiple_of(2) && u.len() == whole / 2);
+        if y.len() != size.bright() || !fits || v.len() != u.len() {
             return Err(Error::WrongPlanes(size));
         }
-        Ok(Self { size, planes: [y, u, v] })
+        Ok(Self { size, planes: [y, u, v], is_halved })
     }
 
     pub fn size(&self) -> Size {
@@ -111,13 +117,27 @@ mod tests {
 
     #[test]
     fn planes_have_to_fit_the_size() {
-        let size = Size::new(4, 3).unwrap();
-        let of = |y, u, v| {
-            Picture::new(size, &[0; 99][..y], &[0; 99][..u], &[0; 99][..v]).map(|picture| picture.size())
+        let of = |height, y, u, v| {
+            let size = Size::new(4, height).unwrap();
+            let picture = Picture::new(size, &[0; 99][..y], &[0; 99][..u], &[0; 99][..v]);
+            picture
+                .map(|picture| (picture.size() == size, picture.is_halved))
+                .map_err(|e| e == Error::WrongPlanes(size))
         };
-        assert_eq!(of(12, 6, 6), Ok(size));
-        for (y, u, v) in [(11, 6, 6), (12, 5, 6), (12, 6, 7)] {
-            assert_eq!(of(y, u, v), Err(Error::WrongPlanes(size)));
+        assert_eq!(of(4, 16, 8, 8), Ok((true, false)));
+        assert_eq!(of(4, 16, 4, 4), Ok((true, true)));
+        assert_eq!(of(3, 12, 6, 6), Ok((true, false)));
+        // Of three rows there is no half.
+        for (height, y, u, v) in [
+            (4, 15, 8, 8),
+            (4, 16, 7, 8),
+            (4, 16, 8, 7),
+            (4, 16, 4, 8),
+            (4, 16, 8, 4),
+            (4, 16, 5, 5),
+            (3, 12, 3, 3),
+        ] {
+            assert_eq!(of(height, y, u, v), Err(true), "{height}: {y}, {u}, {v}");
         }
     }
 

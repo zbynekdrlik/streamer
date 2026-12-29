@@ -1,9 +1,10 @@
 //! Makes the picture that is broadcast: the one of a source, or the fade between two of them, twice as wide and
 //! twice as high.
 //!
-//! The sources come in 8 bits and 4:2:2, the encoder wants 4:2:0. Both are BT.709 in the limited range, so
-//! nothing is converted to RGB between. The fade is made in the size of the sources, and what comes out of it is
-//! made larger with the filter in [`lanczos`].
+//! The sources come in 8 bits: the strih's program in 4:2:2 from vswitcher and in 4:2:0 from an OBS. The encoder
+//! wants 4:2:0. All of it is BT.709 in the limited range, so nothing is converted to RGB between. A picture in 4:2:0
+//! gets its missing rows of colour first. Then the fade is made in the size of the sources, and what comes out of
+//! it is made larger with the Lanczos filter.
 //!
 //! Everything is counted in whole numbers. [`cpu`] says what the right picture is, to the byte.
 

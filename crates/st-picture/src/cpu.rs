@@ -21,15 +21,31 @@ pub fn draw(plan: &Plan, program: &mut Program) -> Result<(), Error> {
     Ok(())
 }
 
-/// What is seen of a plane, in the size of the sources.
+/// What is seen of a plane, in the size of the sources and in 4:2:2.
 fn seen(plan: &Plan, plane: usize) -> Vec<u8> {
-    let first = plan.first.planes[plane];
+    let first = whole(&plan.first, plane);
     match &plan.fade {
-        None => first.to_vec(),
+        None => first,
         Some((second, share)) => {
-            first.iter().zip(second.planes[plane]).map(|(first, second)| share.mix(*first, *second)).collect()
+            let both = first.into_iter().zip(whole(second, plane));
+            both.map(|(first, second)| share.mix(first, second)).collect()
         }
     }
+}
+
+/// A plane with all of its rows. In 4:2:0 a row of colour stands between two of the brightness, as the old samples of
+/// the brightness stand between the new ones.
+fn whole(picture: &Picture, plane: usize) -> Vec<u8> {
+    let old = picture.planes[plane];
+    if plane == 0 || !picture.is_halved {
+        return old.to_vec();
+    }
+    let (width, height) = (picture.size().width() / 2, picture.size().height());
+    let sample = |x: usize, y: usize| {
+        let around = around(y, height / 2, &BRIGHT).into_iter();
+        rounded(around.map(|(at, weight)| i32::from(old[at * width + x]) * weight).sum(), WHOLE)
+    };
+    (0..height).flat_map(|y| (0..width).map(move |x| (x, y))).map(|(x, y)| sample(x, y)).collect()
 }
 
 /// Makes the brightness twice as wide and twice as high. It is rounded once, at the end.

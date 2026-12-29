@@ -41,7 +41,9 @@ struct Program(Child);
 
 impl Program {
     fn start(socket: &Path, store: &Path, server: &str) -> Self {
-        let mut program = Command::new(env!("CARGO_BIN_EXE_streamer-pages"));
+        // The archive of a release is tried with its own one.
+        let of_archive = std::env::var_os("STREAMER_PAGES");
+        let mut program = Command::new(of_archive.unwrap_or(env!("CARGO_BIN_EXE_streamer-pages").into()));
         program.arg(socket).arg("--store").arg(store);
         program.args(["--pre", &format!("{server}/flashes"), "--post", &format!("{server}/grey")]);
         Self(program.spawn().unwrap())

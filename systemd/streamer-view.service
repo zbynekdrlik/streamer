@@ -1,0 +1,19 @@
+# The live picture for the page of streamer. How it is installed: docs/INSTALL.md.
+# It is a program of its own, because the driver of the card can end it, and that must not end the broadcast.
+[Unit]
+Description=streamer: the picture for the page
+PartOf=streamer.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+# Not in the folder of the engine's sockets: that one goes with the engine.
+RuntimeDirectory=streamer-view
+ExecStart=%h/.local/lib/streamer/bin/streamer-view %t/streamer-view/page.sock --share /run/vstack/share
+WatchdogSec=30
+TimeoutStopSec=5
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=streamer.target

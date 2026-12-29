@@ -205,7 +205,7 @@ By hand it begins and ends at any time. Without a broadcast only a hand ends it.
 
 Beside the API streamer serves the contract of the rig's services, version 2 (`docs/rig-service-contract.md` in zbynekdrlik/dcontroller). Everybody may read it; whoever controls or shows streamer takes the API.
 
-- `GET /api/status`: `health` is `bad` with the alerts `broadcast_down` and `recording_failed`, or when streamer does not answer; `warn` with every other alert, or when it is not known which computer it is. `problems` says each of them for people, in Slovak. `switchable` is `false`: one command of mediabox changes between OBS and streamer.
+- `GET /api/status`: `health` is `bad` with the alerts `broadcast_down` and `recording_failed`, or when streamer does not answer; `warn` with every other alert, or when it is not known which computer it is. `problems` says each of them for people, in Slovak. `switchable` is `false`: one command of mediabox changes between OBS and streamer. `https` is there when the page has a public name: the name, `until` when its certificate is good (in seconds since 1970) and the `error`, which is one of the `problems` too.
 - `GET /api/config`: the settings, with an `ETag`. `PUT /api/config` takes all of them with `If-Match`: 412 when somebody has changed them since, 400 with the field when one is wrong, 403 for a tool while PRO is on the air or anything is broadcast or recorded. `GET /api/schema` describes them.
 
 ```json config

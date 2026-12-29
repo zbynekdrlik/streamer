@@ -41,6 +41,12 @@ Nothing here knows OBS. That one is stopped before the other starts, and that ne
   `streamer-engine --help` has the rest.
 - **`~/.config/streamer/out.env`**, needed. `FOLDER=` is where the recordings go. It is not made, because its disk may be away: then the recording waits for it. `OPTIONS=--keep-free-gb 20` when something else than 5 GB has to stay free.
 - **`~/.config/streamer/pages.env`**, needed. `OPTIONS=--pre ADDRESS --post ADDRESS`, the pages of Presenter. A `%` in an address is written as it is.
+- **`~/.config/streamer/server.env`**, when others open the page: `OPTIONS=--site NAME`, its public name. A browser on another computer plays the live picture and the sound only on `https://`. It takes:
+  - `~/.config/streamer/cloudflare.token`, readable only by this user, the token with which the certificate is got and renewed. Its first line is read at each attempt, so a new one needs no restart;
+  - the port 443 for programs of a user: `net.ipv4.ip_unprivileged_port_start=443` in `/etc/sysctl.d`. Nothing else may have it;
+  - the name itself in the network of the house and at Cloudflare, behind its login.
+
+  Without all this the page is only at `http://ADDRESS:8785`, and there always. What is missing is in `problems` of the status.
 - **`~/.config/streamer/tray.env`**, when others open the page at another address than this computer: `OPTIONS=--url https://…`. The icon opens and copies it.
 - **`/run/vstack/share`**, the folder in which programs give pictures to each other on the graphics card. It has to be there after each boot and belong to the user of streamer, so it is made by `tmpfiles.d`. Without it the page has no picture; the broadcast goes on.
 - **`dleg.slice`.** The engine runs in it, because the network of Dante takes nothing from outside of it (dstack, `docs/two-networks.md`).
@@ -50,7 +56,7 @@ Nothing here knows OBS. That one is stopped before the other starts, and that ne
 - **Libraries for the icon**, from Ubuntu: `libgtk-3-0t64 libayatana-appindicator3-1`. It is shown on the desktop `:0`.
 - The driver of the graphics card is used as it is there. The card has to encode H.264 through Vulkan.
 
-What streamer keeps itself is in `~/.local/state/streamer` (what is on, the settings, the Dante device) and `~/.local/state/streamer-pages`. A new version leaves both.
+What streamer keeps itself is in `~/.local/state/streamer` (what is on, the settings, the Dante device, the certificate) and `~/.local/state/streamer-pages`. A new version leaves both.
 
 ## Seeing that it runs
 

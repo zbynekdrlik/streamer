@@ -167,3 +167,69 @@ fn it_says_how_it_is_started() {
     let text = String::from_utf8(output.stderr).unwrap();
     assert!(text.contains("--link <LINK>"), "{text}");
 }
+
+const NAME: &str = "page.newlevel.media";
+/// The first of January 2090. Until then nobody is asked for another certificate.
+const UNTIL: u64 = 3_786_912_000;
+
+/// Keeps a certificate as the program does. Whoever trusts the file `trusted.pem` trusts it.
+fn certificate(folder: &Path) {
+    let mut wanted = rcgen::CertificateParams::new([NAME.to_owned()]).unwrap();
+    wanted.not_after = rcgen::date_time_ymd(2090, 1, 1);
+    let key = rcgen::KeyPair::generate().unwrap();
+    let made = wanted.self_signed(&key).unwrap().pem();
+    std::fs::write(folder.join("trusted.pem"), &made).unwrap();
+    let made = wstack_https::Certificate::read(made + &key.serialize_pem(), NAME).unwrap();
+    wstack_https::Store::new(&folder.join("tls")).keep_certificate(&made).unwrap();
+}
+
+/// The server with a public name, and where it is served under it.
+fn public(folder: &Path) -> (Server, SocketAddr) {
+    let mut command = Server::command(folder);
+    command.args(["--site", NAME, "--secure", "127.0.0.1:0", "--token", "token", "--certificate", "tls"]);
+    let (tell, told) = std::sync::mpsc::channel();
+    let server = Server::spawn(&mut command, |lines| {
+        std::thread::spawn(move || {
+            for line in lines {
+                let line = line.unwrap();
+                let address = line.split_once("over HTTPS address=").map(|(_, address)| address.parse());
+                address.map(|address| tell.send(address.expect(&line)));
+            }
+        });
+    });
+    (server, told.recv_timeout(SOON).expect("nothing is served over HTTPS"))
+}
+
+#[test]
+fn the_page_has_a_public_name_with_a_certificate() {
+    let folder = tempfile::tempdir().unwrap();
+    let _engine = engine(folder.path());
+    certificate(folder.path());
+    let (server, secure) = public(folder.path());
+    let https = json!({"name": NAME, "until": UNTIL, "error": null});
+    server.until("/api/status", |_, status| status["https"] == https);
+
+    let port = secure.port();
+    let mut browser = Command::new("curl");
+    browser.current_dir(folder.path()).args(["--silent", "--show-error", "--cacert", "trusted.pem"]);
+    browser.args(["--resolve", &format!("{NAME}:{port}:127.0.0.1")]);
+    let answer = browser.arg(format!("https://{NAME}:{port}/api/v1/state")).output().unwrap();
+    let state: Value = serde_json::from_slice(&answer.stdout).unwrap_or_else(|_| panic!("{answer:?}"));
+    assert_eq!(state["box"], "stream-test");
+}
+
+#[test]
+fn a_public_name_that_does_not_work_is_told_and_the_rest_goes_on() {
+    let folder = tempfile::tempdir().unwrap();
+    let _engine = engine(folder.path());
+    let (server, _) = public(folder.path());
+    let expected =
+        format!("Stránka sa na adrese https://{NAME} neotvorí: v súbore token nie je kľúč ku Cloudflare");
+    let is_told = |status: &Value| status["problems"].as_array().unwrap().contains(&json!(expected));
+    server.until("/api/status", |_, status| is_told(status));
+    server.until("/api/v1/state", |status, _| status == 200);
+
+    // Without a public name nothing is said of it.
+    let status = Server::start(folder.path()).fetch("GET", "/api/status", "").1;
+    assert!(status.get("https").is_none(), "{status}");
+}

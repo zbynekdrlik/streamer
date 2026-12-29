@@ -32,6 +32,7 @@ st-beside.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+wstack-https = { workspace = true, features = ["serve"] }
 wstack-listen = { workspace = true, features = ["encode", "send"] }
 wstack-page.workspace = true
 wstack-state = { workspace = true, features = ["serve"] }
@@ -39,6 +40,7 @@ wstack-view = { workspace = true, features = ["serve"] }
 
 [dev-dependencies]
 futures-util.workspace = true
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 st-core.workspace = true
 # It is the engine in the tests, at the other end of the socket.
 st-sim = { path = "../st-sim" }

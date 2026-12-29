@@ -33,6 +33,7 @@ recording-file = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0
 rig-service = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
 web-chromium = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
 web-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.10.0" }
+wstack-https = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.0" }
 wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.0" }
 wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.0" }
 wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.24.0" }

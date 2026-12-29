@@ -21,7 +21,8 @@ export class Way {
       const server = socket.connectToServer();
       server.onMessage((message) => {
         const pass = () => socket.send(message);
-        if (way.isHeld) way.held.push(pass);
+        // Without a sign of life the page gives the connection up after a few seconds.
+        if (way.isHeld && !String(message).includes('"alive"')) way.held.push(pass);
         else pass();
       });
     });

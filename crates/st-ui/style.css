@@ -34,7 +34,7 @@ h2, p { margin: 0; }
 /* The two pictures. */
 .cut { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 8px; align-content: start; padding: 10px 16px 16px; }
 /* Both and what is under them fit into the window. */
-@media (min-width: 761px) { .cut { width: 100%; max-width: max(760px, calc((100vh - 290px) / 9 * 32)); margin: 0 auto; } }
+@media (min-width: 761px), (orientation: landscape) { .cut { width: 100%; max-width: max(760px, calc((100vh - 290px) / 9 * 32)); margin: 0 auto; } }
 .film { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 6px; background: #000; container-type: inline-size; isolation: isolate; }
 .film::after { content: ""; position: absolute; z-index: 5; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 3px var(--mark); pointer-events: none; }
 .film canvas, .small canvas { display: block; width: 100%; height: 100%; visibility: hidden; }
@@ -113,20 +113,25 @@ h2, p { margin: 0; }
 @media (max-width: 1000px) {
   .foot { flex-direction: column; justify-content: center; gap: 0; height: 48px; padding: 0 4px; line-height: 1.2; }
   .foot em { margin: 0; max-width: 100%; font-size: 12px; }
+  .bar:has(.alert) :is(.app-name, .box, #version) { display: none; }
+  /* A long notice lies on the picture below: the keys must not move away under a finger. */
+  .news { position: relative; z-index: 10; align-self: flex-start; padding-top: 7px; }
+  .alert { height: auto; min-height: 38px; padding: 2px 12px; font-size: 13.5px; line-height: 1.25; }
+  /* Safari puts the dots also into a line that wraps. */
+  .alert span { overflow: visible; white-space: normal; }
+  .all-well { height: 38px; }
 }
+/* A phone held sideways. */
+@media (max-height: 380px) { .small { display: none; } }
 /* A phone: the program first, big keys, and nothing that only repeats. */
-@media (max-width: 760px) {
+@media (max-width: 760px) and (orientation: portrait) {
   body { font-size: 15px; }
   .app { display: block; padding-bottom: env(safe-area-inset-bottom); }
   .bar { height: 48px; padding: 0 12px; gap: 10px; }
-  .app-name, .box, .clock, .bar:has(.alert) #version { display: none; }
-  .on-air { order: -1; }
-  /* A long one lies on the picture below: the keys must not move away under a finger. */
-  .news { position: relative; z-index: 10; align-self: flex-start; padding-top: 5px; }
-  .alert { height: auto; min-height: 38px; padding: 2px 12px; font-size: 13.5px; line-height: 1.25; }
-  .all-well { height: 38px; }
-  /* Safari puts the dots also into a line that wraps. */
-  .alert span { overflow: visible; white-space: normal; }
+  .app-name, .box, .clock { display: none; }
+  /* So a long notice begins right of the name of what is on the air. */
+  .on-air { order: -1; min-width: 136px; justify-content: center; }
+  .news { padding-top: 5px; }
   .cut { grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0 0 12px; }
   .cut > .film { border-radius: 0; }
   .cut > .film .tag { border-radius: 0 0 6px 0; }

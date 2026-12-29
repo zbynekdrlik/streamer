@@ -71,8 +71,8 @@ fn asked(command: Command) -> Value {
     serde_json::to_value(command).unwrap()
 }
 
-fn program(source: &str, kind: &str) -> Value {
-    json!({"name": "program", "args": {"source": source, "kind": kind}})
+fn program(source: &str, kind: &str) -> Option<Value> {
+    Some(json!({"name": "program", "args": {"source": source, "kind": kind}}))
 }
 
 /// What the page shows: PRO goes out and POST comes next, but for this.
@@ -81,8 +81,8 @@ fn shown(but: Value) -> Shown {
 }
 
 /// What a press of one of the two keys asks for.
-fn changed(hand: &mut Hand, shown: Shown, kind: TransitionKind, now_ms: u64) -> Value {
-    asked(hand.change(shown, kind, now_ms))
+fn changed(hand: &mut Hand, shown: Shown, kind: TransitionKind, now_ms: u64) -> Option<Value> {
+    hand.change(shown, kind, now_ms).map(asked)
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn a_double_click_is_one_press() {
     assert_eq!(changed(&mut hand, before, Cut, 1000), program("post", "cut"));
     assert_eq!(changed(&mut hand, before, Cut, 1200), program("post", "cut"));
     hand.sees(after, 1300);
-    assert_eq!(changed(&mut hand, after, Cut, 1799), program("post", "cut"));
+    assert_eq!(changed(&mut hand, after, Cut, 1799), None);
     assert_eq!(changed(&mut hand, after, Cut, 1800), program("pro", "cut"));
 }
 
@@ -134,14 +134,27 @@ fn what_just_came_is_not_what_was_meant() {
 }
 
 #[test]
-fn of_several_changes_none_was_seen() {
+fn of_several_changes_the_one_from_half_a_second_ago_was_seen() {
     let mut hand = Hand::default();
-    for (preview, now) in [("post", 0), ("pre", 1000), ("test", 1400)] {
+    for (preview, now) in [("post", 0), ("pre", 1000), ("test", 1400), ("post", 1700)] {
         hand.sees(shown(json!({"preview": preview})), now);
     }
-    let last = shown(json!({"preview": "test"}));
-    assert_eq!(changed(&mut hand, last, Cut, 1899), program("post", "cut"));
-    assert_eq!(changed(&mut hand, last, Cut, 1900), program("test", "cut"));
+    let mut at = |now| changed(&mut hand, shown(json!({})), Cut, now);
+    assert_eq!([at(1700), at(1899)], [program("pre", "cut"), program("pre", "cut")]);
+    assert_eq!([at(1900), at(2199)], [program("test", "cut"), program("test", "cut")]);
+    assert_eq!(at(2200), program("post", "cut"));
+}
+
+/// Somebody else may have changed it since, and the page would undo that.
+#[test]
+fn what_is_on_the_air_already_is_not_asked_for_again() {
+    let mut hand = Hand::default();
+    let now = shown(json!({}));
+    hand.sees(shown(json!({"preview": "pro", "program": "post"})), 0);
+    assert_eq!([Cut, Fade].map(|kind| changed(&mut hand, now, kind, 100)), [None, None]);
+    // Unless it was chosen just now: the page may be behind.
+    hand.choose(Pro);
+    assert_eq!(changed(&mut hand, now, Cut, 200), program("pro", "cut"));
 }
 
 #[test]
@@ -153,7 +166,7 @@ fn of_two_people_who_cut_to_the_same_source_the_second_one_does_not_take_it_back
     hand.is_heard(turn, 110);
     let after = shown(json!({"program": "post", "preview": "pro"}));
     hand.sees(after, 5000);
-    assert_eq!(changed(&mut hand, after, Cut, 5100), program("post", "cut"));
+    assert_eq!(changed(&mut hand, after, Cut, 5100), None);
 }
 
 #[test]
@@ -172,7 +185,7 @@ fn a_cut_ends_the_fade_and_does_not_come_after_it() {
     hand.is_heard(turn, 1100);
     let rests = shown(json!({"preview": "pre"}));
     hand.sees(rests, 2000);
-    assert_eq!(changed(&mut hand, rests, Cut, 2499), program("pro", "cut"));
+    assert_eq!(changed(&mut hand, rests, Cut, 2499), None);
     // This key did nothing before.
     assert_eq!(changed(&mut hand, rests, Fade, 2000), program("pre", "fade"));
     assert_eq!(changed(&mut hand, rests, Cut, 2500), program("pre", "cut"));

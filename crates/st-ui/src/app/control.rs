@@ -81,7 +81,7 @@ fn Takes() -> impl IntoView {
     let take = move |kind| {
         move |_| {
             let shown = remote.state.with_untracked(|state| state.as_deref().map(Shown::of));
-            let change = |hand: &mut Hand| Some(hand.change(shown?, kind, steady_ms()));
+            let change = |hand: &mut Hand| hand.change(shown?, kind, steady_ms());
             if let Some(command) = hand.try_update_value(change).flatten() {
                 remote.send(command);
             }

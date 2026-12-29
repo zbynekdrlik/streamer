@@ -4,19 +4,21 @@ use std::time::Duration;
 use st_send::Queue;
 use tokio::net::UnixListener;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep, timeout};
 use tracing::{info, warn};
 
-use super::{Answer, Message};
+use super::Message;
+use super::judge::{News, judge};
 use crate::wire::accept;
 use crate::{hear, say};
 
-/// `streamer-out` is there much sooner, also after a new start.
-const PATIENCE: Duration = Duration::from_secs(5);
-
 /// It has a thread of its own for the disk, so it takes what comes. After this it hangs.
 const TAKES: Duration = Duration::from_secs(10);
+
+/// Until the next one is let in after one that ended by itself. Each begins with a key picture, and one that ends again and
+/// again would spoil the broadcast with them.
+const PAUSE: Duration = Duration::from_secs(1);
 
 /// Gives what comes out of the queue to `streamer-out` for as long as a recording is wanted.
 ///
@@ -27,43 +29,43 @@ pub async fn offer(
     socket: UnixListener,
     config: &[u8],
     queue: &Queue,
-    mut wanted: watch::Receiver<Option<u64>>,
-    mut tell: impl FnMut(u64, Option<String>),
+    wanted: watch::Receiver<Option<u64>>,
+    tell: impl FnMut(u64, Option<String>),
 ) {
+    let (note, news) = mpsc::channel(8);
+    tokio::select! {
+        () = serve(socket, config, queue, wanted.clone(), note) => {}
+        never = judge(wanted, news, tell) => match never {},
+    }
+}
+
+/// One `streamer-out` after the other.
+async fn serve(
+    socket: UnixListener,
+    config: &[u8],
+    queue: &Queue,
+    mut wanted: watch::Receiver<Option<u64>>,
+    note: mpsc::Sender<News>,
+) {
+    let mut end = wanted.clone();
     loop {
         let connection = tokio::select! {
             connection = accept(&socket, "streamer-out") => connection,
-            () = missed(wanted.clone(), &mut tell) => return,
+            _ = end.wait_for(|_| false) => return,
         };
         let (from, to) = connection.into_split();
         let ended = tokio::select! {
             ended = give(to, config, queue, &mut wanted) => ended,
-            ended = listen(from, &mut tell) => ended,
+            ended = listen(from, &note) => ended,
         };
         queue.close();
         match ended {
             Ok(()) => return,
             Err(e) => warn!("streamer-out is gone: {e}"),
         }
-    }
-}
-
-/// While nobody is there, it says so of each recording that is wanted. It returns when nobody can want one any more.
-async fn missed(mut wanted: watch::Receiver<Option<u64>>, tell: &mut impl FnMut(u64, Option<String>)) {
-    loop {
-        let run = *wanted.borrow_and_update();
-        let said = async {
-            if let Some(run) = run {
-                sleep(PATIENCE).await;
-                warn!("recording {run}: streamer-out is not there");
-                tell(run, None);
-            }
-            std::future::pending::<()>().await;
-        };
-        tokio::select! {
-            () = said => {}
-            changed = wanted.changed() => if changed.is_err() { return },
-        }
+        // Whoever hears it is there as long as this is.
+        let _ = note.send(News::Gone).await;
+        sleep(PAUSE).await;
     }
 }
 
@@ -79,6 +81,7 @@ async fn give(
         let Some(run) = run else { continue };
         info!("recording {run} begins");
         put(&mut to, &Message::Begin { run, config: config.into() }).await?;
+        let (before, mut is_whole) = (queue.left_out(), true);
         queue.open();
         let is_wanted = loop {
             // What is said is always said whole: only the wait for the next packet is broken off.
@@ -88,9 +91,13 @@ async fn give(
                 packet = queue.take() => packet,
             };
             put(&mut to, &Message::Packet(packet)).await?;
+            if is_whole && queue.left_out() > before {
+                is_whole = false;
+                warn!("recording {run}: streamer-out is too slow, pictures are missing in it");
+            }
         };
         queue.close();
-        info!("recording {run} ends");
+        info!("recording {run} ends, {} pictures are missing in it", queue.left_out() - before);
         put(&mut to, &Message::End).await?;
         if !is_wanted {
             return Ok(());
@@ -103,9 +110,9 @@ async fn put(to: &mut OwnedWriteHalf, message: &Message) -> Result<()> {
 }
 
 /// Until it hangs up.
-async fn listen(mut from: OwnedReadHalf, tell: &mut impl FnMut(u64, Option<String>)) -> Result<()> {
-    while let Some(Answer { run, file }) = hear(&mut from).await? {
-        tell(run, file);
+async fn listen(mut from: OwnedReadHalf, note: &mpsc::Sender<News>) -> Result<()> {
+    while let Some(answer) = hear(&mut from).await? {
+        let _ = note.send(News::Said(answer)).await;
     }
     Err(Error::other("it hung up"))
 }

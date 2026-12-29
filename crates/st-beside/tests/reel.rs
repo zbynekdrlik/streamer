@@ -207,7 +207,7 @@ async fn it_is_said_when_whoever_writes_ends_again_and_again() {
     for name in ["b", "c"] {
         let mut out = rig.out().await;
         writes(&mut out, 1, name).await;
-        sleep(Duration::from_secs(1)).await;
+        sleep(Duration::from_secs(2)).await;
         drop(out);
         sleep(Duration::from_secs(1)).await;
     }
@@ -220,7 +220,8 @@ async fn it_is_said_when_whoever_writes_ends_again_and_again() {
     sleep(Duration::from_secs(6)).await;
     drop(out);
     sleep(Duration::from_secs(4)).await;
-    writes(&mut rig.out().await, 1, "e").await;
+    let mut out = rig.out().await;
+    writes(&mut out, 1, "e").await;
     assert_eq!(rig.told(8).await[6..], [(1, Some("d".into())), (1, Some("e".into()))]);
 }
 

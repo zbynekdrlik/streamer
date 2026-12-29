@@ -24,6 +24,9 @@ pub struct Answer {
     pub file: Option<String>,
 }
 
+/// In bytes. A disk takes no longer name.
+const LONGEST_NAME: usize = 255;
+
 const BEGIN: u8 = 1;
 const PICTURE: u8 = 2;
 const KEY_PICTURE: u8 = 3;
@@ -75,7 +78,7 @@ impl Said for Answer {
     fn from_bytes(kind: u8, rest: &[u8]) -> Option<Self> {
         let (run, name) = rest.split_first_chunk()?;
         let file = match kind {
-            WRITES => Some(String::from_utf8(name.to_vec()).ok()?),
+            WRITES if name.len() <= LONGEST_NAME => Some(String::from_utf8(name.to_vec()).ok()?),
             FAILS => None,
             _ => return None,
         };

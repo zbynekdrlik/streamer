@@ -127,11 +127,11 @@ struct Bench {
     queue: Arc<Queue>,
     /// The broadcast that is wanted, and what is said about it.
     wanted: watch::Receiver<Option<u64>>,
-    tell: mpsc::UnboundedSender<(u64, bool)>,
+    tell: watch::Sender<Option<(u64, bool)>>,
     /// The same of the recording.
     reel: Arc<Queue>,
     to_record: watch::Receiver<Option<u64>>,
-    tell_file: mpsc::UnboundedSender<(u64, Option<String>)>,
+    tell_file: watch::Sender<Option<(u64, Option<String>)>>,
     slot: u64,
     /// Slots since the start, also those that were missed.
     passed: u64,
@@ -155,9 +155,9 @@ impl Bench {
         let (rig, queue, reel) = (Shared::default(), Arc::<Queue>::default(), Arc::<Queue>::default());
         let config = EncoderConfig::new().rate_control_mode(RateControlMode::Off).skip_frames(false);
         let encoder = Encoder::with_api_config(OpenH264API::from_source(), config).unwrap();
-        let ((want, wanted), (tell, told)) = (watch::channel(None), mpsc::unbounded_channel());
+        let ((want, wanted), (tell, told)) = (watch::channel(None), watch::channel(None));
         let air = Way { queue: Arc::clone(&queue), wanted: want, told };
-        let ((want, to_record), (tell_file, told)) = (watch::channel(None), mpsc::unbounded_channel());
+        let ((want, to_record), (tell_file, told)) = (watch::channel(None), watch::channel(None));
         let out = Out { air, reel: Way { queue: Arc::clone(&reel), wanted: want, told } };
         let maker = Small { encoder, queues: out.queues(), rig: rig.clone() };
         let engine = Engine::new(desk, taken, rig.clone(), maker, 320_000, FIRST as i64, out).unwrap();
@@ -284,10 +284,10 @@ fn it_makes_a_picture_and_its_sound_for_each_slot() {
 #[test]
 fn a_flood_does_not_hold_up_a_slot() {
     let mut bench = Bench::new();
-    bench.ask("recording", json!({"on": true}));
-    let before = bench.state().rev;
+    let _answer = bench.ask("recording", json!({"on": true}));
+    let before = bench.beats(3).state().rev;
     for n in 0..1000 {
-        bench.tell_file.send((1, Some(format!("{n}.mkv")))).unwrap();
+        bench.tell_file.send(Some((1, Some(format!("{n}.mkv"))))).unwrap();
     }
     let now = bench.beats(1).state();
     assert_eq!(now.recording.file.as_deref(), Some("999.mkv"));
@@ -522,7 +522,7 @@ fn a_broadcast_is_wanted_and_its_connection_said() {
     assert_eq!(bench.state().broadcast.state, OnAir::Connecting);
     assert!(!bench.wanted.has_changed().unwrap(), "it is said once");
     for (is_connected, state) in [(true, OnAir::Live), (false, OnAir::Retrying)] {
-        bench.tell.send((run, is_connected)).unwrap();
+        bench.tell.send(Some((run, is_connected))).unwrap();
         bench.beat(0);
         assert_eq!(bench.state().broadcast.state, state);
     }
@@ -557,7 +557,7 @@ fn a_recording_is_wanted_and_its_file_said() {
     assert_eq!(keys, [0, pictures as u64]);
 
     for (file, state) in [(Some("a.mkv"), Writing::Writing), (None, Writing::Failed)] {
-        bench.tell_file.send((run, file.map(Into::into))).unwrap();
+        bench.tell_file.send(Some((run, file.map(Into::into)))).unwrap();
         bench.beat(0);
         let recording = bench.state().recording;
         assert_eq!((recording.file.as_deref(), recording.state), (file, state));

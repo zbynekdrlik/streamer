@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::fmt::Display;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use dlink::tape::{Tape, place};
@@ -20,11 +21,16 @@ const LATER_MS: u32 = 100;
 /// So many pictures of a page wait for their time. When more come, the first one does not wait any longer.
 const WAIT: usize = 5;
 
+/// Two seconds. What is so far from the present has a wrong time, or the clock was set.
+const FAR: u64 = 96_000;
+
 /// How both pages look and sound. A copy is the same ones.
 pub struct Pages<P>(Arc<Inner<P>>);
 
 struct Inner<P> {
     timing: Timing,
+    /// Where the sound of the last slot began that was asked for.
+    present: AtomicU64,
     pre: Kept<P>,
     post: Kept<P>,
 }
@@ -64,7 +70,8 @@ impl<P: Clone> Pages<P> {
     /// `picture_ms` is how long after its slot the engine makes a picture.
     pub fn new(picture_ms: u32) -> Self {
         let timing = Timing { picture_ms, sound_ms: LATER_MS };
-        Self(Arc::new(Inner { timing, pre: Kept::default(), post: Kept::default() }))
+        let present = AtomicU64::new(0);
+        Self(Arc::new(Inner { timing, present, pre: Kept::default(), post: Kept::default() }))
     }
 
     /// Notes what `streamer-pages` says, or that it is gone. `keep` copies the planes of a picture to where it waits for
@@ -72,7 +79,13 @@ impl<P: Clone> Pages<P> {
     pub fn hear<E: Display>(&self, message: Option<Message>, keep: impl FnOnce(&[u8]) -> Result<P, E>) {
         match message {
             Some(Message::Picture { page, at_ns, planes }) => self.of(page).draw(at_ns, keep(&planes)),
-            Some(Message::Sound { page, at_ns, frames }) => self.of(page).tape.write(place(at_ns), &frames),
+            Some(Message::Sound { page, at_ns, frames }) => {
+                let (at, present) = (place(at_ns), self.0.present.load(Ordering::Relaxed));
+                // The tape would forget the right sound for it.
+                if at.abs_diff(present) <= FAR {
+                    self.of(page).tape.write(at, &frames);
+                }
+            }
             Some(Message::Lives { works: [pre, post] }) => self.work(pre, post),
             None => self.work(false, false),
         }
@@ -81,16 +94,24 @@ impl<P: Clone> Pages<P> {
     /// How a page looks in the picture of this slot. To be asked in the order of the slots.
     pub fn picture(&self, page: Page, slot: Slot) -> Option<P> {
         // The nearest one, so that the picture is at most half a slot from its sound.
-        let until = self.0.timing.begin(slot) + PICTURE as u64 / 2;
+        let until = self.begin(slot) + PICTURE as u64 / 2;
         let looks = &mut *self.of(page).looks();
-        while let Some((_, picture)) = looks.waiting.pop_front_if(|(at, _)| *at <= until) {
+        // One with a wrong time goes out now. The page can stand still, so another one does not have to come.
+        let is_due = |(at, _): &mut (u64, P)| *at <= until || *at - until > FAR;
+        while let Some((_, picture)) = looks.waiting.pop_front_if(is_due) {
             looks.shown = Some(picture);
         }
         looks.shown.clone()
     }
 
     pub fn sound(&self, page: Page, slot: Slot) -> [Frame; PICTURE] {
-        cut(&self.of(page).tape, self.0.timing.begin(slot))
+        cut(&self.of(page).tape, self.begin(slot))
+    }
+
+    fn begin(&self, slot: Slot) -> u64 {
+        let begin = self.0.timing.begin(slot);
+        self.0.present.store(begin, Ordering::Relaxed);
+        begin
     }
 
     pub fn signal(&self, page: Page) -> Signal {
@@ -181,6 +202,7 @@ mod tests {
     #[test]
     fn sound_goes_out_with_the_picture_of_the_same_time() {
         let pages = Pages::new(893);
+        assert_eq!(shown(&pages, Page::Pre, 0..1), [None]);
         let begins = made(3) - 100 * MS;
         let frames: Vec<Frame> = (0..2 * PICTURE).map(|n| [n as f32, 1.0]).collect();
         for (n, packet) in frames.chunks(480).enumerate() {

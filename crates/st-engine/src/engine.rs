@@ -15,6 +15,10 @@ use crate::shown::{Shown, Watcher};
 /// A key picture comes at least every two seconds.
 const KEY: u64 = 60;
 
+/// So many requests are answered in a slot at most. The others wait for the next one, so that a flood of them does not
+/// hold up the broadcast.
+const REQUESTS: usize = 16;
+
 /// Where the pictures and the sound come from.
 pub trait Sources {
     /// A picture as it waits for its turn.
@@ -40,11 +44,17 @@ pub struct Way<T> {
     pub queue: Arc<Queue>,
     /// The number of the broadcast or of the recording that is wanted, or none.
     pub wanted: watch::Sender<Option<u64>>,
-    /// Such a number, and how it stands with it.
-    pub told: mpsc::UnboundedReceiver<(u64, T)>,
+    /// Such a number, and how it stands with it. Only the last word counts, however many there are.
+    pub told: watch::Receiver<Option<(u64, T)>>,
 }
 
-impl<T> Way<T> {
+impl<T: Clone> Way<T> {
+    /// What was told since the last time.
+    fn news(&mut self) -> Option<(u64, T)> {
+        let told = self.told.borrow_and_update();
+        told.has_changed().then(|| told.clone()).flatten()
+    }
+
     fn want(&self, run: Option<u64>) {
         self.wanted.send_if_modified(|last| std::mem::replace(last, run) != run);
     }
@@ -141,13 +151,14 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         // that it missed, because only the next tick tells of them.
         let began_ms = *self.began_ms.get_or_insert(now.run_ms);
         let now = Now { run_ms: began_ms + self.passed * 100 / 3, ..now };
-        while let Ok(request) = self.requests.try_recv() {
+        for _ in 0..REQUESTS {
+            let Ok(request) = self.requests.try_recv() else { break };
             self.desk.serve(request, now, || self.sources.inputs());
         }
-        while let Ok((run, is_connected)) = self.out.air.told.try_recv() {
+        if let Some((run, is_connected)) = self.out.air.news() {
             self.desk.hear(News::Connected { run, is_connected }, now);
         }
-        while let Ok((run, file)) = self.out.reel.told.try_recv() {
+        if let Some((run, file)) = self.out.reel.news() {
             self.desk.hear(News::Recorded { run, file }, now);
         }
         self.desk.step(now);

@@ -124,6 +124,8 @@ mod tests {
     #[test]
     fn a_page_is_seen_and_heard_as_itself() {
         let mut live = live();
+        // The pages know the present by the slots.
+        assert_eq!(live.sound(SourceId::Pre, Slot(FIRST.0 - 1)), [[0.0; 2]; PICTURE]);
         let at_ns = (FIRST.0 as i64 * 100 / 3 + 793) * 1_000_000;
         for (page, level) in [(Page::Pre, 0.25), (Page::Post, 0.5)] {
             let picture = Message::Picture { page, at_ns, planes: Vec::new() };

@@ -21,7 +21,7 @@ use st_picture::{Picture, Size};
 use st_send::Queue;
 use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 use wstack_state::Link;
@@ -29,7 +29,7 @@ use wstack_state::Link;
 /// Slots of the grid in a second.
 const RATE: u32 = 30;
 
-/// Besides those that wait for their turn: what the encoder and the small picture hold, what is shown, and what comes
+/// In each shelf, besides those that wait for their turn: what the encoder and the small picture hold, what is shown, and what comes
 /// just now.
 const HELD: usize = Encoder::HOLDS + Offer::HOLDS + 4;
 
@@ -114,8 +114,9 @@ fn main() -> anyhow::Result<()> {
     let size = Size::new(1920, 1080)?;
     let both = Both::open(&Choice::Best)?;
     let waiting = (u64::from(args.latency_ms) * u64::from(RATE)).div_ceil(1000) as usize;
-    let shelf = Shelf::new(both.card(), size, waiting + Pages::<Held>::HOLDS + HELD)?;
-    let page_shelf = shelf.clone();
+    let shelf = Shelf::new(both.card(), size, waiting + HELD)?;
+    // Of their own, so that no page takes a room of the strih.
+    let page_shelf = Shelf::new(both.card(), size, Pages::<Held>::HOLDS + HELD)?;
     let line =
         Line { from: args.strih, listen: args.listen, hold_ms: args.hold_ms, latency_ms: args.latency_ms };
     let keep = move |arrived: &Arrived| {
@@ -174,7 +175,7 @@ fn main() -> anyhow::Result<()> {
     let config = engine.config().to_vec();
     runtime.spawn(async move {
         // The engine is gone when nobody hears it.
-        let tell = |run, file| drop(reel_tell.send((run, file)));
+        let tell = |run, file| drop(reel_tell.send(Some((run, file))));
         st_beside::reel::offer(reel_socket, &config, &reel_queue, reel_wanted, tell).await;
     });
     let mut systemd = Systemd::ready();
@@ -195,10 +196,10 @@ fn main() -> anyhow::Result<()> {
 }
 
 /// What is at the other end of a [`Way`]: what is wanted, and where it is said how it stands.
-type Beyond<T> = (watch::Receiver<Option<u64>>, mpsc::UnboundedSender<(u64, T)>);
+type Beyond<T> = (watch::Receiver<Option<u64>>, watch::Sender<Option<(u64, T)>>);
 
 fn way<T>() -> (Way<T>, Beyond<T>) {
-    let ((wanted, wants), (tell, told)) = (watch::channel(None), mpsc::unbounded_channel());
+    let ((wanted, wants), (tell, told)) = (watch::channel(None), watch::channel(None));
     (Way { queue: Arc::new(Queue::default()), wanted, told }, (wants, tell))
 }
 

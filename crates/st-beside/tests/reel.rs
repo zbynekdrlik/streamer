@@ -314,3 +314,25 @@ async fn a_file_is_complete_after_the_recording() {
     timeout(SOON, is_told).await.expect("it is not said");
     assert_eq!(*rig.finished.lock().unwrap(), ["/disk/a ž.mkv"]);
 }
+
+/// It reads nothing while it ends its last file, so the engine stands in the middle of a picture then.
+#[tokio::test]
+async fn its_last_word_is_heard_in_the_middle_of_a_picture() {
+    // Which of the two the engine sees first is chance.
+    for _ in 0..20 {
+        let rig = Rig::new();
+        let mut out = rig.out().await;
+        rig.want(Some(1));
+        rig.opened().await;
+        rig.queue.put(Packet::Picture(Picture { slot: 1, is_key: true, data: vec![1; 4 << 20] }));
+        sleep(Duration::from_millis(10)).await;
+        say(&mut out, &Answer::Finished("/disk/a.mkv".into())).await.unwrap();
+        drop(out);
+        let is_told = async {
+            while rig.finished.lock().unwrap().is_empty() {
+                sleep(Duration::from_millis(1)).await;
+            }
+        };
+        timeout(Duration::from_secs(1), is_told).await.expect("it is lost");
+    }
+}

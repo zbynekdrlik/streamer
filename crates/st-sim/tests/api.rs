@@ -3,6 +3,7 @@
 mod common;
 
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use axum::Router;
 use common::{Client, fetch, get, post, pretend};
@@ -218,9 +219,12 @@ async fn it_says_what_comes_from_the_strih() {
         assert_eq!(inputs["sinceMs"], first["sinceMs"]);
         inputs[of][what].clone()
     };
-    while count("picture", "lost").await != 3 || count("picture", "received").await == 0 {
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
+    let counted = async {
+        while count("picture", "lost").await != 3 || count("picture", "received").await == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), counted).await.expect("they are not counted");
     assert_eq!(count("sound", "signal").await, "lost");
     assert!(count("sound", "lost").await.as_u64().unwrap() >= 480);
     // Nothing at all to say is no fault, and what it does not know is one.

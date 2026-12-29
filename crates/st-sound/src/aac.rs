@@ -34,7 +34,7 @@ impl Aac {
         // A decoder gives out each packet's sound with the next one. So the first packet has what was before the start,
         // which is silence.
         let next = start - encoder.priming_samples() as i64;
-        Ok(Self { encoder, config, cutter: Cutter { waits: Vec::with_capacity(2 * LENGTH), next } })
+        Ok(Self { encoder, config, cutter: Cutter { waits: Vec::new(), next } })
     }
 
     /// What a decoder has to know before the first packet (AudioSpecificConfig).
@@ -63,16 +63,15 @@ impl Cutter {
         frames: &[Frame],
         mut encode: impl FnMut(&[f64]) -> Result<Vec<u8>, Error>,
     ) -> Vec<Result<Packet, Error>> {
+        self.waits.extend(frames.iter().flat_map(|frame| frame.map(clean)));
+        let (full, rest) = self.waits.as_chunks::<{ 2 * LENGTH }>();
         let mut packets = Vec::new();
-        for frame in frames {
-            self.waits.extend(frame.map(clean));
-            if self.waits.len() == 2 * LENGTH {
-                let at = self.next;
-                packets.push(encode(&self.waits).map(|data| Packet { at, data }));
-                self.next += LENGTH as i64;
-                self.waits.clear();
-            }
+        for samples in full {
+            let at = self.next;
+            packets.push(encode(samples).map(|data| Packet { at, data }));
+            self.next += LENGTH as i64;
         }
+        self.waits = rest.to_vec();
         packets
     }
 }

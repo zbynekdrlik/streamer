@@ -114,7 +114,12 @@ async fn a_recording_begins_with_a_key_picture_and_ends() {
     say(&mut out, &Answer { run: 7, file: None }).await.unwrap();
     assert_eq!(rig.told(2).await, [(7, Some("a ž.mkv".into())), (7, None)]);
 
+    // What waited until the end belongs to it.
+    [picture(5, false), picture(6, false)].map(|packet| rig.queue.put(packet));
     rig.want(None);
+    for slot in 5..7 {
+        assert_eq!(next(&mut out).await, Some(Message::Packet(picture(slot, false))));
+    }
     assert_eq!(next(&mut out).await, Some(Message::End));
     assert!(!rig.queue.wants_key());
     rig.nobody_is_missed();
@@ -181,6 +186,10 @@ async fn it_is_said_when_no_file_is_named() {
     rig.want(Some(2));
     sleep(Duration::from_millis(5100)).await;
     assert_eq!(rig.told(0).await[2..], [(2, None)]);
+    // A late word about the one before it says nothing of this one.
+    writes(&mut out, 1, "a").await;
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(rig.told(0).await.len(), 3);
     // Without a recording nothing is to be written.
     rig.want(None);
     sleep(Duration::from_secs(60)).await;

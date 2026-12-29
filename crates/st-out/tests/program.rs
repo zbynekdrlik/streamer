@@ -136,6 +136,13 @@ async fn a_file_is_whole_when_the_engine_is_gone_and_when_the_program_ends() {
         }
         engine.offers.abort();
         let _ = timeout(SOON, engine.offers).await;
+        let file = folder.path().join(names.last().unwrap());
+        let is_whole = async {
+            while !shown(&file).1 {
+                sleep(Duration::from_millis(50)).await;
+            }
+        };
+        timeout(SOON, is_whole).await.expect("it waits for the next engine");
     }
     let files = files(folder.path());
     assert_eq!(files, names.iter().map(|name| folder.path().join(name)).collect::<Vec<_>>());
@@ -161,6 +168,8 @@ async fn a_folder_that_is_not_there_is_said_and_not_made() {
             }
         }
     };
-    assert_eq!(timeout(SOON, said).await.expect("it says nothing"), (3, None));
+    // After five seconds the engine would say it by itself.
+    let soon = Duration::from_secs(4);
+    assert_eq!(timeout(soon, said).await.expect("it says nothing"), (3, None));
     assert!(!away.exists());
 }

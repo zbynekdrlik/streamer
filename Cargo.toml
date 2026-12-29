@@ -21,6 +21,7 @@ camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.8.0"
 card-compute = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.8.0" }
 card-encode = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.8.0", features = ["vulkan"] }
 card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.8.0", features = ["vulkan"] }
+dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.6.0" }
 grid-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.8.0" }
 rig-service = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.8.0" }
 wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.20.0" }
@@ -32,6 +33,7 @@ futures-util = { version = "0.3", features = ["sink"] }
 jiff = "0.2"
 oxideav-aac = "0.2"
 schemars = "0.9"
+sd-notify = "0.5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_path_to_error = "0.1"

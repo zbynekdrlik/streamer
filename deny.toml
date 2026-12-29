@@ -34,4 +34,4 @@ wildcards = "allow"
 unknown-registry = "deny"
 unknown-git = "deny"
 # Our own shared parts have releases there and nowhere else.
-allow-git = ["https://github.com/zbynekdrlik/vstack", "https://github.com/zbynekdrlik/wstack"]
+allow-git = ["https://github.com/zbynekdrlik/dstack", "https://github.com/zbynekdrlik/dsync", "https://github.com/zbynekdrlik/vstack", "https://github.com/zbynekdrlik/wstack"]

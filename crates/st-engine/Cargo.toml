@@ -5,17 +5,37 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "streamer-engine"
+path = "src/main.rs"
+
 [dependencies]
 anyhow.workspace = true
+card-encode.workspace = true
+clap.workspace = true
+dlink.workspace = true
 grid-source.workspace = true
+sd-notify.workspace = true
 st-api.workspace = true
+st-card.workspace = true
 st-core.workspace = true
 st-desk.workspace = true
+st-picture.workspace = true
 st-send.workspace = true
 st-sound.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
 wstack-state = { workspace = true, features = ["link"] }
+
+# These two need a card that encodes, and fail without one. CI has none, so nobody runs them who does not name them.
+[[test]]
+name = "card"
+test = false
+
+[[test]]
+name = "program"
+test = false
 
 [dev-dependencies]
 # The sender of the strih, for the tests of what comes from it.
@@ -23,9 +43,9 @@ camera-box-jxs.workspace = true
 futures-util.workspace = true
 openh264 = "0.9"
 serde_json.workspace = true
-st-picture.workspace = true
 symphonia-codec-aac.workspace = true
 symphonia-core.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

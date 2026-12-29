@@ -152,6 +152,9 @@ pub struct Recording {
     /// The client that asked for it. Missing when streamer did it by its own rule.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub by: Option<String>,
+    /// When it was asked for, in ms since 1970. Only while it is on.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub since_ms: Option<u64>,
     /// When the recording ends by itself, in ms since 1970.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub ends_at_ms: Option<u64>,

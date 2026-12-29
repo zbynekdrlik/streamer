@@ -7,12 +7,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, ensure};
 use card_encode::vulkan::EncodeError;
+use st_api::SourceId;
 use st_card::{Both, Encoded, Encoder, Held, Offer, Shelf};
-use st_picture::{Picture, Share, Size};
+use st_picture::{Picture, Seen, Share, Size};
 use st_send::{Packet, Queue};
 use tracing::error;
 
-use crate::engine::Maker;
+use crate::engine::{Maker, Pictures};
 use crate::shown::{Fade, Shown};
 
 /// So long the thread of the packets waits at once.
@@ -46,10 +47,10 @@ impl OnCard {
         Ok(Self { encoder, taking, page, black, last: None })
     }
 
-    fn show(&mut self, shown: st_card::Shown, preview: Option<Held>) {
+    fn show(&mut self, sources: Pictures<Held>, seen: &Seen) {
         let Some(page) = self.page.as_mut().filter(|page| page.is_seen()) else { return };
         let due = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos() as i64);
-        if let Err(e) = page.show(shown, preview.unwrap_or_else(|| self.black.clone()), due) {
+        if let Err(e) = page.show(sources.0, seen, due) {
             error!("the page has no picture any more: {e}");
             // Its end waits for the card, and the broadcast does not.
             let page = self.page.take();
@@ -62,21 +63,28 @@ impl Maker<Held> for OnCard {
     fn make(
         &mut self,
         number: i64,
-        shown: Shown<Option<Held>>,
-        preview: Option<Held>,
+        sources: Pictures<Option<Held>>,
+        shown: Shown<SourceId>,
+        preview: SourceId,
         is_key: bool,
     ) -> anyhow::Result<()> {
         ensure!(self.taking.goes_on(), "nobody takes the encoded pictures any more");
         // The page's pictures are encoded on the same card. It gets none while the last one of the broadcast is not done.
         let is_in_time = self.last.replace(number).is_none_or(|last| self.taking.has(last));
-        let Shown { first, fade } = shown.map(|picture| picture.unwrap_or_else(|| self.black.clone()));
-        let fade = fade.map(|Fade { to, passed, all }| (to, Share::of(passed, all)));
-        let shown = st_card::Shown { first, fade };
-        let made = self.encoder.make(number, shown.clone(), is_key);
+        let sources = Pictures(sources.0.map(|picture| picture.unwrap_or_else(|| self.black.clone())));
+        let share = |fade: &Fade<_>| Share::of(fade.passed, fade.all);
+        let Shown { first, fade } = shown;
+        let out = st_card::Shown {
+            first: sources.of(first).clone(),
+            fade: fade.map(|fade| (sources.of(fade.to).clone(), share(&fade))),
+        };
+        let made = self.encoder.make(number, out, is_key);
         made.with_context(|| format!("picture {number}"))?;
         // The broadcast comes first on the card.
         if is_in_time {
-            self.show(shown, preview);
+            let place = Pictures::<Held>::place;
+            let fade = fade.map(|fade| (place(fade.to), share(&fade)));
+            self.show(sources, &Seen { first: place(first), fade, preview: place(preview) });
         }
         Ok(())
     }

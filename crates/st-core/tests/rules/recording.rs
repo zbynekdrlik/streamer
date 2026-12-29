@@ -45,6 +45,24 @@ fn a_test_is_not_recorded() {
 }
 
 #[test]
+fn it_says_since_when_it_runs() {
+    let since = |bench: &Bench| bench.state().recording.since_ms;
+    let mut bench = Bench::new();
+    bench.deck(&broadcast(true));
+    assert_eq!(since(&bench), None);
+    let began = bench.wait(5000).now.wall_ms;
+    bench.deck(&cut_to(Pro));
+    assert_eq!(since(&bench), Some(began));
+    bench.wait(60_000).deck(&cut_to(Post)).wait(10_000).deck(&record(true));
+    assert_eq!((since(&bench), end(&bench)), (Some(began), None), "it is the same one");
+    bench.deck(&record(false));
+    assert_eq!(since(&bench), None);
+    let again = bench.wait(1000).now.wall_ms;
+    bench.deck(&record(true));
+    assert_eq!(since(&bench), Some(again));
+}
+
+#[test]
 fn it_ends_half_a_minute_after_post() {
     let mut bench = service();
     bench.wait(3_600_000).deck(&fade_to(Post));

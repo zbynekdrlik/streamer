@@ -9,6 +9,10 @@ license.workspace = true
 name = "streamer-sim"
 path = "src/main.rs"
 
+[features]
+# With the page for a browser.
+ui = ["st-server/ui"]
+
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
@@ -16,6 +20,7 @@ clap.workspace = true
 jiff.workspace = true
 serde.workspace = true
 st-api.workspace = true
+st-beside.workspace = true
 st-core.workspace = true
 st-desk.workspace = true
 st-server.workspace = true
@@ -26,6 +31,7 @@ wstack-state = { workspace = true, features = ["link"] }
 
 [dev-dependencies]
 futures-util.workspace = true
+opus = "0.4"
 serde_json.workspace = true
 tempfile.workspace = true
 tokio-tungstenite.workspace = true

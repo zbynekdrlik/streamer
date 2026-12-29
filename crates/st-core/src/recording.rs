@@ -13,6 +13,8 @@ pub struct WantedRecording {
     pub on: bool,
     /// None when streamer did it by its own rule.
     pub by: Option<String>,
+    /// When it was asked for, in ms since 1970.
+    pub since_ms: Option<u64>,
     /// When it ends by itself, in ms since 1970.
     pub ends_at_ms: Option<u64>,
     /// How many times it has begun. What is told about an earlier one does not count.
@@ -43,22 +45,24 @@ impl Tape {
     }
 
     /// `by` is none when streamer does it by its own rule. One that runs already goes on, without an end.
-    pub fn begin(&mut self, by: Option<&str>) {
+    pub fn begin(&mut self, by: Option<&str>, now: Now) {
         if self.wanted.on {
             self.wanted.ends_at_ms = None;
             self.ends_at_run_ms = None;
         } else {
-            self.become_new(true, by);
+            self.become_new(by, Some(now.wall_ms));
         }
     }
 
     pub fn end(&mut self, by: Option<&str>) {
-        self.become_new(false, by);
+        self.become_new(by, None);
     }
 
-    fn become_new(&mut self, on: bool, by: Option<&str>) {
+    /// It runs since then, or not at all.
+    fn become_new(&mut self, by: Option<&str>, since_ms: Option<u64>) {
+        let on = since_ms.is_some();
         let run = self.wanted.run + u64::from(on);
-        self.wanted = WantedRecording { on, by: by.map(Into::into), ends_at_ms: None, run };
+        self.wanted = WantedRecording { on, by: by.map(Into::into), since_ms, ends_at_ms: None, run };
         self.ends_at_run_ms = None;
         self.written = Written::NotYet;
     }
@@ -94,6 +98,7 @@ impl Tape {
         Recording {
             on: self.wanted.on,
             by: self.wanted.by.clone(),
+            since_ms: self.wanted.since_ms.filter(|_| self.wanted.on),
             ends_at_ms: self.wanted.ends_at_ms,
             state,
             file,

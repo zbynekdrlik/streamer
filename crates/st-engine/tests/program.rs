@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use st_api::{Ask, Inputs, PictureInput, Signal, SourceId, StreamerApi};
 use st_beside::pages::{self, Page};
 use st_beside::reel::Message;
+use st_beside::sound::Heard;
 use st_beside::{hear, say};
 use st_card::card_share::{ShareName, ShareReader};
 use st_send::{Packet, Picture};
@@ -91,6 +92,7 @@ impl Rig {
         let mut command = Command::new(env!("CARGO_BIN_EXE_streamer-engine"));
         command.arg("--out").arg(folder.join("out.sock"));
         command.arg("--pages").arg(folder.join("pages.sock"));
+        command.arg("--sounds").arg(folder.join("sounds.sock"));
         command.arg("--link").arg(folder.join("engine.sock")).arg("--keep").arg(folder);
         command.args(["--box", "test", "--strih", "strih-test", "--listen", &self.listen]);
         command.args(["--hold-ms", "60", "--latency-ms", "600", "--sound-ms", "147"]);
@@ -273,7 +275,7 @@ async fn a_page_goes_out() {
 }
 
 /// Its picture and its sound go out with the slot of their time, and a flood of them takes nothing from the strih.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn a_page_goes_out_at_its_time() {
     let rig = Rig::new();
     let log = rig.folder.path().join("log");
@@ -292,6 +294,18 @@ async fn a_page_goes_out_at_its_time() {
     let mut out = rig.connected("out.sock").await;
     let begin = timeout(SOON, hear(&mut out)).await.unwrap().unwrap();
     let Some(Message::Begin { config, .. }) = begin else { panic!("{begin:?}") };
+
+    // Beside the rest: whoever is slow misses pieces.
+    let mut sounds = rig.connected("sounds.sock").await;
+    let tone_heard = tokio::spawn(async move {
+        while let Some(Heard { slot, program, preview }) = hear(&mut sounds).await.unwrap() {
+            assert!(program.len() == 1600 && preview == [[0.0; 2]; 1600], "PRO has no sound here");
+            if program.iter().any(|[left, _]| *left != 0.0) {
+                return slot;
+            }
+        }
+        panic!("it hung up");
+    });
 
     // The begin of a slot, so that it is clear which one is the nearest.
     let slot = now() / 1_000_000 * 3 / 100 + 15;
@@ -333,6 +347,7 @@ async fn a_page_goes_out_at_its_time() {
     );
     let late = loud.unwrap() - expected * 1600;
     assert!((-240..240).contains(&late), "the tone comes {late} samples after the picture");
+    assert_eq!(timeout(SOON, tone_heard).await.expect("no tone").unwrap(), expected);
     let log = std::fs::read_to_string(log).unwrap();
     assert!(!log.contains("cannot be"), "{log}");
 }

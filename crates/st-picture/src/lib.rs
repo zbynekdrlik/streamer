@@ -18,7 +18,7 @@ mod picture;
 mod share;
 
 pub use bgra::of_a_page;
-pub use page::Page;
+pub use page::{Page, Seen};
 pub use picture::{Error, Picture, Program, Size};
 pub use share::Share;
 

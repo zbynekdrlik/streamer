@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
@@ -27,8 +27,12 @@ dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.6.0" }
 grid-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.9.0" }
 recording-file = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.9.0" }
 rig-service = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.9.0" }
-wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.21.0" }
-wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.21.0" }
+wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0" }
+wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0" }
+wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0" }
+wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.23.0" }
+astack-core = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.15.0" }
+astack-loudness = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.15.0" }
 aide = { version = "0.15", features = ["axum", "axum-json"] }
 anyhow = "1"
 axum = "0.8"
@@ -58,6 +62,8 @@ all = { level = "deny", priority = -1 }
 
 # Without it a second of sound takes the tests longer than a second.
 [profile.dev.package.oxideav-aac]
+opt-level = 3
+[profile.dev.package.astack-core]
 opt-level = 3
 
 # cargo-mutants builds with this profile.

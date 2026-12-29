@@ -225,7 +225,8 @@ fn nothing_is_lost_while_the_disk_begins_a_file() {
     assert_eq!(first.sound, heard(&packets, 0));
     assert_shows(&second, 200, 250);
     assert!(first.has_index && second.has_index);
-    assert_eq!(disk.sure.load(Ordering::Relaxed), 2, "each at its end");
+    // Each at its end, and more often when all of this takes seconds.
+    assert!(disk.sure.load(Ordering::Relaxed) >= 2);
 }
 
 #[test]

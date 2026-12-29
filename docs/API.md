@@ -200,6 +200,6 @@ People are `companion` and `page`; `--people` says others. `--box` is the name o
 | `PUT` | Body | What happens |
 |---|---|---|
 | `/sim/sources/{id}/signal` | `{"signal": "ok"}`, `late`, `lost`, `off` | a picture comes, too late, or not at all; with `pro` its counts go that way too |
-| `/sim/inputs` | `{"picture": {"lost": 3}, "sound": {"lost": 480, "signal": "lost"}}`, or a part of it | so many of the next pictures and samples are lost, less than half a second of them (an outage is the `signal` above), and the sound comes (`ok`) or not |
+| `/sim/inputs` | `{"picture": {"lost": 3}, "sound": {"lost": 480, "signal": "lost"}}`, or a part of it | so many of the next pictures and samples are lost, less than half a second of them, and the sound comes (`ok`) or not. An outage of the picture is the `signal` above, one of the sound the `signal` here |
 | `/sim/restreamer` | `{"works": false}` | an outage of the broadcast |
 | `/sim/disk` | `{"works": false}` | the recording cannot be written |

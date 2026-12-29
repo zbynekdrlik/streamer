@@ -236,12 +236,13 @@ fn after_an_error_it_goes_on_with_another_file() {
     assert!(second.has_index && second.pictures.len() == 30, "{second:?}");
 }
 
-/// The disk is away, or it was put in only now.
+/// It went away just now, so nobody knew before that no file can begin.
 #[test]
 fn a_folder_that_is_not_there_is_tried_again() {
     let folder = tempfile::tempdir().unwrap();
     let disk = folder.path().join("disk");
-    let (mut writer, now) = (Writer::new(Folder::new(&disk), 0, SIZE), Instant::now());
+    let mine = Mine { folder: Folder::new(&disk), ..Mine::new(&folder) };
+    let (mut writer, now) = (Writer::new(mine, 0, SIZE), Instant::now());
     let mut played = Played::new();
     writer.hear(begin(&played, 1), now);
     write(&mut writer, played.slots(1, 1), now);

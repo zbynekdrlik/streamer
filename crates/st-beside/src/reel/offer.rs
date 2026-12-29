@@ -96,7 +96,9 @@ async fn give(
                 warn!("recording {run}: streamer-out is too slow, pictures are missing in it");
             }
         };
-        queue.close();
+        for packet in queue.close() {
+            put(&mut to, &Message::Packet(packet)).await?;
+        }
         info!("recording {run} ends, {} pictures are missing in it", queue.left_out() - before);
         put(&mut to, &Message::End).await?;
         if !is_wanted {

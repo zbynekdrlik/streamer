@@ -115,7 +115,7 @@ async fn a_recording_begins_with_a_key_picture_and_ends() {
     assert_eq!(rig.told(2).await, [(7, Some("a ž.mkv".into())), (7, None)]);
 
     // What waited until the end belongs to it.
-    [picture(5, false), picture(6, false)].map(|packet| rig.queue.put(packet));
+    (5..7).for_each(|slot| rig.queue.put(picture(slot, false)));
     rig.want(None);
     for slot in 5..7 {
         assert_eq!(next(&mut out).await, Some(Message::Packet(picture(slot, false))));

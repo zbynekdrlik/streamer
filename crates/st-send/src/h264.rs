@@ -9,20 +9,14 @@ const HIGH: [u8; 4] = [100, 110, 122, 144];
 
 /// The units of a picture with start codes, without these codes.
 fn units(data: &[u8]) -> impl Iterator<Item = &[u8]> {
-    let mut rest = after_code(data);
-    std::iter::from_fn(move || {
-        let from = rest?;
-        let end = from.windows(3).position(|bytes| bytes == [0, 0, 1]).unwrap_or(from.len());
-        rest = after_code(&from[end..]);
+    let codes = || data.windows(3).enumerate().filter(|(_, bytes)| *bytes == [0, 0, 1]).map(|(at, _)| at);
+    let ends = codes().skip(1).chain([data.len()]);
+    codes().zip(ends).filter_map(|(code, end)| {
+        let unit = &data[code + 3..end];
         // A longer start code begins with one more 0, and no unit ends with one.
-        let length = from[..end].iter().rposition(|byte| *byte != 0).map_or(0, |last| last + 1);
-        Some(&from[..length])
+        let last = unit.iter().rposition(|byte| *byte != 0)?;
+        Some(&unit[..=last])
     })
-    .filter(|unit| !unit.is_empty())
-}
-
-fn after_code(data: &[u8]) -> Option<&[u8]> {
-    data.windows(3).position(|bytes| bytes == [0, 0, 1]).map(|at| &data[at + 3..])
 }
 
 fn kind(unit: &[u8]) -> u8 {

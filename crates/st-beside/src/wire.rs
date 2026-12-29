@@ -16,6 +16,17 @@ pub trait Said: Sized {
     fn from_bytes(kind: u8, rest: &[u8]) -> Option<Self>;
 }
 
+/// Left and right of each moment, one after the other.
+pub(crate) fn bytes_of(frames: &[[f32; 2]]) -> impl Iterator<Item = u8> {
+    frames.as_flattened().iter().flat_map(|sample| sample.to_be_bytes())
+}
+
+pub(crate) fn frames_of(bytes: &[u8]) -> Option<Vec<[f32; 2]>> {
+    let (samples, []) = bytes.as_chunks::<4>() else { return None };
+    let (frames, []) = samples.as_chunks::<2>() else { return None };
+    Some(frames.iter().map(|frame| frame.map(f32::from_be_bytes)).collect())
+}
+
 /// The next one that comes, which is this program.
 pub(crate) async fn accept(socket: &UnixListener, who: &str) -> UnixStream {
     loop {

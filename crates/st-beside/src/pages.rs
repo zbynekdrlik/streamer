@@ -7,7 +7,7 @@ use tokio::net::UnixListener;
 use tokio::time::timeout;
 use tracing::warn;
 
-use crate::wire::accept;
+use crate::wire::{accept, bytes_of, frames_of};
 use crate::{Said, hear};
 
 /// It says once a second that it lives. After this it hangs.
@@ -48,9 +48,7 @@ impl Said for Message {
         match self {
             Self::Picture { page, at_ns, planes } => [&head(PICTURE, page, at_ns)[..], planes].concat(),
             Self::Sound { page, at_ns, frames } => {
-                let mut bytes = head(SOUND, page, at_ns);
-                bytes.extend(frames.as_flattened().iter().flat_map(|sample| sample.to_be_bytes()));
-                bytes
+                head(SOUND, page, at_ns).into_iter().chain(bytes_of(frames)).collect()
             }
             Self::Lives { works: [pre, post] } => vec![LIVE, u8::from(*pre), u8::from(*post)],
         }
@@ -71,12 +69,7 @@ impl Said for Message {
         let at_ns = i64::from_be_bytes(*at_ns);
         match kind {
             PICTURE => Some(Self::Picture { page, at_ns, planes: data.to_vec() }),
-            SOUND => {
-                let (samples, []) = data.as_chunks::<4>() else { return None };
-                let (frames, []) = samples.as_chunks::<2>() else { return None };
-                let frames = frames.iter().map(|frame| frame.map(f32::from_be_bytes)).collect();
-                Some(Self::Sound { page, at_ns, frames })
-            }
+            SOUND => Some(Self::Sound { page, at_ns, frames: frames_of(data)? }),
             _ => None,
         }
     }

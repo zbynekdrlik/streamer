@@ -11,6 +11,7 @@ use clap::Parser;
 use dlink::{Config, Place};
 use grid_source::{Arrived, Decoded, Grid, Ticks};
 use sd_notify::NotifyState;
+use st_beside::sound;
 use st_card::card_compute::Choice;
 use st_card::card_share::ShareName;
 use st_card::{Both, Encoder, Held, Offer, Shelf};
@@ -50,6 +51,9 @@ struct Args {
     /// The unix socket where `streamer-pages` brings PRE and POST.
     #[arg(long)]
     pages: PathBuf,
+    /// The unix socket where `streamer-server` hears what goes out and the preview.
+    #[arg(long)]
+    sounds: PathBuf,
     /// The name of this computer.
     #[arg(long = "box")]
     box_name: String,
@@ -150,6 +154,9 @@ fn main() -> anyhow::Result<()> {
     runtime.spawn(wstack_state::serve_socket(socket, link));
     let reel_socket = wstack_state::bind(&args.out).context("the socket for a recording")?;
     let page_socket = wstack_state::bind(&args.pages).context("the socket for the pages")?;
+    let sound_socket = wstack_state::bind(&args.sounds).context("the socket for the sound")?;
+    let sounds = sound::sounds();
+    runtime.spawn(sound::serve(sound_socket, sounds.clone()));
     runtime.spawn(st_beside::pages::serve(page_socket, move |message| {
         pages.hear(message, |planes| {
             let picture = Picture::in_one(size, planes).map_err(|e| e.to_string())?;
@@ -161,7 +168,7 @@ fn main() -> anyhow::Result<()> {
     // Nobody is at the other end yet: the connection comes with the next version of restreamer (#4).
     let air = way().0;
     let (reel, (reel_wanted, reel_tell)) = way();
-    let out = Out { air, reel };
+    let out = Out { air, reel, sounds };
     let reel_queue = Arc::clone(&out.reel.queue);
     let page = args.share.and_then(|folder| {
         let offer = ShareName::under(folder, PAGE).map_err(anyhow::Error::from);

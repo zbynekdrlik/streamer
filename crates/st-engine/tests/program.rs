@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use st_api::{Ask, Inputs, Signal, SourceId, StreamerApi};
 use st_beside::pages::{self, Page};
 use st_beside::reel::Message;
+use st_beside::sound::Heard;
 use st_beside::{hear, say};
 use st_card::card_share::{ShareName, ShareReader};
 use st_send::{Packet, Picture};
@@ -91,6 +92,7 @@ impl Rig {
         let mut command = Command::new(env!("CARGO_BIN_EXE_streamer-engine"));
         command.arg("--out").arg(folder.join("out.sock"));
         command.arg("--pages").arg(folder.join("pages.sock"));
+        command.arg("--sounds").arg(folder.join("sounds.sock"));
         command.arg("--link").arg(folder.join("engine.sock")).arg("--keep").arg(folder);
         command.args(["--box", "test", "--strih", "strih-test", "--listen", &self.listen]);
         command.args(["--hold-ms", "60", "--latency-ms", "600", "--sound-ms", "147"]);
@@ -302,6 +304,7 @@ async fn a_page_goes_out_at_its_time() {
     for message in [grey(Page::Pre, at_ns, 200), sound] {
         say(&mut drawn, &message).await.unwrap();
     }
+    let mut sounds = rig.connected("sounds.sock").await;
     // The picture of a slot is made 600 ms after it, and the page goes out 100 ms after its time.
     let expected = slot - 15;
 
@@ -327,6 +330,16 @@ async fn a_page_goes_out_at_its_time() {
     assert_eq!(bright, Some(expected));
     let late = loud.unwrap() - expected * 1600;
     assert!((-240..240).contains(&late), "the tone comes {late} samples after the picture");
+    let tone_heard = async {
+        while let Some(Heard { slot, program, preview }) = hear(&mut sounds).await.unwrap() {
+            assert!(program.len() == 1600 && preview == [[0.0; 2]; 1600], "PRO has no sound here");
+            if program.iter().any(|[left, _]| *left != 0.0) {
+                return slot;
+            }
+        }
+        panic!("it hung up");
+    };
+    assert_eq!(timeout(SOON, tone_heard).await.expect("no tone"), expected);
     let log = std::fs::read_to_string(log).unwrap();
     assert!(!log.contains("cannot be"), "{log}");
 }

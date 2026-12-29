@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use grid_source::{Slot, Tick};
 use st_api::{Inputs, Signal, SourceId, StreamerApi};
+use st_beside::sound::{Heard, Sounds};
 use st_core::{News, Now, Wanted};
 use st_desk::Desk;
 use st_send::{Packet, Queue, Sound};
@@ -60,12 +61,14 @@ impl<T: Clone> Way<T> {
     }
 }
 
-/// Where the broadcast and the recording go, which are the same bits.
+/// Where all that is made goes. The broadcast and the recording are the same bits.
 pub struct Out {
     /// `st_send::broadcast` is at its other end, and says whether it goes out.
     pub air: Way<bool>,
     /// `st_beside::reel::offer` is at its other end, and names the file that is written.
     pub reel: Way<Option<String>>,
+    /// `st_beside::sound::serve` is at its other end.
+    pub sounds: Sounds,
 }
 
 impl Out {
@@ -195,6 +198,13 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
             None => first,
             Some(over) => fade(&first, &over.to, over.passed, over.all),
         };
+        // While nobody listens, nobody asks for the sound of the preview.
+        if self.out.sounds.receiver_count() > 0 {
+            let preview = self.sources.sound(self.desk.state().preview, slot);
+            let heard = Heard { slot: slot.0 as i64, program: sound.into(), preview: preview.into() };
+            // The last one may have left just now.
+            let _ = self.out.sounds.send(Arc::new(heard));
+        }
         for packet in self.aac.write(&sound) {
             match packet {
                 Ok(st_sound::Packet { at, data }) => {

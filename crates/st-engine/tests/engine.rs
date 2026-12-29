@@ -11,6 +11,7 @@ use openh264::encoder::{Encoder, EncoderConfig, RateControlMode};
 use openh264::formats::{YUVSlices, YUVSource};
 use serde_json::{Value, json};
 use st_api::{Inputs, OnAir, Outcome, Signal, SourceId, State, StreamerApi, Writing};
+use st_beside::sound::{Sounds, sounds};
 use st_core::{Now, Setup};
 use st_desk::Desk;
 use st_engine::{Engine, Maker, Out, Shown, Sources, Way};
@@ -132,6 +133,7 @@ struct Bench {
     reel: Arc<Queue>,
     to_record: watch::Receiver<Option<u64>>,
     tell_file: watch::Sender<Option<(u64, Option<String>)>>,
+    sounds: Sounds,
     slot: u64,
     /// Slots since the start, also those that were missed.
     passed: u64,
@@ -158,7 +160,9 @@ impl Bench {
         let ((want, wanted), (tell, told)) = (watch::channel(None), watch::channel(None));
         let air = Way { queue: Arc::clone(&queue), wanted: want, told };
         let ((want, to_record), (tell_file, told)) = (watch::channel(None), watch::channel(None));
-        let out = Out { air, reel: Way { queue: Arc::clone(&reel), wanted: want, told } };
+        let sounds = sounds();
+        let out =
+            Out { air, reel: Way { queue: Arc::clone(&reel), wanted: want, told }, sounds: sounds.clone() };
         let maker = Small { encoder, queues: out.queues(), rig: rig.clone() };
         let engine = Engine::new(desk, taken, rig.clone(), maker, 320_000, FIRST as i64, out).unwrap();
         queue.open();
@@ -172,6 +176,7 @@ impl Bench {
             reel,
             to_record,
             tell_file,
+            sounds,
             slot: FIRST,
             passed: 0,
             late_ms: 0,
@@ -278,6 +283,30 @@ fn it_makes_a_picture_and_its_sound_for_each_slot() {
         let asked: Vec<_> = rig.pictures.iter().filter(|(of, _)| *of == source).map(|it| it.1).collect();
         assert_eq!(asked, (FIRST..FIRST + 12).collect::<Vec<_>>(), "{source:?} is counted in every slot");
     }
+}
+
+/// The preview has its sound only for whoever listens, and nobody waits for a slow one.
+#[test]
+fn what_there_is_to_hear_is_given_while_somebody_listens() {
+    let mut bench = Bench::new();
+    bench.beats(3);
+    let _answer = bench.ask("preview", json!({"source": "post"}));
+    let mut listens = bench.sounds.subscribe();
+    bench.beats(1);
+    bench.beat(2);
+    let pieces: Vec<_> = std::iter::from_fn(|| listens.try_recv().ok()).collect();
+    assert_eq!(pieces.iter().map(|it| it.slot as u64 - FIRST).collect::<Vec<_>>(), [3, 4, 5, 6]);
+    for piece in pieces {
+        let tone = |source| bench.rig.clone().sound(source, Slot(0)).to_vec();
+        assert!(piece.program == tone(SourceId::Pre) && piece.preview == tone(SourceId::Post));
+    }
+    bench.beats(100);
+    assert!(listens.try_recv().is_err(), "it has missed some");
+    drop(listens);
+    bench.rig.0.lock().unwrap().sound.clear();
+    bench.beats(2);
+    let asked: Vec<_> = bench.rig.0.lock().unwrap().sound.iter().map(|(source, _)| *source).collect();
+    assert_eq!(asked, [SourceId::Pre; 2]);
 }
 
 /// However much comes at once, the slot has its time: the rest is done with the next ones.

@@ -62,3 +62,42 @@ impl Watcher {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use st_api::{Transition, TransitionKind};
+    use st_core::{Now, Setup};
+    use st_desk::Desk;
+
+    use super::*;
+
+    /// Between two pictures the rules can end a fade a little later than its last slot, because they go by the time.
+    #[test]
+    fn a_fade_has_as_many_slots_as_its_length() {
+        let setup = Setup { version: "1".into(), box_name: "box".into(), fade_ms: 0, people: Vec::new() };
+        let mut state = Desk::open(setup, None, Now { wall_ms: 0, run_ms: 0 }).unwrap().state().clone();
+        state.program = SourceId::Post;
+        let from = Some(SourceId::Pre);
+        state.transition = Transition {
+            active: true,
+            kind: TransitionKind::Fade,
+            duration_ms: 100,
+            from,
+            began_ms: Some(7),
+        };
+        let mut watcher = Watcher::default();
+        let fade = |passed| Some(Fade { to: SourceId::Post, passed, all: 3 });
+        for passed in 0..3 {
+            assert_eq!(watcher.next(&state), Shown { first: SourceId::Pre, fade: fade(passed) });
+        }
+        assert_eq!(watcher.next(&state), Shown::only(SourceId::Post));
+
+        // Another one begins at once, and then it is over.
+        state.transition.began_ms = Some(107);
+        assert_eq!(watcher.next(&state), Shown { first: SourceId::Pre, fade: fade(0) });
+        state.transition.active = false;
+        assert_eq!(watcher.next(&state), Shown::only(SourceId::Post));
+        state.transition.active = true;
+        assert_eq!(watcher.next(&state), Shown { first: SourceId::Pre, fade: fade(0) });
+    }
+}

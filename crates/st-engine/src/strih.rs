@@ -36,14 +36,8 @@ impl<P: Clone + Send + 'static> Strih<P> {
         grid: Grid,
         keep: impl FnMut(&Arrived) -> Result<P, E> + Send + 'static,
     ) -> anyhow::Result<Self> {
-        let config = ReceiverConfig {
-            hold_ms: line.hold_ms,
-            // A sender that hears of late pictures sends fewer bits. Here they are late only when their turn is over.
-            late_ms: f64::from(line.latency_ms),
-            ..ReceiverConfig::new(line.listen)
-        };
         let ending = Arc::new(Ending::new(PATIENCE));
-        let source = Source::start(&line.from, JpegXs::new(config), grid, keep, ending)?;
+        let source = Source::start(&line.from, JpegXs::new(config(&line)), grid, keep, ending)?;
         Ok(Self { line, source })
     }
 
@@ -64,6 +58,15 @@ impl<P: Clone + Send + 'static> Strih<P> {
     /// What has come until now.
     pub fn input(&self) -> PictureInput {
         counted(&self.line, self.signal(), self.source.counts(), self.source.traffic())
+    }
+}
+
+fn config(line: &Line) -> ReceiverConfig {
+    ReceiverConfig {
+        hold_ms: line.hold_ms,
+        // A sender that hears of late pictures sends fewer bits. Here they are late only when their turn is over.
+        late_ms: f64::from(line.latency_ms),
+        ..ReceiverConfig::new(line.listen)
     }
 }
 
@@ -101,14 +104,19 @@ mod tests {
 
     use super::*;
 
+    fn line() -> Line {
+        Line { from: "strih-snv".into(), listen: ([127, 0, 0, 1], 1).into(), hold_ms: 893, latency_ms: 910 }
+    }
+
+    #[test]
+    fn a_picture_is_late_when_its_turn_is_over() {
+        let config = config(&line());
+        assert_eq!((config.hold_ms, config.late_ms), (893, 910.0));
+        assert_eq!(config.listen, line().listen);
+    }
+
     #[test]
     fn each_count_has_its_name() {
-        let line = Line {
-            from: "strih-snv".into(),
-            listen: ([127, 0, 0, 1], 1).into(),
-            hold_ms: 893,
-            latency_ms: 910,
-        };
         let counts = Counts { new: 1, repeated: 2, dropped: 30, surplus: 4, off_clock: 5 };
         let resends = grid_source::Resends {
             resend_hold_ms: 893,
@@ -128,7 +136,7 @@ mod tests {
             resends: Some(resends),
             volume: None,
         };
-        let input = serde_json::to_value(counted(&line, Signal::Late, counts, traffic)).unwrap();
+        let input = serde_json::to_value(counted(&line(), Signal::Late, counts, traffic)).unwrap();
         let expected = json!({
             "from": "strih-snv", "way": "jpeg-xs", "signal": "late",
             "received": 10, "damaged": 11, "lost": 12, "leftOut": 14, "hasSignal": true,

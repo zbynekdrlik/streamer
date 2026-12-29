@@ -1,0 +1,152 @@
+use std::collections::VecDeque;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use st_beside::reel::{Answer, Message};
+use st_send::Packet;
+use tracing::{error, warn};
+
+use crate::Error;
+use crate::file::File;
+use crate::space::{Disk, Space};
+
+/// After an error the next file begins so much later. A broken disk would else get one with every key picture.
+const PAUSE: Duration = Duration::from_secs(10);
+
+/// Pictures between two looks at the room on the disk, a second of them.
+const LOOK: u32 = 30;
+
+/// So many pieces of the sound wait for the first picture, some two seconds of it.
+const EARLY: usize = 100;
+
+/// Writes what the engine says into files.
+pub struct Writer<D> {
+    space: Space<D>,
+    /// The width and the height of the pictures.
+    size: (u32, u32),
+    recording: Option<Recording>,
+    /// Files that are not on the disk yet as a whole.
+    ending: Vec<JoinHandle<()>>,
+}
+
+struct Recording {
+    run: u64,
+    /// What a decoder of the sound has to know.
+    config: Vec<u8>,
+    file: Option<File>,
+    /// The last sound while there is no file: that of the first picture can come before it.
+    early: VecDeque<Packet>,
+    /// No file is begun before this time.
+    pauses: Option<Instant>,
+    /// Pictures until the next look at the room.
+    looks_in: u32,
+}
+
+impl<D: Disk> Writer<D> {
+    /// So many bytes stay free on the disk.
+    pub fn new(disk: D, kept: u64, size: (u32, u32)) -> Self {
+        Self { space: Space::new(disk, kept), size, recording: None, ending: Vec::new() }
+    }
+
+    /// Does what the engine says, and gives what it has to know of the recording. It waits for the disk only when that has
+    /// stood for many seconds.
+    pub fn hear(&mut self, message: Message, now: Instant) -> Option<Answer> {
+        match message {
+            Message::Begin { run, config } => {
+                self.end();
+                let (file, early, pauses) = (None, VecDeque::new(), None);
+                self.recording = Some(Recording { run, config, file, early, pauses, looks_in: LOOK });
+                None
+            }
+            Message::Packet(packet) => self.write(packet, now),
+            Message::End => {
+                self.end();
+                None
+            }
+        }
+    }
+
+    /// Ends the recording, as whole as it is.
+    pub fn end(&mut self) {
+        if let Some(file) = self.recording.take().and_then(|recording| recording.file) {
+            self.finish(file);
+        }
+    }
+
+    /// The same, and waits until all of it is on the disk.
+    pub fn close(mut self) {
+        self.end();
+        for ending in self.ending {
+            if ending.join().is_err() {
+                error!("the end of a file broke down");
+            }
+        }
+    }
+
+    fn write(&mut self, packet: Packet, now: Instant) -> Option<Answer> {
+        let recording = self.recording.as_mut()?;
+        let (run, had_file) = (recording.run, recording.file.is_some());
+        let written = match had_file {
+            true => recording.go_on(&packet, &mut self.space),
+            false => recording.begin(packet, &mut self.space, self.size, now),
+        };
+        let file = match written {
+            Ok(()) if had_file => return None,
+            Ok(()) => Some(recording.file.as_ref()?.name.clone()),
+            Err(e) => {
+                warn!("recording {run} is not written: {e}");
+                recording.pauses = Some(now + PAUSE);
+                if let Some(file) = recording.file.take() {
+                    self.finish(file);
+                }
+                None
+            }
+        };
+        Some(Answer { run, file })
+    }
+
+    fn finish(&mut self, file: File) {
+        self.ending.retain(|ending| !ending.is_finished());
+        match file.end() {
+            Ok(ending) => self.ending.push(ending),
+            Err(e) => error!("nobody ends the file: {e}"),
+        }
+    }
+}
+
+impl Recording {
+    /// Begins a file when this packet is one with which it can begin.
+    fn begin<D: Disk>(
+        &mut self,
+        packet: Packet,
+        space: &mut Space<D>,
+        size: (u32, u32),
+        now: Instant,
+    ) -> Result<(), Error> {
+        let picture = match &packet {
+            Packet::Picture(picture) if picture.is_key && self.pauses.is_none_or(|end| now >= end) => picture,
+            Packet::Picture(_) => return Ok(()),
+            Packet::Sound(_) => {
+                if self.early.len() == EARLY {
+                    self.early.pop_front();
+                }
+                self.early.push_back(packet);
+                return Ok(());
+            }
+        };
+        let file = self.file.insert(File::begin(space.begin()?, size, self.config.clone(), picture)?);
+        file.put(&packet)?;
+        self.early.drain(..).try_for_each(|sound| file.put(&sound))
+    }
+
+    fn go_on<D: Disk>(&mut self, packet: &Packet, space: &mut Space<D>) -> Result<(), Error> {
+        if matches!(packet, Packet::Picture(_)) {
+            self.looks_in -= 1;
+            if self.looks_in == 0 {
+                self.looks_in = LOOK;
+                space.check()?;
+            }
+        }
+        self.file.as_mut().map_or(Ok(()), |file| file.put(packet))
+    }
+}

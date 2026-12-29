@@ -1,0 +1,32 @@
+[package]
+name = "st-out"
+description = "Writes a recording into files"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "streamer-out"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+recording-file.workspace = true
+st-beside.workspace = true
+st-send.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+openh264 = "0.9"
+st-sound.workspace = true
+symphonia-core.workspace = true
+symphonia-format-mkv = "0.6"
+tempfile.workspace = true
+
+[lints]
+workspace = true

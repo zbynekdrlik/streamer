@@ -40,14 +40,14 @@ for unit in "$units"/*.service; do
     program=$(sed -n 's/^ExecStart=%h\([^ ]*\).*/\1/p' "$unit")
     [ -x "$home${program:?$unit starts nothing}" ] || { echo "$unit starts $program, which is not there" >&2; exit 1; }
     # An option that the program does not have ends it at every start. Behind `--help` nothing else is done.
-    options=$(sed -n 's/^ExecStart=%h[^ ]* //p' "$unit" | grep -oE -- '--[a-z-]+')
+    options=$(sed -n 's/^ExecStart=%h[^ ]* //p' "$unit" | grep -oE -- '--[a-z-]+' || true)
     help=$("$home$program" --help)
     for option in $options; do
         grep -qE -- "(^| )$option( |$)" <<< "$help" || { echo "$program does not know $option" >&2; exit 1; }
     done
     # One that it needs is in the unit, or INSTALL.md says that it belongs to the computer.
     for option in $(sed -n 's/^Usage: //p' <<< "$help" | sed 's/\[[^]]*\]//g' | grep -oE -- '--[a-z-]+' || true); do
-        grep -qwF -- "$option" "$unit" docs/INSTALL.md || { echo "nothing says $option of $program" >&2; exit 1; }
+        grep -qE -- "(^|[^a-z-])$option([^a-z-]|\$)" "$unit" docs/INSTALL.md || { echo "nothing says $option of $program" >&2; exit 1; }
     done
 done
 # Who makes a socket and who looks for it name the same one.

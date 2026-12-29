@@ -15,7 +15,8 @@ TimeoutStopSec=5
 Restart=on-failure
 # So it ends when the bus of the desktop goes away.
 RestartForceExitStatus=SIGTERM
-RestartSec=2
+# There may be no desktop for a long time.
+RestartSec=10
 
 [Install]
 WantedBy=streamer.target

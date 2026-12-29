@@ -21,7 +21,8 @@ TimeoutStartSec=30
 TimeoutStopSec=10
 # It ends when the card fails, and also when the address of the strih's program is not there yet.
 Restart=always
-RestartSec=2
+# The broadcast waits for it.
+RestartSec=500ms
 # What is on the disk makes a picture late when another program takes the memory (vswitcher#80).
 MemorySwapMax=0
 

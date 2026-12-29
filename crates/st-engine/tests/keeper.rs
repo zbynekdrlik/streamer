@@ -1,7 +1,8 @@
 //! Where the pictures of the strih wait, on the Vulkan that computes on the processor (`mesa-vulkan-drivers`).
 
+use std::io::{self, Write};
 use std::num::NonZeroU32;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use grid_source::{Arrived, Decoded, Grid, Picture, Size as Sent, Slot};
 use st_card::card_compute::ash::vk;
@@ -59,6 +60,50 @@ fn a_picture_waits_a_second_time_while_test_is_needed() {
     assert!(keep(90, picture(640, &bytes)).unwrap().marked.is_none());
     need.tell(first.later(90));
     assert!(keep(91, picture(640, &bytes)).unwrap().marked.is_some());
+}
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// There are thirty of them in a second.
+#[test]
+fn an_outage_of_the_marker_is_told_once() {
+    let grid = Grid::new(NonZeroU32::new(30).unwrap());
+    let size = Size::new(640, 1080).unwrap();
+    let need = Need::default();
+    let mut keeper = Keeper::new(&card(), size, ROOMS, grid, 893, need.clone()).unwrap();
+    let bytes = vec![100; 1920 * 1080];
+    let first = Slot(53_956_800_000);
+    need.tell(first);
+    let mut keep = |n: u64| {
+        let (size, picture) = picture(640, &bytes);
+        keeper.keep(&Arrived { stamp: grid.start_of(first.later(n)), size, picture }).unwrap().marked
+    };
+    let log = Log::default();
+    let to = log.clone();
+    let subscriber = tracing_subscriber::fmt().with_writer(move || to.clone()).finish();
+    let told = || String::from_utf8(log.0.lock().unwrap().clone()).unwrap().matches("no marker").count();
+    tracing::subscriber::with_default(subscriber, || {
+        for outage in 1..=2 {
+            let waits: Vec<_> = (0..ROOMS as u64).map(|n| keep(n).expect("a room")).collect();
+            assert_eq!(told(), outage - 1);
+            for n in 3..5 {
+                assert!(keep(n).is_none());
+                assert_eq!(told(), outage);
+            }
+            drop(waits);
+        }
+    });
 }
 
 #[test]

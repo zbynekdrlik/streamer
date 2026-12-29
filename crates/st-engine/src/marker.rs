@@ -72,7 +72,7 @@ impl Marker {
         let [y, u, v] = &mut self.planes;
         for (row, code) in y.chunks_exact_mut(size.width()).skip(top).zip(code.rows()) {
             for (pixel, code) in row[left..].iter_mut().zip(code) {
-                *pixel = if code.0[0] < 128 { BLACK } else { WHITE };
+                *pixel = if code.0[0] == 0 { BLACK } else { WHITE };
             }
         }
         // The colour has half the columns, and in 4:2:0 half the rows too.

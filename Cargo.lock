@@ -1001,7 +1001,7 @@ dependencies = [
 
 [[package]]
 name = "st-api"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "schemars",
  "serde",
@@ -1011,7 +1011,7 @@ dependencies = [
 
 [[package]]
 name = "st-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1021,7 +1021,7 @@ dependencies = [
 
 [[package]]
 name = "st-desk"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1035,8 +1035,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "st-picture"
+version = "0.4.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "st-server"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aide",
  "axum",
@@ -1053,7 +1060,7 @@ dependencies = [
 
 [[package]]
 name = "st-sim"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "axum",

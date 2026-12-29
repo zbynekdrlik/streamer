@@ -1764,6 +1764,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "st-reel"
+version = "0.6.0"
+dependencies = [
+ "st-send",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "st-send"
 version = "0.6.0"
 dependencies = [

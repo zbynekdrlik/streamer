@@ -1,0 +1,173 @@
+//! The way to `streamer-out`, with one that does what the test wants.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use st_reel::{Answer, Message, hear, offer, say};
+use st_send::{Packet, Picture, Queue, Sound};
+use tempfile::TempDir;
+use tokio::io::AsyncWriteExt;
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use tokio::time::{sleep, timeout};
+
+const CONFIG: [u8; 2] = [0x11, 0x90];
+const SOON: Duration = Duration::from_secs(5);
+
+fn picture(slot: i64, is_key: bool) -> Packet {
+    Packet::Picture(Picture { slot, is_key, data: vec![slot as u8; 3] })
+}
+
+fn begin(run: u64) -> Message {
+    Message::Begin { run, config: CONFIG.into() }
+}
+
+type Told = Arc<Mutex<Vec<(u64, Option<String>)>>>;
+
+struct Rig {
+    wanted: watch::Sender<Option<u64>>,
+    queue: Arc<Queue>,
+    told: Told,
+    task: JoinHandle<()>,
+    path: PathBuf,
+    _folder: TempDir,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("out.sock");
+        let socket = UnixListener::bind(&path).unwrap();
+        let (wanted, wants) = watch::channel(None);
+        let (queue, told) = (Arc::<Queue>::default(), Told::default());
+        let task = tokio::spawn({
+            let (queue, told) = (Arc::clone(&queue), Arc::clone(&told));
+            async move {
+                offer(socket, &CONFIG, &queue, wants, |run, file| told.lock().unwrap().push((run, file)))
+                    .await;
+            }
+        });
+        Self { wanted, queue, told, task, path, _folder: folder }
+    }
+
+    async fn out(&self) -> UnixStream {
+        UnixStream::connect(&self.path).await.unwrap()
+    }
+
+    fn want(&self, run: Option<u64>) {
+        self.wanted.send(run).unwrap();
+    }
+
+    /// Until so much was said.
+    async fn told(&self, much: usize) -> Vec<(u64, Option<String>)> {
+        for _ in 0..500 {
+            if self.told.lock().unwrap().len() >= much {
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+        self.told.lock().unwrap().clone()
+    }
+}
+
+async fn next(out: &mut UnixStream) -> Option<Message> {
+    timeout(SOON, hear(out)).await.expect("nothing is said").unwrap()
+}
+
+#[tokio::test]
+async fn a_recording_begins_with_a_key_picture_and_ends() {
+    let rig = Rig::new();
+    let mut out = rig.out().await;
+    rig.queue.put(picture(1, true));
+    rig.want(Some(7));
+    assert_eq!(next(&mut out).await, Some(begin(7)));
+    while !rig.queue.wants_key() {
+        sleep(Duration::from_millis(1)).await;
+    }
+    let sound = Packet::Sound(Sound { at: -5, data: vec![9; 4] });
+    for packet in [picture(2, false), sound.clone(), picture(3, true), picture(4, false)] {
+        rig.queue.put(packet);
+    }
+    for packet in [sound, picture(3, true), picture(4, false)] {
+        assert_eq!(next(&mut out).await, Some(Message::Packet(packet)));
+    }
+    say(&mut out, &Answer { run: 7, file: Some("a ž.mkv".into()) }).await.unwrap();
+    say(&mut out, &Answer { run: 7, file: None }).await.unwrap();
+    assert_eq!(rig.told(2).await, [(7, Some("a ž.mkv".into())), (7, None)]);
+
+    rig.want(None);
+    assert_eq!(next(&mut out).await, Some(Message::End));
+    assert!(!rig.queue.wants_key());
+    // One after the other, without a pause between them.
+    rig.want(Some(8));
+    assert_eq!(next(&mut out).await, Some(begin(8)));
+    rig.want(Some(9));
+    assert_eq!([next(&mut out).await, next(&mut out).await], [Some(Message::End), Some(begin(9))]);
+
+    drop(rig.wanted);
+    assert_eq!([next(&mut out).await, next(&mut out).await], [Some(Message::End), None]);
+    timeout(SOON, rig.task).await.expect("it goes on").unwrap();
+}
+
+#[tokio::test]
+async fn whoever_comes_again_goes_on_with_the_recording() {
+    let rig = Rig::new();
+    rig.want(Some(1));
+    for _ in 0..2 {
+        let mut out = rig.out().await;
+        assert_eq!(next(&mut out).await, Some(begin(1)));
+        while !rig.queue.wants_key() {
+            sleep(Duration::from_millis(1)).await;
+        }
+        rig.queue.put(picture(5, true));
+        assert_eq!(next(&mut out).await, Some(Message::Packet(picture(5, true))));
+    }
+    // Whoever says something wrong has to begin anew as well.
+    let mut out = rig.out().await;
+    assert_eq!(next(&mut out).await, Some(begin(1)));
+    out.write_all(&[0, 0, 0, 1, 99]).await.unwrap();
+    assert_eq!(next(&mut out).await, None);
+    assert_eq!(rig.told(0).await, []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn it_is_said_when_nobody_writes() {
+    let rig = Rig::new();
+    sleep(Duration::from_secs(60)).await;
+    assert_eq!(rig.told(0).await, [], "nobody wants it");
+    rig.want(Some(1));
+    sleep(Duration::from_millis(4900)).await;
+    assert_eq!(rig.told(0).await, []);
+    sleep(Duration::from_millis(200)).await;
+    assert_eq!(rig.told(0).await, [(1, None)]);
+    sleep(Duration::from_secs(60)).await;
+    assert_eq!(rig.told(0).await.len(), 1, "it is said once");
+    rig.want(None);
+    sleep(Duration::from_secs(60)).await;
+    rig.want(Some(2));
+    sleep(Duration::from_millis(5100)).await;
+    assert_eq!(rig.told(0).await, [(1, None), (2, None)]);
+    drop(rig.wanted);
+    timeout(SOON, rig.task).await.expect("it goes on").unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_takes_nothing_is_let_go() {
+    let rig = Rig::new();
+    let stuck = rig.out().await;
+    rig.want(Some(1));
+    // A picture that finds no room in the socket.
+    while !rig.queue.wants_key() {
+        sleep(Duration::from_millis(1)).await;
+    }
+    rig.queue.put(Packet::Picture(Picture { slot: 1, is_key: true, data: vec![1; 4 << 20] }));
+    sleep(Duration::from_secs(9)).await;
+    assert_eq!(rig.told(0).await, []);
+    sleep(Duration::from_secs(7)).await;
+    assert_eq!(rig.told(0).await, [(1, None)], "ten seconds, and five until somebody else comes");
+    drop(stuck);
+    let mut out = rig.out().await;
+    assert_eq!(next(&mut out).await, Some(begin(1)));
+}

@@ -14,6 +14,7 @@ st-card = { path = "crates/st-card" }
 st-core = { path = "crates/st-core" }
 st-desk = { path = "crates/st-desk" }
 st-picture = { path = "crates/st-picture" }
+st-reel = { path = "crates/st-reel" }
 st-send = { path = "crates/st-send" }
 st-server = { path = "crates/st-server" }
 st-sound = { path = "crates/st-sound" }

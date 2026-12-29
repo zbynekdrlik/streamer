@@ -42,7 +42,7 @@ For everything that controls or reads streamer: the Stream Deck (companion-updat
 - `signal` is `ok`, `lost` (the last picture stays), or `off` (none since the start).
 - **`broadcast`: `on` is what was asked for, `state` what is.** `on: false` is a wanted end, and `by` says who wanted it. `on: true` with a `state` other than `live` is no end: `connecting` was not live yet, `retrying` is an outage, and streamer connects again by itself.
 - `recording.state` is `off`, `starting` (nothing is in the file yet), `writing`, with the name of the `file`, or `failed` (streamer tries again by itself). `by` is missing when streamer began or ended it by its own rule. `endsAtMs` says when it ends by itself.
-- `alerts` are for the operator, in Slovak. Their codes: `no_picture` (of what is on the air or in the preview), `broadcast_down` (an outage, or 10 s without restreamer taking it), `recording_failed`.
+- `alerts` are for the operator, in Slovak. Their codes: `no_picture` (of what is on the air or in the preview), `broadcast_down` (an outage, or 10 s without restreamer taking it), `recording_failed`, `forgotten` (after a start streamer does not know what was on before; until a person does something), `not_kept` (what is wanted does not get to the disk, so a restart would not go on with it).
 
 ## Commands
 

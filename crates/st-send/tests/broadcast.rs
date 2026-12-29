@@ -189,8 +189,9 @@ async fn it_goes_out_for_as_long_as_it_is_wanted() {
     rig.wanted.send(None).unwrap();
     rig.pass(1).await;
     assert_eq!((rig.open(), rig.told()), (0, vec![(7, true)]), "a wanted end is no outage");
-    // Nobody waits for a key picture any more.
-    assert!(!rig.queue.wants_key());
+    // Nothing more is put into the queue, so nothing is left out for want of room.
+    rig.pass(5000).await;
+    assert_eq!(rig.queue.left_out(), 0);
 
     rig.wanted.send(Some(8)).unwrap();
     rig.pass(400).await;

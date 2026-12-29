@@ -7,6 +7,8 @@ pub enum Error {
     UnusableSize(usize, usize),
     #[error("the planes are neither those of 4:2:2 nor of 4:2:0 in {} x {}", .0.width, .0.height)]
     WrongPlanes(Size),
+    #[error("two thirds of {} x {} are no size", .0.width, .0.height)]
+    NotInThirds(Size),
     #[error("a picture of {} x {} does not go with one of {} x {}", .0.width, .0.height, .1.width, .1.height)]
     OtherSize(Size, Size),
 }
@@ -78,6 +80,11 @@ impl<'a> Picture<'a> {
     /// Whether the colour has only every second row (4:2:0).
     pub fn is_halved(&self) -> bool {
         self.is_halved
+    }
+
+    /// Whether it is of the size that is drawn.
+    pub(crate) fn fits(&self, size: Size) -> Result<(), Error> {
+        if self.size == size { Ok(()) } else { Err(Error::OtherSize(self.size, size)) }
     }
 }
 

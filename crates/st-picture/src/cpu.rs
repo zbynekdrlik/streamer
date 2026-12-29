@@ -6,14 +6,7 @@ use crate::{Error, Picture, Plan, Program, Size};
 /// Draws the picture of a plan.
 pub fn draw(plan: &Plan, program: &mut Program) -> Result<(), Error> {
     let size = program.sources();
-    let fits = |picture: &Picture| match picture.size() {
-        same if same == size => Ok(()),
-        other => Err(Error::OtherSize(other, size)),
-    };
-    fits(&plan.first)?;
-    if let Some((second, _)) = &plan.fade {
-        fits(second)?;
-    }
+    plan.fits(size)?;
     let [y, u, v] = [0, 1, 2].map(|plane| seen(plan, plane));
     enlarge(&y, size, &mut program.y);
     widen(&u, size, &mut program.uv, 0);

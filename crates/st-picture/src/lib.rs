@@ -6,13 +6,17 @@
 //! gets its missing rows of colour first. Then the fade is made in the size of the sources, and what comes out of
 //! it is made larger with the Lanczos filter.
 //!
-//! Everything is counted in whole numbers. [`cpu`] says what the right picture is, to the byte.
+//! A [`Page`] has the same picture small, with the preview, for the page of the operator.
+//!
+//! Everything is counted in whole numbers. [`cpu`] and [`Page::draw`] say what the right picture is, to the byte.
 
 pub mod cpu;
 mod lanczos;
+mod page;
 mod picture;
 mod share;
 
+pub use page::Page;
 pub use picture::{Error, Picture, Program, Size};
 pub use share::Share;
 
@@ -22,4 +26,11 @@ pub struct Plan<'a> {
     pub first: Picture<'a>,
     /// What it fades to, and how much of that is seen.
     pub fade: Option<(Picture<'a>, Share)>,
+}
+
+impl Plan<'_> {
+    fn fits(&self, size: Size) -> Result<(), Error> {
+        self.first.fits(size)?;
+        self.fade.as_ref().map_or(Ok(()), |(second, _)| second.fits(size))
+    }
 }

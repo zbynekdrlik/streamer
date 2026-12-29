@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use clap::Parser;
 use st_core::Setup;
-use st_server::Identity;
+use st_server::{Ears, Identity};
 use tracing_subscriber::EnvFilter;
 
 /// streamer without pictures: its real API and rules, for making clients.
@@ -47,7 +47,13 @@ async fn main() -> anyhow::Result<()> {
         people: args.people,
     };
     let simulator = st_sim::start(setup, args.keep)?;
-    let router = st_server::router(version, identity, simulator.link, st_sim::control(simulator.pretend));
+    let router = st_server::router(
+        version,
+        identity,
+        simulator.link,
+        Ears::here(simulator.sounds),
+        st_sim::control(simulator.pretend),
+    );
     st_server::run(args.listen, router).await?;
     Ok(())
 }

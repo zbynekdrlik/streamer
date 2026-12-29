@@ -73,6 +73,23 @@ The exact description is made from the code and served by streamer itself: a pag
 - Of the sound, `lost` are samples, 48,000 for a second. From the first sound on also all the time in which nothing comes, as it passes. `underruns` says how often it was not there when it had to be heard, or did not go on where it ended. After two seconds of that `signal` is `late`, also when none of it is lost.
 - What nobody knows is left out and never 0. While the part that makes the picture does not answer, the answer is 503 (`unavailable`).
 
+## Levels and listening
+
+For a page that shows a meter or lets people listen. Each is a WebSocket of its own, and streamer measures and encodes only while somebody is connected. Neither changes anything, so tools may use them too.
+
+**`/api/v1/levels`** says about thirty times a second how loud it is:
+
+```json levels
+{ "program": { "peakDb": [-14.2, -15.0], "lufs": -18.4 }, "preview": { "peakDb": [-60.0, -60.0] } }
+```
+
+- `program` is what goes out, during a fade both together. `preview` is what goes out next.
+- `peakDb` is the highest peak of the left and of the right side since the last message, in dBTP and never under -60. How fast a bar falls and how long its highest peak stays is up to the page.
+- `lufs` is the loudness of the last three seconds. Silence has none.
+- `{}` comes once a second while the part that makes the sound does not answer.
+
+**`/api/v1/listen/program` and `/api/v1/listen/preview`**: each binary message is an Opus packet of 20 ms, stereo at 48 kHz. A text says in Slovak why there is no sound, and an empty one only that streamer is there. A page takes the player of `wstack-listen`. Whoever is too slow misses packets and goes on with the newest.
+
 ## Messages
 
 `GET /api/v1/state` answers with the state. Over the WebSocket the client sends:
@@ -189,7 +206,7 @@ Beside the API streamer serves the contract of the rig's services, version 2 (`d
 
 ## The simulator
 
-`streamer-sim` is for making and testing a client: the real server and the real rules, with pictures, restreamer and a disk that are only pretended. It touches nothing on the rig. One runs all the time on dev1: `http://dev1.lan:8785`, to read at http://dev1.lan:8785/api/v1/docs. Everybody uses the same one, so for the tests of a CI take one of your own:
+`streamer-sim` is for making and testing a client: the real server and the real rules, with pictures, restreamer and a disk that are only pretended. Its sound is a tone for each source: PRE 220 Hz, PRO 440 Hz, POST 330 Hz, TEST 1000 Hz, the right side quieter than the left, and silence for a source with the signal `off`. It touches nothing on the rig. One runs all the time on dev1: `http://dev1.lan:8785`, to read at http://dev1.lan:8785/api/v1/docs. Everybody uses the same one, so for the tests of a CI take one of your own:
 
 ```
 cargo run --release --bin streamer-sim -- --listen 0.0.0.0:8785

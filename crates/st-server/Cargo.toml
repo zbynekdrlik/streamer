@@ -12,7 +12,9 @@ path = "src/main.rs"
 [dependencies]
 aide.workspace = true
 anyhow.workspace = true
-axum.workspace = true
+astack-core.workspace = true
+astack-loudness.workspace = true
+axum = { workspace = true, features = ["ws"] }
 clap.workspace = true
 rig-service.workspace = true
 schemars.workspace = true
@@ -20,16 +22,20 @@ serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error.workspace = true
 st-api.workspace = true
+st-beside.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+wstack-listen = { workspace = true, features = ["encode", "send"] }
 wstack-state = { workspace = true, features = ["serve"] }
 
 [dev-dependencies]
+futures-util.workspace = true
 st-core.workspace = true
 # It is the engine in the tests, at the other end of the socket.
 st-sim = { path = "../st-sim" }
 tempfile.workspace = true
+tokio-tungstenite.workspace = true
 
 [lints]
 workspace = true

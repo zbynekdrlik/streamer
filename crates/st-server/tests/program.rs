@@ -32,7 +32,16 @@ impl Server {
     fn command(folder: &Path) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_streamer-server"));
         command.current_dir(folder).env_remove("RUST_LOG").stdout(Stdio::piped());
-        command.args(["--listen", "127.0.0.1:0", "--link", "engine.sock", "--machine", "machine.json"]);
+        command.args([
+            "--listen",
+            "127.0.0.1:0",
+            "--link",
+            "engine.sock",
+            "--sounds",
+            "sounds.sock",
+            "--machine",
+            "machine.json",
+        ]);
         command
     }
 

@@ -17,6 +17,8 @@ exceptions = [
     { crate = "libloading", allow = ["ISC"] },
     # Encodes on the graphics card, inside of vstack's card-encode.
     { crate = "pixelforge", allow = ["MIT", "BSD-2-Clause"] },
+    # The encoder of Opus itself, for listening, inside of wstack-listen.
+    { crate = "opusic-sys", allow = ["BSD-3-Clause"] },
     # Only while building, for the compiler of the shader.
     { crate = "foldhash", allow = ["Zlib"] },
 ]
@@ -34,4 +36,4 @@ wildcards = "allow"
 unknown-registry = "deny"
 unknown-git = "deny"
 # Our own shared parts have releases there and nowhere else.
-allow-git = ["https://github.com/zbynekdrlik/dstack", "https://github.com/zbynekdrlik/dsync", "https://github.com/zbynekdrlik/vstack", "https://github.com/zbynekdrlik/wstack"]
+allow-git = ["https://github.com/zbynekdrlik/astack", "https://github.com/zbynekdrlik/dstack", "https://github.com/zbynekdrlik/dsync", "https://github.com/zbynekdrlik/vstack", "https://github.com/zbynekdrlik/wstack"]

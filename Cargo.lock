@@ -104,6 +104,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "astack-core"
+version = "0.15.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.15.0#5e02ee16608661a036a0e3ce1a3ec5a79a0bf9fa"
+
+[[package]]
+name = "astack-loudness"
+version = "0.15.0"
+source = "git+https://github.com/zbynekdrlik/astack?tag=v0.15.0#5e02ee16608661a036a0e3ce1a3ec5a79a0bf9fa"
+dependencies = [
+ "astack-core",
+]
+
+[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -550,7 +563,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1175,6 +1188,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "opus"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33718946cc77d4032911d4efe03a66dbcbfbd2bb16c3da06aaeadcc637c32216"
+dependencies = [
+ "opusic-sys",
+]
+
+[[package]]
+name = "opusic-sys"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c7b752cb64088a92cecccb3de3a6f23db8c237faa3ed2191f3ba4479af91532"
+dependencies = [
+ "cmake",
+ "pkg-config",
+]
+
+[[package]]
 name = "oxideav-aac"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1247,6 +1279,12 @@ checksum = "2d81c4ac49b6f49a334783c30092ad10953deb6345f6e0fc287ed49f47675232"
 dependencies = [
  "libloading",
 ]
+
+[[package]]
+name = "pkg-config"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "portable-atomic"
@@ -1434,7 +1472,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.101.0",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1829,20 +1867,26 @@ version = "0.7.0"
 dependencies = [
  "aide",
  "anyhow",
+ "astack-core",
+ "astack-loudness",
  "axum",
  "clap",
+ "futures-util",
  "rig-service",
  "schemars",
  "serde",
  "serde_json",
  "serde_path_to_error",
  "st-api",
+ "st-beside",
  "st-core",
  "st-sim",
  "tempfile",
  "tokio",
+ "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
+ "wstack-listen",
  "wstack-state",
 ]
 
@@ -1855,9 +1899,11 @@ dependencies = [
  "clap",
  "futures-util",
  "jiff",
+ "opus",
  "serde",
  "serde_json",
  "st-api",
+ "st-beside",
  "st-core",
  "st-desk",
  "st-server",
@@ -2009,7 +2055,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2318,7 +2364,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2480,6 +2526,16 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+
+[[package]]
+name = "wstack-listen"
+version = "0.21.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.21.0#b63c5436e237fa9ff1065a55237069d168f2fcb2"
+dependencies = [
+ "opus",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "wstack-state"

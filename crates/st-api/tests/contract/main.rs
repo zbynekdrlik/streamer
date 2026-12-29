@@ -2,8 +2,8 @@
 
 use serde_json::{Value, json};
 use st_api::{
-    AlertCode, Command, ErrorCode, Inputs, OnAir, Signal, SourceId, State, Switch, TransitionKind, Warning,
-    Way, Writing,
+    AlertCode, Command, ErrorCode, Inputs, Levels, OnAir, Signal, SourceId, State, Switch, TransitionKind,
+    Warning, Way, Writing,
 };
 use wstack_state::{ClientMessage, Code, ServerMessage};
 
@@ -66,6 +66,17 @@ fn the_inputs_are_as_the_document_shows_them() {
     }
     let inputs: Inputs = serde_json::from_value(unknown.clone()).unwrap();
     assert_eq!(serde_json::to_value(&inputs).unwrap(), unknown);
+}
+
+#[test]
+fn the_levels_are_as_the_document_shows_them() {
+    let shown = example("levels");
+    let levels: Levels = serde_json::from_value(shown.clone()).unwrap();
+    assert_eq!(levels.preview.unwrap().lufs, None, "silence");
+    assert_eq!(serde_json::to_value(levels).unwrap(), shown);
+    // While the engine is away.
+    assert_eq!(serde_json::from_str::<Levels>("{}").unwrap(), Levels::default());
+    assert_eq!(serde_json::to_value(Levels::default()).unwrap(), json!({}));
 }
 
 #[test]

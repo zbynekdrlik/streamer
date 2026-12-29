@@ -10,7 +10,7 @@ use common::{Client, fetch, get, post, pretend};
 use serde_json::{Value, json};
 use st_api::{AlertCode, OnAir, Signal, SourceId, Writing};
 use st_core::Setup;
-use st_server::Identity;
+use st_server::{Ears, Identity};
 use tokio::net::TcpListener;
 
 async fn simulator() -> SocketAddr {
@@ -25,6 +25,7 @@ async fn simulator() -> SocketAddr {
         "1.2.3",
         Identity::named("stream-test"),
         simulator.link,
+        Ears::here(simulator.sounds),
         st_sim::control(simulator.pretend),
     );
     listen(router).await

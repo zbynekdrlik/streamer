@@ -4,6 +4,7 @@
 mod arrivals;
 mod control;
 mod owner;
+mod tones;
 mod world;
 
 pub use arrivals::Missing;

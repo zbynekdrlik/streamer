@@ -6,12 +6,14 @@
 mod command;
 mod door;
 mod inputs;
+mod levels;
 mod settings;
 mod state;
 
 pub use command::*;
 pub use door::*;
 pub use inputs::*;
+pub use levels::*;
 pub use settings::*;
 pub use state::*;
 

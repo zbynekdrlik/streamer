@@ -69,8 +69,10 @@ impl Desk {
         check(&usual.clone().into()).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
         let (mut kept, mut wanted, mut settings) = (None, Remembered::Nothing, Remembered::Nothing);
         if let Some(folder) = folder {
-            let files =
-                (Memory::open(folder.join("wanted.json"))?, Memory::open(folder.join("settings.json"))?);
+            let files = (
+                Memory::open_alive(folder.join("wanted.json"))?,
+                Memory::open(folder.join("settings.json"))?,
+            );
             (wanted, settings) = (files.0.1, files.1.1);
             kept = Some(Kept { wanted: files.0.0, settings: files.1.0 });
         }

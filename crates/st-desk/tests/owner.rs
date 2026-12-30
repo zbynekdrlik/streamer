@@ -249,8 +249,8 @@ async fn a_start_long_after_the_end_begins_anew() {
     let desk = start(ENDED + HOUR + 1);
     assert_eq!(is_on(&desk), (SourceId::Pre, SourceId::Post, false, false));
     assert_eq!(desk.settings().fade_ms, 400, "those hold for good");
-    let is_there = path.join("wanted.json").exists();
-    assert!(!is_there, "on a disk that takes nothing new the next sign of life would make it young again");
+    let are_there = ["wanted.json", "wanted.old"].map(|name| path.join(name).exists());
+    assert_eq!(are_there, [false, true], "where it was, the next sign of life could make it young again");
 }
 
 #[tokio::test]

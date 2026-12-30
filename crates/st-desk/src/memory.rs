@@ -35,8 +35,8 @@ pub enum Remembered<T> {
 /// Keeps a value on the disk over a restart, such as what is wanted: then in the middle of a service all goes on. It
 /// writes on a thread of its own, because a slow disk must not hold up the picture. Only the newest counts.
 ///
-/// The time of the file is its sign of life: while nothing changes it is set anew again and again, so that a start knows
-/// when this one ended. That needs no room on the disk.
+/// The time of the file can be its sign of life: while nothing changes it is set anew again and again, so that a start
+/// knows when this one ended. That needs no room on the disk.
 #[derive(Debug)]
 pub struct Memory<T> {
     /// None only at the end.
@@ -70,6 +70,12 @@ struct OnDisk {
 impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Send + 'static> Memory<T> {
     /// Reads the file and starts to keep it.
     pub fn open(path: PathBuf) -> io::Result<(Self, Remembered<T>)> {
+        // Nobody waits for so long.
+        Self::open_with(path, Duration::MAX)
+    }
+
+    /// The same, and the file gets signs of life.
+    pub fn open_alive(path: PathBuf) -> io::Result<(Self, Remembered<T>)> {
         Self::open_with(path, SIGN)
     }
 
@@ -87,15 +93,16 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Send + 'static> Memor
         Ok((Self { to: Some(to), ended, disk, newest: (0, None), waits: None, ended_ms, path }, remembered))
     }
 
-    /// When the one before this one ended, in ms since 1970, a minute more or less. None when nobody knows it.
+    /// When the one before this one ended, in ms since 1970, a minute more or less, if it gave signs of life. None when
+    /// nobody knows it.
     pub fn ended_ms(&self) -> Option<u64> {
         self.ended_ms
     }
 
-    /// Takes away what was there at the start, because it does not hold any more. Else it would get the signs of life of
-    /// this one for as long as the disk does not take the new one.
+    /// Puts aside what was there at the start, as `*.old`, because it does not hold any more. Else it would get the signs
+    /// of life of this one for as long as the disk does not take the new one.
     pub fn forget(&self) -> io::Result<()> {
-        fs::remove_file(&self.path)
+        fs::rename(&self.path, self.path.with_extension("old"))
     }
 
     /// Takes the newest value. The same again does not go to the disk.

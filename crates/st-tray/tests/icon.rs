@@ -39,7 +39,7 @@ async fn streamer() -> (Simulator, String) {
         ears: Ears::here(sounds()),
         eyes: Eyes::shut(),
         ndi: None,
-        pulse: Pulse::here(),
+        pulse: Pulse::pretended(simulator.computer.clone()),
     };
     let beside = st_sim::control(simulator.pretend.clone(), simulator.pages.clone());
     let router = st_server::router("1.2.3", Identity::named("stream-test"), engine, beside);

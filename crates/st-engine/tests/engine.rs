@@ -485,13 +485,26 @@ fn slots_that_were_missed_are_made_afterwards() {
     // The fade goes on with the time.
     let is_right = |(n, grey): &(u64, i32)| grey.abs_diff(60 + 8 * (n.clamp(&4, &19) - 4) as i32) <= 1;
     assert!(seen.iter().all(is_right), "{seen:?}");
-    let made: Vec<_> = bench.rig.0.lock().unwrap().made.iter().map(|slot| slot - FIRST - LATE).collect();
-    assert_eq!(made, (0..23).collect::<Vec<_>>());
+    let rig = bench.rig.0.lock().unwrap();
+    assert_eq!(rig.asked(SourceId::Pro), (FIRST..FIRST + 23).collect::<Vec<_>>());
+    assert_eq!(rig.made, (FIRST + LATE..FIRST + LATE + 23).collect::<Vec<_>>());
+    drop(rig);
     let is_key: Vec<_> = bench.pictures.iter().map(|picture| picture.is_key).collect();
     assert_eq!(is_key.iter().filter(|is_key| **is_key).count(), 1);
 }
 
-/// One that is too slow for good would else be later and later.
+/// When its pictures take longer than their slots, it would be later and later, and so would the sound.
+#[test]
+fn a_computer_that_is_too_slow_does_not_run_after_what_it_missed() {
+    let mut bench = Bench::new();
+    // Only a beat that missed fewer slots than the one before makes them afterwards, or the first one of a stall.
+    [0, 2, 2, 1, 1, 0, 1].into_iter().for_each(|missed| bench.beat(missed));
+    let numbers: Vec<_> = bench.seen().iter().map(|(n, _)| *n).collect();
+    assert_eq!(numbers, [0, 1, 2, 3, 6, 7, 8, 10, 11, 12, 13]);
+    let sound: Vec<_> = bench.rig.0.lock().unwrap().sound.iter().map(|it| it.1 - FIRST).collect();
+    assert_eq!(sound, (0..14).collect::<Vec<_>>());
+}
+
 #[test]
 fn slots_that_were_missed_long_ago_have_sound_but_no_picture() {
     let mut bench = Bench::new();
@@ -566,12 +579,12 @@ fn what_is_asked_for_in_a_stall_is_done_after_it() {
     bench.beat(8);
     bench.beats(3);
     // The last ones of the stall are made as well, and nothing has changed in them yet.
-    let expected = [(3, 60), (6, 60), (11, 60), (12, 60), (13, 68), (14, 76), (15, 84)];
-    let mut seen = bench.seen().split_off(3);
-    seen.retain(|(n, _)| !(7..11).contains(n));
+    let still = [3, 6, 7, 8, 9, 10, 11, 12].map(|n| (n, 60));
+    let expected = [&still[..], &[(13, 68), (14, 76), (15, 84)]].concat();
+    let seen = bench.seen().split_off(3);
     let is_right =
-        seen.iter().zip(expected).all(|(it, right)| it.0 == right.0 && (it.1 - right.1).abs() <= 1);
-    assert!(is_right && seen.len() == 7, "{seen:?}, not {expected:?}");
+        seen.iter().zip(&expected).all(|(it, right)| it.0 == right.0 && (it.1 - right.1).abs() <= 1);
+    assert!(is_right && seen.len() == expected.len(), "{seen:?}, not {expected:?}");
     for (n, pro) in bench.heard(SourceId::Pro).into_iter().enumerate() {
         let share = ((n as f64 - 11.5) / 15.0).max(0.0);
         assert!((pro - share).abs() < 0.04, "{n}: {pro}, not {share}");

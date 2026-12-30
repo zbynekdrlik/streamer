@@ -85,6 +85,20 @@ fn plays(rig: &Rig, receiver: &mut NdiReceiver, came: &mut Came) -> Range<u64> {
     first..first + 300
 }
 
+/// Waits until the program says this of itself.
+fn news(rig: &Rig, wanted: impl Fn(&Goes) -> bool) -> Goes {
+    let said = async {
+        let mut news = UnixStream::connect(rig.path("news")).await.unwrap();
+        loop {
+            let goes: Goes = hear(&mut news).await.unwrap().expect("it hangs up");
+            if wanted(&goes) {
+                break goes;
+            }
+        }
+    };
+    rig.runtime.block_on(async { timeout(LIMIT, said).await.expect("it does not say it") })
+}
+
 #[test]
 fn picture_and_sound_come_with_their_slots() {
     let rig = Rig::new();
@@ -99,23 +113,17 @@ fn picture_and_sound_come_with_their_slots() {
     })
     .unwrap();
 
-    // It says of itself what the others see.
-    let one_takes_it = async {
-        let mut news = UnixStream::connect(rig.path("news")).await.unwrap();
-        loop {
-            let goes: Goes = hear(&mut news).await.unwrap().expect("it hangs up");
-            if goes.receivers == 1 {
-                break goes;
-            }
-        }
-    };
-    let goes = rig.runtime.block_on(async { timeout(LIMIT, one_takes_it).await.expect("nobody takes it") });
-    assert_eq!(goes.name, receiver.source_name());
-    assert!(goes.trouble.is_some(), "the engine is not there");
+    // Until the engine is there only black goes out.
+    let goes = news(&rig, |goes| goes.receivers == 1 && goes.trouble.is_some());
+    assert_eq!(
+        (goes.name.as_str(), goes.trouble.as_deref()),
+        (receiver.source_name(), Some("no picture comes"))
+    );
     let mut came = Came::default();
     // The first ones after somebody came can be missing.
     let first = plays(&rig, &mut receiver, &mut came);
     came.is_whole(first.start + 30..first.end);
+    news(&rig, |goes| goes.receivers == 1 && goes.trouble.is_none());
     // The engine starts again, and the receiver stays.
     let back = Instant::now() + Duration::from_secs(3);
     while Instant::now() < back {

@@ -215,7 +215,7 @@ fn what_does_not_go_out_is_seen_at_once() {
 
     let ndi = |ndi: Value| departs(&nothing, &sent(json!({"ndi": ndi})), NOW, &at)[2].clone();
     let lost = ndi(json!({"signal": "lost", "error": "no nstack"}));
-    assert_eq!(lines(&[lost.clone()]), [(Bad, "NDI", "STREAM-SNV (stream)", "nejde", "")]);
+    assert_eq!(lines(std::slice::from_ref(&lost)), [(Bad, "NDI", "STREAM-SNV (stream)", "nejde", "")]);
     assert_eq!(lost.why.as_deref(), Some("no nstack"));
     assert_eq!(lines(&[ndi(Value::Null)]), [(Bad, "NDI", "", "neodpovedá", "")]);
     assert_eq!(ndi(json!({"receivers": 0})).more, "nikto si ho neberie");

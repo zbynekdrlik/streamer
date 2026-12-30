@@ -41,7 +41,7 @@ The exact description is made from the code and served by streamer itself: a pag
 }
 ```
 
-- The first start has PRE on the air and POST in the preview, and so does one after which streamer does not know what was on. Every other start goes on with what was on.
+- The first start has PRE on the air and POST in the preview, and so does one after which streamer does not know what was on. A start goes on with what was on, the broadcast and the recording too, when streamer ended no more than an hour ago. Later it begins like the first one; the settings stay.
 - `atMs` is when the state last changed, not the time of the answer: after an hour without a change it is an hour old. A client that reckons with the clock of this computer takes `Date` from the answer's head.
 - `rev` grows by one with each change and begins at 0 when streamer starts anew. A client that connects takes the state it gets, whatever its number.
 - `program` goes out, `preview` goes out next. They are never the same. During a fade `program` is the new source from the first picture on, and `transition.from` the one that fades away.

@@ -118,7 +118,7 @@ pub struct Transition {
 pub struct Broadcast {
     /// What was asked for last.
     pub on: bool,
-    /// The client that asked for it. Nobody has asked for anything yet when it is missing.
+    /// The client that asked for it. Missing before anybody has asked, and when streamer ended the broadcast of a test.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub by: Option<String>,
     /// When that was, in ms since 1970.

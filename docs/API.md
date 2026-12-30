@@ -11,7 +11,7 @@ The exact description is made from the code and served by streamer itself: a pag
 - HTTP at `/api/v1/...` and a WebSocket at `/api/v1/ws`, on one port. JSON everywhere.
 - **WebSocket** is for a program that shows something: the whole state at connect, every change at once, commands on the same connection. **HTTP** has the same state and the same commands, for scripts and simple buttons.
 - **Ids, not names.** `pre`, `pro`, `post`, `test`. There are no other pictures and nobody adds any.
-- **Commands say the wanted result** (`"on": true`), so sending one twice does no harm. `"toggle"` exists for simple buttons. The exception is `take`, which swaps preview and program each time.
+- **Commands say the wanted result** (`"on": true`), so sending one twice does no harm. `"toggle"` exists for simple buttons that show nothing. One that shows the state sends what it wants, `true` or `false`: the state can change as it is pressed, and a toggle would begin then what it was to end. The exception is `take`, which swaps preview and program each time.
 - **v1 only grows.** New fields, commands and words may come; a client passes over what it does not know. The published schema has the words of its own version, so a client must not refuse others because of it.
 - **Times** are whole ms since 1970, by the computer's clock. It can be set back; what streamer waits for is measured apart from it.
 - Each client says its name: `hello` over the WebSocket, the header `x-client` over HTTP. It decides what the client may do, see [PRO is for people](#pro-is-for-people), and it is in the log with every command. There is no password inside the house's network.
@@ -43,10 +43,11 @@ The exact description is made from the code and served by streamer itself: a pag
 ```
 
 - The first start has PRE on the air and POST in the preview, and so does one after which streamer does not know what was on. Every other start goes on with what was on.
+- `atMs` is when the state last changed, not the time of the answer: after an hour without a change it is an hour old. A client that reckons with the clock of this computer takes `Date` from the answer's head.
 - `rev` grows by one with each change and begins at 0 when streamer starts anew. A client that connects takes the state it gets, whatever its number.
 - `program` goes out, `preview` goes out next. They are never the same. During a fade `program` is the new source from the first picture on, and `transition.from` the one that fades away.
 - `signal` is `ok`, `late` (pictures come, but too late for their place), `lost` (they stopped), or `off` (none since the start). With `late` and `lost` the last picture stays.
-- **`broadcast`: `on` is what was asked for, `state` what is.** `on: false` is a wanted end, and `by` says who wanted it. `on: true` with a `state` other than `live` is no end: `connecting` was not live yet, `retrying` is an outage, and streamer connects again by itself. `to` is the address and the port of the restreamer that gets every broadcast, never its key. With `127.0.0.1` it is the one on this computer.
+- **`broadcast`: `on` is what was asked for, `state` what is.** `on: false` is a wanted end, and `by` says who wanted it; it is missing when streamer [ended a test](#pro-is-for-people) by its own rule, and before anybody has asked for anything. `on: true` with a `state` other than `live` is no end: `connecting` was not live yet, `retrying` is an outage, and streamer connects again by itself. `to` is the address and the port of the restreamer that gets every broadcast, never its key. With `127.0.0.1` it is the one on this computer.
 - `recording.state` is `off`, `starting` (nothing is in the file yet), `writing`, with the name of the `file`, or `failed` (streamer tries again by itself). `by` is missing when streamer began or ended it by its own rule. `sinceMs` says since when it is on, `endsAtMs` when it ends by itself. `fitsHours` is how many whole hours the disk still takes, also while nothing is recorded; it is missing while nobody knows it. `finished` is the whole path of the last file that is complete, on the disk of this computer. It comes a moment after the end of the recording, stays until the next file is complete, and is missing after a new start of streamer.
 - `alerts` are for the operator, in Slovak. Their codes: `no_picture` (of what is on the air or in the preview), `broadcast_down` (an outage, or 10 s without restreamer taking it), `recording_failed`, `disk_low` (less than 8 hours of a recording fit on the disk), `forgotten` (streamer does not know what was on before its start; until a person does something, also over another start), `not_kept` (what is wanted, or a saved setting, does not get to the disk, so a restart would not go on with it), `settings_lost` (the settings on the disk are damaged; the usual ones hold until somebody saves some, also over another start).
 
@@ -161,11 +162,16 @@ A tool works with `test`. It gets `people_only` for everything else that would t
 - when it asks for PRO, and for any change of the program or the preview while PRO is on the air or fades away;
 - for any such change while anything is broadcast or recorded, its own test included;
 - for a change of the [settings](#status-and-settings-for-dcontroller) in both cases;
-- when it begins or ends a broadcast or a recording and TEST is not on the air, or PRO still fades away.
+- when it begins or ends a broadcast or a recording and TEST is not on the air, or PRO still fades away;
+- when it ends a broadcast or a recording that people have, or asks one that is to end soon to go on.
 
 Asking for what is so already is not refused, PRO excepted.
 
 So a test of the rig goes: TEST on the air, two seconds of [waiting for its marker](#test), broadcast and recording on, both off, then the former picture back. Before the broadcast it looks at `broadcast.to`. While it records it takes the name in `recording.file`, and the file is complete when `recording.finished` ends with that name.
+
+**What a tool began ends by itself when somebody takes TEST off the air**, the broadcast and the recording, in the same moment as the picture changes. Nothing else goes out into the event of the test, and nothing of it runs on through the night. `by` is missing then, and the file is complete as always when `recording.finished` ends with its name. A test that sees another `program` than `test` is over: nothing of it runs any more, and what is on the air is what a person wants now, so it does not put the former picture back. While TEST is on the air it ends itself what it began, also when a person has ended one of the two.
+
+A person who asks for `on` while a tool's broadcast or recording runs makes it their own: `by` is that person from then on, and it goes on whatever comes on the air. What people have, no tool ends: it gets `people_only`, with TEST on the air too.
 
 It may take PRO out of the preview when nothing is broadcast or recorded: after a service POST is on the air and PRO in the preview, and the rig is tested then.
 
@@ -182,10 +188,10 @@ TEST is refused (`in_service`) while something else than TEST is broadcast, in t
 By itself:
 
 - It begins when PRO comes on the air during a broadcast, or a broadcast begins with PRO on the air.
-- It ends 30 s after POST came on the air, or 30 s after the wanted end of the broadcast, whichever is earlier. An outage does not end it.
+- It ends 30 s after POST came on the air, or 30 s after the wanted end of the broadcast, whichever is earlier. An outage does not end it, and the end of a [test](#pro-is-for-people) ends no recording that people have.
 - PRO on the air again during a broadcast takes the end back.
 
-By hand it begins and ends at any time. Without a broadcast only a hand ends it. One that was begun by hand gets its end by the rule too when POST comes on the air during a broadcast, or a broadcast ends. Off by hand during PRO stays off until PRO comes on the air anew or another broadcast begins. On by hand takes an end back, and from then on it runs until a hand or the next end of a service.
+By hand it begins and ends at any time. Without a broadcast only a hand ends it, and that of a test ends when TEST leaves the air. One that was begun by hand gets its end by the rule too when POST comes on the air during a broadcast, or a broadcast ends. Off by hand during PRO stays off until PRO comes on the air anew or another broadcast begins. On by hand takes an end back, and from then on it runs until a hand or the next end of a service.
 
 ## Refusals
 

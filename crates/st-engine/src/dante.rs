@@ -1,9 +1,11 @@
 //! The sound of the strih over Dante.
 
 use std::ops::RangeInclusive;
+use std::path::PathBuf;
+use std::str::FromStr;
 use std::sync::Arc;
 
-use anyhow::ensure;
+use anyhow::{Context, ensure};
 use dlink::tape::{Counts, Tape, Taped};
 use dlink::{Config, Place};
 use grid_source::Slot;
@@ -19,6 +21,32 @@ const MS: i64 = 48;
 /// How long after it was heard the sound can go out, in ms. All of a slot has to be there then, and up to 12 ms pass
 /// until it is on the tape. The tape keeps ten seconds.
 const SOUND_MS: RangeInclusive<u32> = 55..=9000;
+
+/// A channel of another device, as Dante writes it: `STREAM master L@soundgrid-pp`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Channel {
+    name: String,
+    device: String,
+}
+
+impl FromStr for Channel {
+    type Err = anyhow::Error;
+
+    fn from_str(text: &str) -> anyhow::Result<Self> {
+        let (name, device) = text.split_once('@').context("it is written CHANNEL@DEVICE")?;
+        Ok(Self { name: name.into(), device: device.into() })
+    }
+}
+
+/// The device with its two channels, left and right. It hears `hears`, unless Dante Controller has said something else,
+/// which is kept in `file`.
+pub fn device(name: String, file: PathBuf, rate: u32, hears: &[Channel]) -> Config {
+    let device = Config::new(name, file)
+        .rx(["Program L", "Program R"])
+        .network_rate(rate)
+        .product("streamer", "streamer");
+    (1..).zip(hears).fold(device, |device, (rx, it)| device.subscribe(rx, &it.name, &it.device))
+}
 
 /// Receives it on threads of its own, by its time.
 pub struct Dante {
@@ -140,6 +168,23 @@ mod tests {
     use super::*;
 
     const TIMING: Timing = Timing { picture_ms: 893, sound_ms: 147 };
+
+    /// What a device was told: which channel of its own hears which of which device.
+    fn told(hears: &[&str]) -> Result<Vec<(usize, String, String)>, Vec<String>> {
+        let hears: Vec<Channel> = hears.iter().map(|it| it.parse().unwrap()).collect();
+        let device = device("stream-pp-streamer".into(), "dante.toml".into(), 96_000, &hears).device()?;
+        Ok(device.subscribe.into_iter().map(|it| (it.rx, it.tx_channel, it.tx_device)).collect())
+    }
+
+    #[test]
+    fn the_device_hears_left_and_right_where_it_was_told() {
+        let both = told(&["STREAM master L@soundgrid-pp", "STREAM master R@soundgrid-pp"]).unwrap();
+        let from = |rx, name: &str| (rx, name.to_owned(), "soundgrid-pp".to_owned());
+        assert_eq!(both, [from(1, "STREAM master L"), from(2, "STREAM master R")]);
+        assert_eq!(told(&[]).unwrap(), [], "Dante Controller says it");
+        assert!("STREAM master L".parse::<Channel>().is_err());
+        assert!(told(&["a@b", "b@b", "c@b"]).is_err() && told(&["L@"]).is_err());
+    }
 
     /// The picture is seen 893 ms after it was captured. What is heard then came 147 ms before that.
     #[test]

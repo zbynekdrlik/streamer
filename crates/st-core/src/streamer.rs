@@ -101,6 +101,17 @@ pub struct Streamer {
     state: State,
 }
 
+/// Whose a broadcast or a recording is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    /// It is not on.
+    Nobodys,
+    /// A tool began it.
+    Tests,
+    /// A person began it or made it their own, or streamer began it for a service.
+    Peoples,
+}
+
 impl Streamer {
     /// Goes on with what was wanted. What cannot be is replaced by what a new streamer begins with.
     pub fn new(mut setup: Setup, wanted: Wanted, now: Now) -> Self {
@@ -197,9 +208,10 @@ impl Streamer {
     /// Does a command of the client with this name.
     pub fn apply(&mut self, command: &Command, client: &str, now: Now) -> Result<Done, Refused> {
         self.move_to(now);
-        let before = (self.switch.program, self.air.wanted.on);
+        let before = (self.switch.program, self.air_is());
         let done = self.work(command, client);
         if done.is_ok() {
+            self.end_test(before.0);
             self.follow(before);
             self.is_forgotten &= !self.is_person(client);
         }
@@ -229,8 +241,10 @@ impl Streamer {
             Command::Broadcast(a) => {
                 let on = a.on.resolve(self.air.wanted.on);
                 if on != self.air.wanted.on {
-                    self.may_run(client)?;
-                    self.air.ask(on, client, self.now);
+                    self.may_run(self.air_is(), client)?;
+                    self.air.ask(on, Some(client), self.now);
+                } else if self.takes_over(self.air_is(), client) {
+                    self.air.wanted.by = Some(client.into());
                 }
                 Ok(false)
             }
@@ -238,8 +252,11 @@ impl Streamer {
                 let on = a.on.resolve(self.tape.wanted.on);
                 // One that is to end soon is asked to go on.
                 if on != self.tape.wanted.on || on && self.tape.wanted.ends_at_ms.is_some() {
-                    self.may_run(client)?;
+                    self.may_run(self.tape_is(), client)?;
                     if on { self.tape.begin(Some(client), self.now) } else { self.tape.end(Some(client)) }
+                }
+                if self.takes_over(self.tape_is(), client) {
+                    self.tape.wanted.by = Some(client.into());
                 }
                 Ok(false)
             }
@@ -269,9 +286,30 @@ impl Streamer {
         self.setup.people.iter().any(|name| name == client)
     }
 
+    fn air_is(&self) -> Whose {
+        self.whose(self.air.wanted.on, self.air.wanted.by.as_deref())
+    }
+
+    fn tape_is(&self) -> Whose {
+        self.whose(self.tape.wanted.on, self.tape.wanted.by.as_deref())
+    }
+
+    fn whose(&self, on: bool, by: Option<&str>) -> Whose {
+        match by {
+            _ if !on => Whose::Nobodys,
+            Some(by) if !self.is_person(by) => Whose::Tests,
+            _ => Whose::Peoples,
+        }
+    }
+
+    /// Whether this client makes its own what a tool began.
+    fn takes_over(&self, whose: Whose, client: &str) -> bool {
+        whose == Whose::Tests && self.is_person(client)
+    }
+
     /// No tool ever selects PRO (the owner's rule for OBS, 27.9.2026), and none takes it off the air. While anything
-    /// is broadcast or recorded no tool changes the picture, not even in its own test: it could not end after that
-    /// what it began. After a service PRO stays in the preview, and that does not stop a test of the rig.
+    /// is broadcast or recorded no tool changes the picture, not even in its own test: it first ends what it began.
+    /// After a service PRO stays in the preview, and that does not stop a test of the rig.
     fn may_cut(&self, source: SourceId, is_change: bool, client: &str) -> Result<(), Refused> {
         if !SourceId::ALL.contains(&source) {
             return Err(Refused::UnknownSource);
@@ -285,9 +323,10 @@ impl Streamer {
         self.is_seen(SourceId::Pro) || self.air.wanted.on || self.tape.wanted.on
     }
 
-    /// A tool begins and ends only the broadcast and the recording of a test.
-    fn may_run(&self, client: &str) -> Result<(), Refused> {
-        let is_test = self.switch.program == SourceId::Test && !self.is_seen(SourceId::Pro);
+    /// A tool begins and ends only the broadcast and the recording of a test, never one that people have.
+    fn may_run(&self, whose: Whose, client: &str) -> Result<(), Refused> {
+        let is_on_air = self.switch.program == SourceId::Test && !self.is_seen(SourceId::Pro);
+        let is_test = is_on_air && whose != Whose::Peoples;
         if is_test || self.is_person(client) { Ok(()) } else { Err(Refused::PeopleOnly) }
     }
 
@@ -303,15 +342,37 @@ impl Streamer {
         if source == SourceId::Test && is_service { Err(Refused::InService(on_air)) } else { Ok(()) }
     }
 
-    /// The recording follows the program and the broadcast by itself.
-    fn follow(&mut self, (program, was_on): (SourceId, bool)) {
+    /// What a tool began ends when TEST, which was the program, leaves the air: nothing else goes out into the event of
+    /// the test, and nothing of it runs on when nobody looks.
+    fn end_test(&mut self, program: SourceId) {
+        if program != SourceId::Test || self.switch.program == program {
+            return;
+        }
+        if self.tape_is() == Whose::Tests {
+            self.tape.end(None);
+        }
+        if self.air_is() == Whose::Tests {
+            self.air.ask(false, None, self.now);
+        }
+    }
+
+    /// The recording follows the program and the broadcast by itself. A test is no service: its end is none for the
+    /// recording that people have.
+    fn follow(&mut self, (program, air): (SourceId, Whose)) {
         let on = self.air.wanted.on;
         let came = |source| self.switch.program == source && program != source;
-        let has_begun = on && !was_on;
+        let has_begun = on && air == Whose::Nobodys;
+        let has_ended = !on
+            && match air {
+                Whose::Nobodys => false,
+                Whose::Tests if program == SourceId::Test => self.tape_is() == Whose::Tests,
+                // Who began it need not be a person any more, after a restart with other settings.
+                _ => true,
+            };
         if on && came(SourceId::Pro) || has_begun && self.switch.program == SourceId::Pro {
             self.tape.begin(None, self.now);
         }
-        if was_on && !on || on && came(SourceId::Post) {
+        if has_ended || on && came(SourceId::Post) {
             self.tape.end_later(self.now);
         }
     }

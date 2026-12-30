@@ -283,15 +283,19 @@ fn a_test_that_has_ended_stays_as_it_was() {
 /// Who began it is no person any more after the restart. It is a service all the same: TEST is not on the air.
 #[test]
 fn a_service_goes_on_when_the_people_change() {
-    let mut bench = Bench::new();
-    bench.deck(&broadcast(true)).deck(&record(true));
-    let people = vec![PAGE.into()];
-    let mut streamer = Streamer::new(Setup { people, ..setup() }, bench.streamer.wanted(), bench.now);
-    streamer.apply(&cut_to(Pro), PAGE, bench.now).unwrap();
-    let state = streamer.state();
-    assert_eq!((state.program, state.broadcast.on, state.recording.on), (Pro, true, true));
-    streamer.apply(&broadcast(false), PAGE, bench.now).unwrap();
-    assert!(streamer.state().recording.ends_at_ms.is_some(), "it ends as every service");
+    for is_by_rule in [true, false] {
+        let mut bench = Bench::new();
+        bench.deck(&broadcast(true)).deck(&if is_by_rule { cut_to(Pro) } else { record(true) });
+        let people = vec![PAGE.into()];
+        let mut streamer = Streamer::new(Setup { people, ..setup() }, bench.streamer.wanted(), bench.now);
+        for source in [Pre, Pro] {
+            streamer.apply(&cut_to(source), PAGE, bench.now).unwrap();
+            let state = streamer.state();
+            assert!(state.broadcast.on && state.recording.on, "{source:?}");
+        }
+        streamer.apply(&broadcast(false), PAGE, bench.now).unwrap();
+        assert!(streamer.state().recording.ends_at_ms.is_some(), "it ends as every service");
+    }
 }
 
 /// It has no broadcast that could end.

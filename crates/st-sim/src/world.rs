@@ -2,11 +2,13 @@ use std::mem::take;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use st_api::{Inputs, Signal, SourceId};
+use st_api::{Computer, Inputs, Outputs, Signal, SourceId};
 use st_core::{News, Now, Wanted};
+use st_desk::Counts;
 
-use crate::Missing;
 use crate::arrivals::Arrivals;
+use crate::departures::{Departures, well};
+use crate::{Missing, Trouble};
 
 /// How long restreamer takes to accept a broadcast, in ms.
 const GREETING_MS: u64 = 300;
@@ -15,7 +17,7 @@ const GREETING_MS: u64 = 300;
 const FOLDER: &str = "/recordings";
 
 /// What a test makes happen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pretended {
     Signal(SourceId, Signal),
     /// Something of the strih's picture and sound does not come.
@@ -26,6 +28,10 @@ pub enum Pretended {
     Disk(bool),
     /// So many hours of a recording still fit on the disk.
     Room(u32),
+    /// Something of what goes out goes wrong.
+    Trouble(Trouble),
+    /// The computer is like this from now on.
+    Computer(Computer),
 }
 
 /// What is around streamer: the pictures, restreamer and the disk. All is well until a test says something else.
@@ -34,10 +40,12 @@ pub struct World {
     /// What streamer has not heard yet.
     signals: Vec<(SourceId, Signal)>,
     arrivals: Arrivals,
+    departures: Departures,
+    computer: Computer,
     is_restreamer_up: bool,
     is_disk_well: bool,
-    /// The hours that still fit on the disk, when streamer has not heard it yet.
-    room: Option<u32>,
+    /// The hours that still fit on the disk, and whether streamer has heard it.
+    room: (u32, bool),
     broadcast: Option<Broadcast>,
     recording: Option<Recording>,
     zone: TimeZone,
@@ -64,9 +72,11 @@ impl World {
         Self {
             signals: SourceId::ALL.map(|source| (source, Signal::Ok)).into(),
             arrivals: Arrivals::new(box_name, now),
+            departures: Departures::new(box_name, now),
+            computer: well(now.wall_ms),
             is_restreamer_up: true,
             is_disk_well: true,
-            room: Some(40),
+            room: (40, false),
             broadcast: None,
             recording: None,
             zone,
@@ -84,7 +94,9 @@ impl World {
             Pretended::Missing(missing) => self.arrivals.miss(missing),
             Pretended::Restreamer(is_up) => self.is_restreamer_up = is_up,
             Pretended::Disk(is_well) => self.is_disk_well = is_well,
-            Pretended::Room(hours) => self.room = Some(hours),
+            Pretended::Room(hours) => self.room = (hours, false),
+            Pretended::Trouble(trouble) => self.departures.trouble(trouble),
+            Pretended::Computer(computer) => self.computer = computer,
         }
     }
 
@@ -95,13 +107,17 @@ impl World {
         let mut news: Vec<_> = signals.map(|(source, signal)| News::Signal(source, signal)).collect();
         news.extend(self.broadcast(wanted, now.run_ms));
         news.extend(self.record(wanted, now.wall_ms).into_iter().flatten());
-        news.extend(self.room.take().map(|hours| News::Room(Some(hours))));
+        let is_heard = std::mem::replace(&mut self.room.1, true);
+        news.extend((!is_heard).then_some(News::Room(Some(self.room.0))));
+        let is_connected = self.broadcast.is_some_and(|air| air.is_connected);
+        let file = self.recording.as_ref().and_then(|recording| recording.file.as_deref());
+        self.departures.follow(now, is_connected, file);
         news
     }
 
-    /// What has come from the strih until now.
-    pub fn inputs(&self) -> Inputs {
-        self.arrivals.inputs()
+    /// How the computer is.
+    pub fn computer(&self) -> &Computer {
+        &self.computer
     }
 
     fn broadcast(&mut self, wanted: &Wanted, now_ms: u64) -> Option<News> {
@@ -141,5 +157,15 @@ impl World {
         let time = i64::try_from(now_ms).ok().and_then(|ms| Timestamp::from_millisecond(ms).ok());
         let time = time.unwrap_or_default().to_zoned_datetime(self.zone.clone());
         time.strftime("%Y-%m-%d %H-%M-%S.mkv").to_string()
+    }
+}
+
+impl Counts for World {
+    fn inputs(&self) -> Inputs {
+        self.arrivals.inputs()
+    }
+
+    fn outputs(&self) -> Outputs {
+        self.departures.outputs(self.room.0)
     }
 }

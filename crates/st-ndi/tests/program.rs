@@ -7,6 +7,10 @@ use std::process::{Child, Command, ExitStatus};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use st_beside::hear;
+use st_beside::ndi::Goes;
+use tokio::time::timeout;
+
 const LIMIT: Duration = Duration::from_secs(20);
 
 struct Program(Child);
@@ -18,7 +22,7 @@ impl Program {
         let log = File::create(path("log")).unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_streamer-ndi"));
         command.arg("--sights").arg(path("sights")).arg("--sounds").arg(path("sounds"));
-        command.arg("--mark").arg(path("kept/nstack"));
+        command.arg("--news").arg(path("news")).arg("--mark").arg(path("kept/nstack"));
         command.env("NSTACK_DIR", folder).env("NOTIFY_SOCKET", path("systemd")).env_remove("RUST_LOG");
         Self(command.stdout(log).spawn().unwrap())
     }
@@ -63,6 +67,16 @@ fn without_nstack_it_says_so_and_lives() {
         sleep(Duration::from_millis(10));
     }
     assert!(program.0.try_wait().unwrap().is_none(), "{}", log());
+    // Whoever asks hears the same, again and again.
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let goes: Goes = runtime.block_on(async {
+        let mut news = tokio::net::UnixStream::connect(path("news")).await.unwrap();
+        let next = timeout(LIMIT, hear(&mut news)).await.expect("it says nothing");
+        next.unwrap().expect("it hangs up")
+    });
+    let computer = read_to_string("/proc/sys/kernel/hostname").unwrap().trim().to_uppercase();
+    assert_eq!((goes.name, goes.receivers), (format!("{computer} (stream)"), 0));
+    assert!(goes.trouble.is_some_and(|why| log().contains(&why)), "{}", log());
 
     let id = program.0.id().to_string();
     assert!(Command::new("kill").args(["-TERM", &id]).status().unwrap().success());

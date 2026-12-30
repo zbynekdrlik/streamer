@@ -139,3 +139,25 @@ async fn whoever_waits_gets_what_comes() {
     let taken = timeout(Duration::from_secs(5), taker).await.unwrap().unwrap();
     assert_eq!(taken, [picture(1, true), sound(2)]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn what_is_taken_is_counted_over_all_connections() {
+    let queue = Queue::default();
+    let picture = |length| Packet::Picture(Picture { slot: 1, is_key: true, data: vec![0; length] });
+    let sound = |length| Packet::Sound(Sound { at: 1, data: vec![0; length] });
+    queue.put(picture(1000));
+    queue.open();
+    queue.put(picture(500));
+    queue.put(sound(30));
+    assert_eq!(queue.taken(), 0, "it still waits");
+    queue.take().await;
+    assert_eq!(queue.taken(), 500);
+    queue.take().await;
+    queue.put(picture(7));
+    queue.close();
+    assert_eq!(queue.taken(), 530, "nobody took the last one");
+    queue.open();
+    queue.put(sound(4));
+    queue.take().await;
+    assert_eq!(queue.taken(), 534);
+}

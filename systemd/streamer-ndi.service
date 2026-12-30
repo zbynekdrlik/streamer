@@ -7,7 +7,9 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=notify
-ExecStart=%h/.local/lib/streamer/bin/streamer-ndi --sights %t/streamer/sights.sock --sounds %t/streamer/sounds.sock --mark %h/.local/state/streamer/nstack-on-trial
+# Not in the folder of the engine's sockets: that one goes with the engine.
+RuntimeDirectory=streamer-ndi
+ExecStart=%h/.local/lib/streamer/bin/streamer-ndi --sights %t/streamer/sights.sock --sounds %t/streamer/sounds.sock --news %t/streamer-ndi/news.sock --mark %h/.local/state/streamer/nstack-on-trial
 WatchdogSec=30
 TimeoutStopSec=5
 Restart=always

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Played, files, has_index, read};
-use st_beside::reel::{Told, offer};
+use st_beside::reel::{Room, Told, offer};
 use st_send::{Packet, Queue};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -50,7 +50,7 @@ struct Engine {
     wanted: watch::Sender<Option<u64>>,
     told: mpsc::UnboundedReceiver<(u64, Option<String>)>,
     /// How much can still be recorded.
-    room: mpsc::UnboundedReceiver<Option<u64>>,
+    room: mpsc::UnboundedReceiver<Option<Room>>,
     /// The files that are complete.
     finished: mpsc::UnboundedReceiver<String>,
     offers: JoinHandle<()>,
@@ -68,7 +68,7 @@ impl Engine {
         let offers = tokio::spawn(async move {
             let tell = |now| match now {
                 Told::File(run, file) => drop(tell.send((run, file))),
-                Told::Room(bytes) => drop(left.send(bytes)),
+                Told::Room(room) => drop(left.send(room)),
                 Told::Finished(path) => drop(complete.send(path)),
             };
             offer(socket, &config, &theirs, wants, tell).await;
@@ -88,8 +88,9 @@ impl Engine {
     }
 
     /// How much fits, which is said without a recording too.
-    async fn hears_room(&mut self) -> u64 {
-        timeout(SOON, self.room.recv()).await.expect("it is not said").unwrap().expect("nobody is there")
+    async fn hears_room(&mut self) -> Room {
+        let room = timeout(SOON, self.room.recv()).await.expect("it is not said").unwrap();
+        room.expect("nobody is there")
     }
 
     /// The next file that is complete.
@@ -130,7 +131,7 @@ async fn a_recording_goes_on_after_a_crash_of_the_program() {
     let folder = folder();
     let mut engine = Engine::start(folder.path());
     let mut out = Out::start(folder.path(), folder.path());
-    assert!(engine.hears_room().await > 1_000_000);
+    assert!(engine.hears_room().await.left > 1_000_000);
     engine.wanted.send(Some(1)).unwrap();
     let first = engine.begins().await;
     let first = folder.path().join(first);
@@ -200,7 +201,7 @@ async fn a_folder_that_is_not_there_is_said_and_not_made() {
     let away = folder.path().join("disk");
     let _out = Out::start(folder.path(), &away);
     let mut engine = Engine::start(folder.path());
-    assert_eq!(engine.hears_room().await, 0, "nothing fits where there is no disk");
+    assert_eq!(engine.hears_room().await, Room::default(), "nothing fits where there is no disk");
     engine.wanted.send(Some(3)).unwrap();
     engine.goes_on(1).await;
     let said = async {

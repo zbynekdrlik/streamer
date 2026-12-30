@@ -22,6 +22,15 @@ pub enum Packet {
     Sound(Sound),
 }
 
+impl Packet {
+    /// So many bytes are encoded in it.
+    fn length(&self) -> u64 {
+        match self {
+            Self::Picture(Picture { data, .. }) | Self::Sound(Sound { data, .. }) => data.len() as u64,
+        }
+    }
+}
+
 /// One picture of the stream in H.264.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {

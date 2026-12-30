@@ -2,8 +2,8 @@
 
 use serde_json::{Value, json};
 use st_api::{
-    AlertCode, Command, ErrorCode, Inputs, Levels, OnAir, Signal, SourceId, State, Switch, TransitionKind,
-    Warning, Way, Writing,
+    AlertCode, Command, Computer, ErrorCode, Inputs, Levels, OnAir, Outputs, ProgramId, Runs, Signal,
+    SourceId, State, Switch, TransitionKind, Warning, Way, Writing,
 };
 use wstack_state::{ClientMessage, Code, ServerMessage};
 
@@ -69,6 +69,41 @@ fn the_inputs_are_as_the_document_shows_them() {
 }
 
 #[test]
+fn the_outputs_are_as_the_document_shows_them() {
+    let shown = example("outputs");
+    let outputs: Outputs = serde_json::from_value(shown.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&outputs).unwrap(), shown);
+    // What nobody knows is left out.
+    let mut unknown = shown;
+    for (of, what) in [
+        ("pictures", "leftOutAtMs"),
+        ("pictures", "takesMs"),
+        ("recording", "bytes"),
+        ("recording", "freeBytes"),
+    ] {
+        assert!(unknown[of].as_object_mut().unwrap().remove(what).is_some(), "{what}");
+    }
+    unknown.as_object_mut().unwrap().remove("ndi");
+    let outputs: Outputs = serde_json::from_value(unknown.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&outputs).unwrap(), unknown);
+}
+
+#[test]
+fn the_computer_is_as_the_document_shows_it() {
+    let shown = example("computer");
+    let computer: Computer = serde_json::from_value(shown.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&computer).unwrap(), shown);
+    let states: Vec<_> = computer.programs.iter().map(|program| program.state).collect();
+    assert_eq!(states, [Runs::Runs, Runs::Starts, Runs::Fails, Runs::Off]);
+    for id in ProgramId::ALL {
+        let word = serde_json::to_value(id).unwrap();
+        assert!(API.contains(&format!("`{}`", word.as_str().unwrap())), "{word}");
+    }
+    let nothing = json!({"processor": {}, "card": {}, "programs": []});
+    assert_eq!(serde_json::to_value(Computer::default()).unwrap(), nothing);
+}
+
+#[test]
 fn the_levels_are_as_the_document_shows_them() {
     let shown = example("levels");
     let levels: Levels = serde_json::from_value(shown.clone()).unwrap();
@@ -108,6 +143,8 @@ fn a_word_of_a_newer_streamer_is_read_as_unknown() {
     assert_eq!(read::<Signal>(), Signal::Unknown);
     assert_eq!(read::<TransitionKind>(), TransitionKind::Unknown);
     assert_eq!(read::<Way>(), Way::Unknown);
+    assert_eq!(read::<ProgramId>(), ProgramId::Unknown);
+    assert_eq!(read::<Runs>(), Runs::Unknown);
     assert_eq!(read::<OnAir>(), OnAir::Unknown);
     assert_eq!(read::<Writing>(), Writing::Unknown);
     assert_eq!(read::<AlertCode>(), AlertCode::Unknown);

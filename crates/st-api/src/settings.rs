@@ -17,6 +17,8 @@ pub enum Ask {
     Settings,
     /// The answer is [`Inputs`](crate::Inputs).
     Inputs,
+    /// The answer is [`Outputs`](crate::Outputs), without what the engine does not know itself.
+    Outputs,
     /// `was` is what the client has read, and `client` how it calls itself. The answer is [`Changed`].
     Change { was: Settings, new: Settings, client: Option<String> },
 }

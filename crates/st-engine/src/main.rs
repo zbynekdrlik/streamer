@@ -19,7 +19,7 @@ use st_core::{News, Setup};
 use st_desk::{Clock, Desk};
 use st_engine::{
     CATCHES_UP, Channel, Dante, Engine, Keeper, Line, Live, Need, OnCard, Out, Pages, Painter, Strih, Timing,
-    Way, device, hours,
+    Way, device,
 };
 use st_picture::{Picture, Size};
 use st_send::{Queue, Restreamer};
@@ -182,7 +182,17 @@ fn main() -> anyhow::Result<()> {
     let (room, room_told) = watch::channel(None);
     let (complete, finished) = watch::channel(None);
     let late = u64::from(args.latency_ms) * u64::from(RATE) / 1000;
-    let out = Out { air, reel, room: room_told, finished, sounds, late };
+    let twice = |side: usize| 2 * side as u32;
+    let out = Out {
+        air,
+        reel,
+        room: room_told,
+        finished,
+        sounds,
+        late,
+        size: (twice(size.width()), twice(size.height())),
+        bits: args.picture_bits + args.sound_bits,
+    };
     let [air_queue, reel_queue] = out.queues();
     let page = args.share.and_then(|folder| {
         let offer = ShareName::under(folder, PAGE).map_err(anyhow::Error::from);
@@ -194,7 +204,6 @@ fn main() -> anyhow::Result<()> {
     let mut tick = ticks.wait();
     let mut engine = Engine::new(desk, requests, live, maker, args.sound_bits, tick.slot.0 as i64, out)?;
     let config = engine.config().to_vec();
-    let bits = args.picture_bits + args.sound_bits;
     let sender = runtime.spawn({
         let config = config.clone();
         async move {
@@ -208,7 +217,7 @@ fn main() -> anyhow::Result<()> {
         // The engine is gone when nobody hears it.
         let tell = |told| match told {
             Told::File(run, file) => drop(reel_tell.send(Some((run, file)))),
-            Told::Room(left) => drop(room.send(left.map(|left| hours(left, bits)))),
+            Told::Room(now) => drop(room.send(now)),
             Told::Finished(path) => drop(complete.send(Some(path))),
         };
         st_beside::reel::offer(reel_socket, &config, &reel_queue, reel_wanted, tell).await;

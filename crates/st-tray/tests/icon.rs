@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use st_beside::sound::sounds;
 use st_core::Setup;
-use st_server::{Ears, Engine, Eyes, Identity};
+use st_server::{Ears, Engine, Eyes, Identity, Pulse};
 use st_sim::{Pretended, Simulator};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
@@ -24,7 +24,13 @@ async fn streamer() -> (Simulator, String) {
     let simulator = st_sim::start(setup, None).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
-    let engine = Engine { link: simulator.link.clone(), ears: Ears::here(sounds()), eyes: Eyes::shut() };
+    let engine = Engine {
+        link: simulator.link.clone(),
+        ears: Ears::here(sounds()),
+        eyes: Eyes::shut(),
+        ndi: None,
+        pulse: Pulse::here(),
+    };
     let beside = st_sim::control(simulator.pretend.clone());
     let router = st_server::router("1.2.3", Identity::named("stream-test"), engine, beside);
     tokio::spawn(st_server::serve(listener, router, std::future::pending()));

@@ -6,10 +6,10 @@ use st_ui::control::{
     self, Hand, Key, Mood, Row, Shown, Side, broadcast, fade, film, keys, on_air, recording, turned,
 };
 
-const NOW: u64 = 1_798_000_000_000;
+pub const NOW: u64 = 1_798_000_000_000;
 
 /// PRO goes out, POST is in the preview, and everything has a picture, but for what `other` says.
-fn state(other: Value) -> State {
+pub fn state(other: Value) -> State {
     let source = |id: &str| json!({"id": id, "name": id.to_uppercase(), "signal": "ok"});
     let sources = ["pre", "pro", "post", "test"].map(source);
     let mut state = json!({
@@ -22,7 +22,7 @@ fn state(other: Value) -> State {
     serde_json::from_value(state).unwrap()
 }
 
-fn with_signal(source: usize, signal: &str, other: Value) -> State {
+pub fn with_signal(source: usize, signal: &str, other: Value) -> State {
     let mut state = state(other);
     state.sources[source].signal = serde_json::from_value(json!(signal)).unwrap();
     state

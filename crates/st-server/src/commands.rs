@@ -1,30 +1,21 @@
-//! Each command over HTTP too, for a script and for a button that can only send a request, and what is asked for apart
-//! from the state.
+//! Each command over HTTP too, for a script and for a button that can only send a request.
 
 use aide::axum::ApiRouter;
-use aide::axum::routing::{get_with, post_with};
-use axum::Json;
+use aide::axum::routing::post_with;
 use axum::extract::State as Shared;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
-use st_api::{Ask, Command, Failed, Inputs, Outcome, StreamerApi};
+use st_api::{Command, Outcome, StreamerApi};
 use wstack_state::{Body, Door, Who};
 
 type App = Door<StreamerApi>;
 
 pub(crate) fn routes() -> ApiRouter<App> {
-    let about = "What comes from the strih, counted";
-    let routes =
-        ApiRouter::new().api_route("/inputs", get_with(inputs, move |op| op.tag("State").summary(about)));
-    let routes = add(routes, "/preview", "Puts a source into the preview", Command::Preview);
+    let routes = add(ApiRouter::new(), "/preview", "Puts a source into the preview", Command::Preview);
     let routes = add(routes, "/take", "Puts the preview on the air", Command::Take);
     let routes = add(routes, "/program", "Puts a source straight on the air", Command::Program);
     let routes = add(routes, "/broadcast", "Begins or ends the broadcast", Command::Broadcast);
     add(routes, "/recording", "Begins or ends the recording by hand", Command::Recording)
-}
-
-async fn inputs(Shared(door): Shared<App>) -> Result<Json<Inputs>, Failed> {
-    door.link().ask(Ask::Inputs).await.map(Json)
 }
 
 /// The body has the `args` of the command.

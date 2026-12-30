@@ -50,6 +50,19 @@ test('each part is in its place, and only while somebody watches', async ({ page
   again.close();
 });
 
+test('nothing is encoded for a page on which Stav is open', async ({ page, streamer }) => {
+  const card = await streamer.card();
+  const canvas = page.getByRole('region', { name: 'Program', exact: true }).locator('canvas');
+  await shows(canvas, COLOURS.program);
+  const pages = page.getByRole('navigation');
+  await pages.getByRole('link', { name: 'Stav', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Programy' })).toBeVisible();
+  await expect.poll(() => card.takers).toBe(0);
+  await pages.getByRole('link', { name: 'Ovládanie' }).click();
+  await shows(canvas, COLOURS.program);
+  card.close();
+});
+
 test('a page that was hidden does not say at once that the picture takes long', async ({ page, streamer }) => {
   const card = await streamer.card();
   const program = page.getByRole('region', { name: 'Program' });

@@ -4,10 +4,12 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use st_beside::ndi::{Goes, news};
 use st_core::Setup;
 use tokio::runtime::Runtime;
 
@@ -43,6 +45,8 @@ impl Server {
             "engine.sock",
             "--sounds",
             "sounds.sock",
+            "--ndi",
+            "ndi.sock",
             "--machine",
             "machine.json",
         ]);
@@ -148,6 +152,7 @@ fn the_engine_comes_goes_and_comes_again() {
     assert_eq!(status, 200, "{answer}");
     assert_eq!(server.until("/api/v1/state", |_, state| state["program"] == "test")["version"], "1.2.3");
     assert!(server.fetch("GET", "/api/v1/inputs", "").1["sinceMs"].is_u64());
+    assert!(server.fetch("GET", "/api/v1/outputs", "").1["sinceMs"].is_u64());
     // What is on the air is on the disk a moment later.
     let began = Instant::now();
     while !std::fs::read_to_string(folder.path().join("state/wanted.json"))
@@ -162,6 +167,107 @@ fn the_engine_comes_goes_and_comes_again() {
 
     let _second = engine(folder.path());
     server.until("/api/v1/state", |status, state| status == 200 && state["program"] == "test");
+}
+
+/// The simulator behind it says that all is well, but here somebody else knows it.
+#[test]
+fn ndi_is_as_its_own_program_says() {
+    let folder = tempfile::tempdir().unwrap();
+    let runtime = engine(folder.path());
+    let server = Server::start(folder.path());
+    let ndi = |outputs: &Value| outputs["ndi"].clone();
+    let nothing = server.until("/api/v1/outputs", |status, _| status == 200);
+    assert_eq!(ndi(&nothing), Value::Null, "nobody has said anything");
+
+    let news = news();
+    let inside = runtime.enter();
+    let socket = wstack_state::bind(&folder.path().join("ndi.sock")).unwrap();
+    let serves = runtime.spawn(st_beside::serve(socket, "news", news.clone()));
+    drop(inside);
+    let well = json!({"name": "HERE (stream)", "signal": "ok", "receivers": 3});
+    let lost = json!({"name": "HERE (stream)", "signal": "lost", "receivers": 3, "error": "no nstack"});
+    for (trouble, right) in [(None, well), (Some("no nstack".to_owned()), lost)] {
+        let goes = Goes { name: "HERE (stream)".into(), receivers: 3, trouble };
+        server.until("/api/v1/outputs", |_, outputs| {
+            let _ = news.send(Arc::new(goes.clone()));
+            ndi(outputs) == right
+        });
+    }
+    // It hangs, and what it said last is no news any more. When it goes on, it is heard again.
+    server.until("/api/v1/outputs", |_, outputs| ndi(outputs) == Value::Null);
+    let goes = Goes { name: "HERE (stream)".into(), receivers: 1, trouble: None };
+    let is_heard = |outputs: &Value| {
+        let _ = news.send(Arc::new(goes.clone()));
+        ndi(outputs)["receivers"] == 1
+    };
+    server.until("/api/v1/outputs", |_, outputs| is_heard(outputs));
+    // The same when it ends.
+    serves.abort();
+    drop(news);
+    server.until("/api/v1/outputs", |_, outputs| ndi(outputs) == Value::Null);
+}
+
+#[test]
+fn the_computer_is_there_without_an_engine() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut command = Server::command(folder.path());
+    let systemctl = folder.path().join("systemctl");
+    let systemd = |does: &str| {
+        // Nobody starts a file that is still written.
+        let new = folder.path().join("new");
+        std::fs::write(&new, format!("#!/bin/sh\n{does}\n")).unwrap();
+        std::fs::set_permissions(&new, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::rename(&new, &systemctl).unwrap();
+    };
+    // A systemd that knows one program.
+    let knows = "[ \"$1\" = --user ] || exit 1\n\
+        printf 'NRestarts=2\\nId=streamer-out.service\\nActiveState=active\\nSubState=running\\n\
+        ActiveEnterTimestamp=@7\\n'";
+    systemd(knows);
+    let path = std::env::var("PATH").unwrap();
+    let log = Arc::<Mutex<Vec<String>>>::default();
+    let to = Arc::clone(&log);
+    let server =
+        Server::spawn(command.env("PATH", format!("{}:{path}", folder.path().display())), move |lines| {
+            std::thread::spawn(move || {
+                lines.map_while(Result::ok).for_each(|line| to.lock().unwrap().push(line))
+            });
+        });
+    let is_told = |words: &str| log.lock().unwrap().iter().filter(|line| line.contains(words)).count();
+    let (missing, again) = ("systemd does not say", "systemd says again");
+    let (status, computer) = server.fetch("GET", "/api/v1/computer", "");
+    assert_eq!(status, 200, "{computer}");
+    let out = json!([{"id": "out", "state": "runs", "sinceMs": 7000, "restarts": 2}]);
+    assert_eq!(computer["programs"], out);
+
+    // One that refuses is no fault of the computer: nobody knows how the programs run.
+    systemd("exit 1");
+    let nobody_knows = |status: u16, computer: &Value| status == 200 && computer["programs"] == json!([]);
+    server.until("/api/v1/computer", nobody_knows);
+    // The same with one that hangs, and it does not stay.
+    let number = folder.path().join("number");
+    systemd(&format!("echo $$ > {}; exec sleep 60", number.display()));
+    let began = Instant::now();
+    while !number.exists() {
+        server.until("/api/v1/computer", nobody_knows);
+        assert!(began.elapsed() < SOON, "it is not asked again");
+    }
+    let process = format!("/proc/{}", std::fs::read_to_string(&number).unwrap().trim());
+    while Path::new(&process).exists() {
+        assert!(began.elapsed() < SOON, "{process} is still there");
+        sleep(Duration::from_millis(20));
+    }
+    systemd(knows);
+    server.until("/api/v1/computer", |_, computer| computer["programs"] == out);
+    systemd("exit 1");
+    server.until("/api/v1/computer", nobody_knows);
+    // Each time it is said once.
+    let began = Instant::now();
+    while is_told(missing) < 2 {
+        assert!(began.elapsed() < SOON, "{:?}", log.lock().unwrap());
+        sleep(Duration::from_millis(20));
+    }
+    assert_eq!((is_told(missing), is_told(again)), (2, 1), "{:?}", log.lock().unwrap());
 }
 
 #[test]

@@ -8,11 +8,11 @@ use std::{fs, io};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json, to_value};
 use st_api::{
-    AlertCode, Ask, Changed, Command, ErrorCode, Inputs, OnAir, Outcome, Settings, Signal, SourceId, State,
-    StreamerApi,
+    AlertCode, Ask, BroadcastSent, Changed, Command, ErrorCode, Inputs, OnAir, Outcome, Outputs,
+    PicturesMade, RecordingWritten, Settings, Signal, SourceId, State, StreamerApi,
 };
 use st_core::{News, Now, Setup};
-use st_desk::Desk;
+use st_desk::{Counts, Desk};
 use tempfile::TempDir;
 use tokio::sync::oneshot;
 use wstack_state::{Link, Request, Watch};
@@ -24,8 +24,22 @@ fn at(run_ms: u64) -> Now {
 }
 
 /// What the engine would have counted.
-fn inputs() -> Inputs {
-    Inputs { since_ms: 1_000_007, picture: None, sound: None }
+struct Counted;
+
+impl Counts for Counted {
+    fn inputs(&self) -> Inputs {
+        Inputs { since_ms: 1_000_007, picture: None, sound: None }
+    }
+
+    fn outputs(&self) -> Outputs {
+        Outputs {
+            since_ms: 1_000_008,
+            pictures: PicturesMade { made: 9, ..PicturesMade::default() },
+            broadcast: BroadcastSent::default(),
+            recording: RecordingWritten::default(),
+            ndi: None,
+        }
+    }
 }
 
 fn open(folder: Option<PathBuf>) -> io::Result<Desk> {
@@ -58,13 +72,13 @@ fn broadcast(on: bool) -> Command {
 
 fn ask(desk: &mut Desk, command: Command, client: Option<&str>, now: Now) -> Outcome {
     let (reply, mut answer) = oneshot::channel();
-    desk.serve(Request::Command { command, client: client.map(String::from), reply }, now, inputs);
+    desk.serve(Request::Command { command, client: client.map(String::from), reply }, now, &Counted);
     answer.try_recv().expect("no answer")
 }
 
 fn watch(desk: &mut Desk) -> Watch<StreamerApi> {
     let (reply, mut answer) = oneshot::channel();
-    desk.serve(Request::Watch { reply }, at(0), inputs);
+    desk.serve(Request::Watch { reply }, at(0), &Counted);
     answer.try_recv().expect("no answer")
 }
 
@@ -154,7 +168,7 @@ fn what_nobody_waits_for_is_not_done() {
     desk.serve(
         Request::Command { command: program("pro"), client: DECK.map(String::from), reply },
         at(10),
-        inputs,
+        &Counted,
     );
     assert_eq!(*desk.state(), before);
 }
@@ -217,7 +231,7 @@ async fn save(desk: &mut Desk, was: u32, new: u32) -> Changed {
 async fn question<T: DeserializeOwned + Send + 'static>(desk: &mut Desk, ask: Ask) -> T {
     let (link, mut requests) = Link::new();
     let asked = tokio::spawn(async move { link.ask(ask).await.unwrap() });
-    desk.serve(requests.recv().await.unwrap(), at(10), inputs);
+    desk.serve(requests.recv().await.unwrap(), at(10), &Counted);
     asked.await.unwrap()
 }
 
@@ -315,7 +329,8 @@ fn until(desk: &mut Desk, what: &str, is_so: impl Fn(&State) -> bool) {
 }
 
 #[tokio::test]
-async fn what_has_come_is_said_by_whoever_counts() {
+async fn what_is_counted_is_said_by_whoever_counts() {
     let mut desk = open(None).unwrap();
-    assert_eq!(question::<Inputs>(&mut desk, Ask::Inputs).await, inputs());
+    assert_eq!(question::<Inputs>(&mut desk, Ask::Inputs).await, Counted.inputs());
+    assert_eq!(question::<Outputs>(&mut desk, Ask::Outputs).await, Counted.outputs());
 }

@@ -26,7 +26,16 @@ struct Line {
     packets: VecDeque<Packet>,
     pictures: usize,
     is_key_wanted: bool,
+    counted: Counted,
+}
+
+/// It goes on over all connections.
+#[derive(Clone, Copy, Default)]
+struct Counted {
+    /// Pictures that a connection did not get.
     left_out: u64,
+    /// Bytes that were taken out of the queue.
+    taken: u64,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -56,7 +65,7 @@ impl Line {
                 self.is_key_wanted = self.pictures <= ROOM;
                 self.state = if self.is_key_wanted { State::Mends } else { State::Broken };
             }
-            self.left_out += 1;
+            self.counted.left_out += 1;
         }
         is_taken
     }
@@ -66,15 +75,15 @@ impl Queue {
     /// There is a connection now. It gets only what comes from now on, beginning with a key picture.
     pub fn open(&self) {
         let mut line = self.line();
-        let left_out = line.left_out;
-        *line = Line { state: State::Begins, is_key_wanted: true, left_out, ..Line::default() };
+        let counted = line.counted;
+        *line = Line { state: State::Begins, is_key_wanted: true, counted, ..Line::default() };
     }
 
     /// Nothing is wanted any more. Gives what still waits: when the connection is gone, it is of no use to the next one.
     pub fn close(&self) -> VecDeque<Packet> {
         let mut line = self.line();
-        let left_out = line.left_out;
-        std::mem::replace(&mut *line, Line { left_out, ..Line::default() }).packets
+        let counted = line.counted;
+        std::mem::replace(&mut *line, Line { counted, ..Line::default() }).packets
     }
 
     /// Whether the next picture has to be a key picture. To be asked before each picture; it says so once.
@@ -84,7 +93,12 @@ impl Queue {
 
     /// The pictures that a connection did not get because it was too slow.
     pub fn left_out(&self) -> u64 {
-        self.line().left_out
+        self.line().counted.left_out
+    }
+
+    /// The bytes that all connections together have got.
+    pub fn taken(&self) -> u64 {
+        self.line().counted.taken
     }
 
     pub fn put(&self, packet: Packet) {
@@ -103,6 +117,7 @@ impl Queue {
                 let mut line = self.line();
                 let packet = line.packets.pop_front();
                 line.pictures -= usize::from(matches!(packet, Some(Packet::Picture(_))));
+                line.counted.taken += packet.as_ref().map_or(0, Packet::length);
                 packet
             };
             match packet {

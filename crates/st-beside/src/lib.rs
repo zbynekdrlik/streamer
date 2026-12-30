@@ -1,12 +1,13 @@
 //! The ways between the engine and the programs beside it: `streamer-out` writes a recording ([`reel`]), `streamer-pages`
 //! draws PRE and POST ([`pages`]), `streamer-server` lets people see and hear what goes out ([`sound`]), and
-//! `streamer-ndi` sends it over the network (the same and [`sight`]). Each is a process of its own, so that a fault in it
+//! `streamer-ndi` sends it over the network (the same and [`sight`]) and says how that goes ([`ndi`]). Each is a process of its own, so that a fault in it
 //! does not end the broadcast.
 //!
 //! All of them are always installed together, so what they say over their unix sockets has no version.
 
 mod life;
 mod live;
+pub mod ndi;
 pub mod pages;
 pub mod reel;
 pub mod sight;

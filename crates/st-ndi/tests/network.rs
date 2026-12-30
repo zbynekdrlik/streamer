@@ -12,6 +12,10 @@ use std::time::{Duration, Instant};
 use av_ndi::library::NdiLibrary;
 use av_ndi::ndi::{NdiReceiver, Received, RecvColor, RecvOptions};
 use common::{LIMIT, Rig, grey, level, slot_of};
+use st_beside::hear;
+use st_beside::ndi::Goes;
+use tokio::net::UnixStream;
+use tokio::time::timeout;
 
 /// Nothing real has this name.
 const NAME: &str = "streamer-test";
@@ -81,12 +85,26 @@ fn plays(rig: &Rig, receiver: &mut NdiReceiver, came: &mut Came) -> Range<u64> {
     first..first + 300
 }
 
+/// Waits until the program says this of itself.
+fn news(rig: &Rig, wanted: impl Fn(&Goes) -> bool) -> Goes {
+    let said = async {
+        let mut news = UnixStream::connect(rig.path("news")).await.unwrap();
+        loop {
+            let goes: Goes = hear(&mut news).await.unwrap().expect("it hangs up");
+            if wanted(&goes) {
+                break goes;
+            }
+        }
+    };
+    rig.runtime.block_on(async { timeout(LIMIT, said).await.expect("it does not say it") })
+}
+
 #[test]
 fn picture_and_sound_come_with_their_slots() {
     let rig = Rig::new();
     let mut command = Command::new(env!("CARGO_BIN_EXE_streamer-ndi"));
     command.arg("--sights").arg(rig.path("sights")).arg("--sounds").arg(rig.path("sounds"));
-    command.arg("--mark").arg(rig.path("mark")).args(["--name", NAME]);
+    command.arg("--news").arg(rig.path("news")).arg("--mark").arg(rig.path("mark")).args(["--name", NAME]);
     let mut program = Program(command.spawn().unwrap());
     let options =
         RecvOptions { color: RecvColor::UyvyBgra, library: NdiLibrary::Nstack, ..RecvOptions::default() };
@@ -95,10 +113,17 @@ fn picture_and_sound_come_with_their_slots() {
     })
     .unwrap();
 
+    // Until the engine is there only black goes out.
+    let goes = news(&rig, |goes| goes.receivers == 1 && goes.trouble.is_some());
+    assert_eq!(
+        (goes.name.as_str(), goes.trouble.as_deref()),
+        (receiver.source_name(), Some("no picture comes"))
+    );
     let mut came = Came::default();
     // The first ones after somebody came can be missing.
     let first = plays(&rig, &mut receiver, &mut came);
     came.is_whole(first.start + 30..first.end);
+    news(&rig, |goes| goes.receivers == 1 && goes.trouble.is_none());
     // The engine starts again, and the receiver stays.
     let back = Instant::now() + Duration::from_secs(3);
     while Instant::now() < back {

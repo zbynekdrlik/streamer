@@ -8,7 +8,7 @@ use std::time::Duration;
 use axum::Router;
 use futures_util::StreamExt;
 use st_api::VIEW;
-use st_server::{Ears, Engine, Eyes, Identity};
+use st_server::{Ears, Engine, Eyes, Identity, Pulse};
 use tokio::net::TcpListener;
 use tokio::time::timeout;
 use tokio_tungstenite::connect_async;
@@ -20,7 +20,13 @@ use wstack_view::unix_ns;
 
 async fn server(eyes: Eyes, folder: &Path) -> SocketAddr {
     let nobody = |name: &str| folder.join(name);
-    let engine = Engine { link: Link::to(nobody("engine")), ears: Ears::to(nobody("sounds")), eyes };
+    let engine = Engine {
+        link: Link::to(nobody("engine")),
+        ears: Ears::to(nobody("sounds")),
+        eyes,
+        ndi: None,
+        pulse: Pulse::here(),
+    };
     let router = st_server::router("1", Identity::named("x"), engine, Router::new());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();

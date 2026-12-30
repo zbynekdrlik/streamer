@@ -11,7 +11,7 @@ use wstack_look::page::Level as Bar;
 use wstack_view::page::{Area, Player, Shown};
 
 use super::Streamer;
-use super::sound::{Hearing, Levels, ListenKey};
+use super::sound::{Levels, ListenKey};
 use crate::control::{self as rules, Side};
 use crate::words;
 
@@ -59,7 +59,6 @@ pub fn Films(children: Children) -> impl IntoView {
     let screens = Screens::new();
     provide_context(screens);
     provide_context(Levels::start());
-    provide_context(Hearing::new());
     let player = StoredValue::new_local(None);
     Effect::new(move |_| {
         if let Some(all) = screens.all() {

@@ -65,6 +65,8 @@ async fn what_is_shown_comes_out_of_the_queue() {
         let seen = decoded.y()[180 * decoded.strides().0 + 320];
         assert!(seen.abs_diff(grey) <= 2, "{n}: {seen} and not {grey}");
     }
+    let takes = maker.takes().expect("nobody has measured them");
+    assert!((Duration::from_micros(100)..Duration::from_secs(1)).contains(&takes), "{takes:?}");
 }
 
 /// The picture itself is compared in st-card (`--test offer`).

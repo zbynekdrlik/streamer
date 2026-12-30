@@ -1,5 +1,8 @@
 use st_api::{ErrorCode, Warning};
-use st_ui::words::{length, lost, lufs, no_picture, notice, seconds, unheard, waiting};
+use st_ui::words::{
+    Moment, falls, fits, lasts, length, lost, lufs, missed, moment, no_picture, notice, plural, rate,
+    seconds, since_start, size, sound, unheard, waiting,
+};
 use wstack_listen::rules::Phase;
 use wstack_state::ErrorInfo;
 use wstack_state::page::Notice;
@@ -90,4 +93,36 @@ fn listening_is_silent_about_what_goes_well() {
     for (n, one) in all.iter().enumerate() {
         assert!(!all[..n].contains(one), "{one} is said of two things");
     }
+}
+
+#[test]
+fn an_amount_is_written_with_its_word() {
+    let ms = [0, 59_999, 60_000, 3_599_999, 3_600_000, 90_061_000];
+    assert_eq!(ms.map(lasts), ["0 s", "59 s", "1 min", "59 min", "1 h 0 min", "25 h 1 min"]);
+    let hours = |n| plural(n, ["hodina", "hodiny", "hodín"]);
+    assert_eq!([0, 1, 2, 4, 5, 22].map(hours), ["hodín", "hodina", "hodiny", "hodiny", "hodín", "hodín"]);
+    let right = ["chýbal 1 obraz", "chýbali 4 obrazy", "chýbalo 5 obrazov"];
+    assert_eq!([1, 4, 5].map(missed), right);
+    assert_eq!([1, 4, 5].map(falls), ["1 pád", "4 pády", "5 pádov"]);
+    assert_eq!(
+        [0, 1, 3, 26].map(fits),
+        ["menej než hodina", "ešte 1 hodina", "ešte 3 hodiny", "ešte 26 hodín"]
+    );
+    assert_eq!([1, 47].map(sound), ["menej než 1 ms zvuku"; 2]);
+    let samples = [48, 47_999, 48_000, 2_879_999, 2_880_000];
+    assert_eq!(samples.map(sound), ["1 ms zvuku", "999 ms zvuku", "1 s zvuku", "60 s zvuku", "1 min zvuku"]);
+    assert_eq!([0, 19_049, 19_050].map(rate), ["0,0 Mbit/s", "19,0 Mbit/s", "19,1 Mbit/s"]);
+    let bytes = [999_999, 999_999_999, 1_000_000_000, 8_399_999_999, 99_999_999_999, 100_000_000_000];
+    assert_eq!(bytes.map(size), ["0 MB", "999 MB", "1,0 GB", "8,3 GB", "99,9 GB", "100 GB"]);
+}
+
+#[test]
+fn a_moment_has_its_day_only_when_that_is_not_today() {
+    let at = |day, month, hours, minutes| Moment { day, month, hours, minutes };
+    let today = at(30, 12, 23, 59);
+    assert_eq!(moment(at(30, 12, 8, 5), today), "8:05");
+    assert_eq!(moment(at(29, 12, 8, 52), today), "29. 12. o 8:52");
+    assert_eq!(moment(at(30, 11, 0, 0), today), "30. 11. o 0:00");
+    let started = [at(30, 12, 8, 52), at(29, 12, 8, 52)].map(|it| since_start(&moment(it, today)));
+    assert_eq!(started, ["od štartu o 8:52", "od štartu 29. 12. o 8:52"]);
 }

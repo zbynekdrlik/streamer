@@ -1,8 +1,10 @@
 //! Draws the page.
 
+mod asks;
 mod control;
 mod film;
 mod sound;
+mod state;
 
 use std::time::Duration;
 
@@ -14,8 +16,11 @@ use web_sys::HtmlButtonElement;
 use wstack_look::page::{How, Message, Said};
 use wstack_state::page::{Page, Remote};
 
+use crate::state::{Health, Outage};
 use crate::{control as rules, words};
 use control::Control;
+use sound::Hearing;
+use state::{Facts, State};
 
 type Streamer = Remote<StreamerApi>;
 
@@ -26,6 +31,42 @@ const PAGE: Page<StreamerApi> = Page {
     words: words::notice,
 };
 
+/// The pages of the page. Which one is open stands in the address, so that it can be loaded anew and sent to somebody.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Screen {
+    Control,
+    State,
+}
+
+impl Screen {
+    /// With the end of its address, its name and its picture.
+    const ALL: [(Self, &str, &str, &str); 2] = [
+        (Self::Control, "#", "Ovládanie", "M4 5h6v14H4zM14 5h6v14h-6z"),
+        (Self::State, "#stav", "Stav", "M3 12h4l3-7 4 14 3-7h4"),
+    ];
+
+    /// The one in the address.
+    fn asked() -> Self {
+        let hash = window().location().hash().unwrap_or_default();
+        Self::ALL.into_iter().find(|it| it.1 == hash).map_or(Self::Control, |it| it.0)
+    }
+}
+
+/// Changes to another one.
+#[component]
+fn Screens(open: RwSignal<Screen>) -> impl IntoView {
+    let one = move |(screen, to, name, picture)| {
+        let is_open = move || (open.get() == screen).then_some("page");
+        view! {
+            <a href=to aria-current=is_open>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d=picture/></svg>
+                {name}
+            </a>
+        }
+    };
+    view! { <nav class="pages">{Screen::ALL.map(one)}</nav> }
+}
+
 #[component]
 pub fn App() -> impl IntoView {
     // Its name says that a person is there, and so it may touch PRO.
@@ -34,6 +75,23 @@ pub fn App() -> impl IntoView {
     let clock = Clock::start(remote);
     provide_context(clock);
     window_event_listener(leptos::ev::keydown, press_once);
+    // It goes on while somebody looks at another page.
+    provide_context(Hearing::new());
+    let open = RwSignal::new(Screen::asked());
+    window_event_listener(leptos::ev::hashchange, move |_| {
+        open.set(Screen::asked());
+        // Each begins at its top.
+        window().scroll_to_with_x_and_y(0.0, 0.0);
+    });
+    // It is seen here also while nobody looks at it.
+    let outage = RwSignal::new(Outage::default());
+    Effect::new(move |_| {
+        let is_away = remote.is_away.get();
+        remote.state.with(|state| {
+            outage.update(|outage| outage.sees(state.as_deref().filter(|_| !is_away)));
+        });
+    });
+    provide_context(Facts::follow(remote, clock, outage));
 
     let said = RwSignal::new(None);
     Effect::new(move |_| {
@@ -53,7 +111,7 @@ pub fn App() -> impl IntoView {
     view! {
         <div class="app" class:is-live=is_live class:away=remote.is_away>
             <header class="bar">
-                <b class="app-name">"streamer"</b>
+                <Screens open/>
                 <News/>
                 {move || on_air().map(|(words, mood)| view! {
                     <span class="on-air" data-mood=format!("{mood:?}")>{words}</span>
@@ -66,7 +124,12 @@ pub fn App() -> impl IntoView {
                 when=move || state.get().is_some()
                 fallback=move || view! { <p class="wait">{move || words::waiting(remote.is_off.get())}</p> }
             >
-                <Control/>
+                <Show when=move || open.get() == Screen::Control>
+                    <Control/>
+                </Show>
+            </Show>
+            <Show when=move || open.get() == Screen::State>
+                <State/>
             </Show>
         </div>
         <Message said/>
@@ -77,30 +140,53 @@ pub fn App() -> impl IntoView {
 #[component]
 fn News() -> impl IntoView {
     let remote = expect_context::<Streamer>();
+    let Facts { health, is_signed_out, .. } = expect_context();
     let alerts = remote.show(|state| state.alerts.iter().map(|it| it.text.clone()).collect::<Vec<_>>());
     let news = Memo::new(move |_| {
         let mut all = alerts.get()?;
         if remote.is_away.get() {
             all.insert(0, words::lost(remote.is_off.get()).into());
         }
+        // There is no alert for all that Stav knows. One for something else does not hide it.
+        if is_signed_out.get() {
+            all.push(words::SIGNED_OUT.into());
+        } else if health.get() == Health::Bad {
+            all.push("Niečo nejde".into());
+        }
         Some(all)
     });
-    let first = move || {
-        let all = news.get()?;
-        let Some(first) = all.first() else {
-            return Some(view! { <p class="all-well"><i class="dot"></i>"Všetko ide"</p> }.into_any());
-        };
-        let more = (all.len() > 1).then(|| view! { <b>{format!("+{}", all.len() - 1)}</b> });
-        let whole = all.join("\n");
-        Some(view! { <p class="alert" title=whole><i class="dot bad"></i><span>{first.clone()}</span>{more}</p> }.into_any())
+    let is_well = move || news.with(|all| all.as_ref().is_none_or(Vec::is_empty));
+    let first = move || news.get()?.into_iter().next();
+    let more = move || {
+        let count = news.with(|all| all.as_ref().map_or(0, Vec::len));
+        (count > 1).then(|| view! { <b>{format!("+{}", count - 1)}</b> })
     };
-    view! { <div class="news" role="alert">{first}</div> }
+    // It stays the same link, so whoever is at it with the keyboard stays there.
+    view! {
+        <div class="news" role="alert">
+            <a
+                href="#stav"
+                class=move || if is_well() { "all-well" } else { "alert" }
+                title=move || news.get().map(|all| all.join("\n"))
+                hidden=move || is_well() && (news.with(Option::is_none) || health.get() != Health::Well)
+            >
+                <i class="dot" class:bad=move || !is_well()></i>
+                <span>{move || first().unwrap_or_else(|| "Všetko ide".into())}</span>
+                {more}
+            </a>
+        </div>
+    }
 }
 
 /// Now, in ms since 1970 by the clock of the server: that of a phone can be wrong. How wrong it is, is known a moment
 /// after the page has begun, and whoever follows this hears of it.
 fn now_ms(remote: Streamer) -> u64 {
     (js_sys::Date::now() - remote.ahead.get()) as u64
+}
+
+/// The time since the page was opened, which goes on when somebody sets the clock.
+fn steady_ms() -> u64 {
+    window().performance().map_or(0.0, |it| it.now()) as u64
 }
 
 /// The time, by the clock of the server.

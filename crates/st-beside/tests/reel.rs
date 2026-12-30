@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use st_beside::reel::{Answer, Message, Told as Now, offer};
+use st_beside::reel::{Answer, Message, Room, Told as Now, offer};
 use st_beside::{hear, say};
 use st_send::{Packet, Picture, Queue, Sound};
 use tempfile::TempDir;
@@ -32,7 +32,7 @@ struct Rig {
     queue: Arc<Queue>,
     told: Told,
     /// How much can still be recorded.
-    left: Arc<Mutex<Vec<Option<u64>>>>,
+    left: Arc<Mutex<Vec<Option<Room>>>>,
     finished: Arc<Mutex<Vec<String>>>,
     task: JoinHandle<()>,
     path: PathBuf,
@@ -46,7 +46,7 @@ impl Rig {
         let socket = UnixListener::bind(&path).unwrap();
         let (wanted, wants) = watch::channel(None);
         let (queue, told) = (Arc::<Queue>::default(), Told::default());
-        let left = Arc::<Mutex<Vec<Option<u64>>>>::default();
+        let left = Arc::<Mutex<Vec<Option<Room>>>>::default();
         let finished = Arc::<Mutex<Vec<String>>>::default();
         let task = tokio::spawn({
             let (queue, told, left) = (Arc::clone(&queue), Arc::clone(&told), Arc::clone(&left));
@@ -54,7 +54,7 @@ impl Rig {
             async move {
                 let tell = |now| match now {
                     Now::File(run, file) => told.lock().unwrap().push((run, file)),
-                    Now::Room(bytes) => left.lock().unwrap().push(bytes),
+                    Now::Room(room) => left.lock().unwrap().push(room),
                     Now::Finished(path) => finished.lock().unwrap().push(path),
                 };
                 offer(socket, &CONFIG, &queue, wants, tell).await;
@@ -287,8 +287,9 @@ async fn whoever_takes_nothing_is_let_go() {
 async fn it_is_known_how_much_fits_while_somebody_is_there() {
     let rig = Rig::new();
     let mut out = rig.out().await;
+    let room = |left| Room { left, free: Some(left + 1), file: Some(9) };
     for left in [5, 4] {
-        say(&mut out, &Answer::Room(left)).await.unwrap();
+        say(&mut out, &Answer::Room(room(left))).await.unwrap();
     }
     drop(out);
     let is_told = async {
@@ -297,7 +298,7 @@ async fn it_is_known_how_much_fits_while_somebody_is_there() {
         }
     };
     timeout(SOON, is_told).await.expect("it is not said");
-    assert_eq!(*rig.left.lock().unwrap(), [Some(5), Some(4), None]);
+    assert_eq!(*rig.left.lock().unwrap(), [Some(room(5)), Some(room(4)), None]);
     assert_eq!(rig.told(0).await, [], "nobody wants a recording");
 }
 

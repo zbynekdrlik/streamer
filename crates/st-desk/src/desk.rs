@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use st_api::{Ask, Changed, Command, Failed, Inputs, Outcome, Settings, State, StreamerApi};
+use st_api::{Ask, Changed, Command, Failed, Inputs, Outcome, Outputs, Settings, State, StreamerApi};
 use st_core::{News, Now, Refused, Setup, Streamer, Wanted, check};
 use tokio::sync::broadcast;
 use tracing::warn;
@@ -13,6 +13,13 @@ use crate::memory::{Memory, Remembered};
 
 /// So many changes may wait for a client that is slow. After that it gets the whole state anew.
 const CHANGES: usize = 256;
+
+/// Whoever counts what comes and what goes out. It is asked only when somebody wants to know it.
+pub trait Counts {
+    fn inputs(&self) -> Inputs;
+
+    fn outputs(&self) -> Outputs;
+}
 
 pub struct Desk {
     streamer: Streamer,
@@ -101,8 +108,8 @@ impl Desk {
         self.tell();
     }
 
-    /// Does what the server asks for. `inputs` says what has come until now, when somebody wants to know it.
-    pub fn serve(&mut self, request: Request<StreamerApi>, now: Now, inputs: impl FnOnce() -> Inputs) {
+    /// Does what the server asks for.
+    pub fn serve(&mut self, request: Request<StreamerApi>, now: Now, counts: &impl Counts) {
         if request.is_abandoned() {
             return warn!("left out, nobody waits for it: {request:?}");
         }
@@ -117,7 +124,8 @@ impl Desk {
             }
             Request::Told { told, .. } => match told {},
             Request::Ask { ask: Ask::Settings, reply } => reply.send(&self.streamer.settings()),
-            Request::Ask { ask: Ask::Inputs, reply } => reply.send(&inputs()),
+            Request::Ask { ask: Ask::Inputs, reply } => reply.send(&counts.inputs()),
+            Request::Ask { ask: Ask::Outputs, reply } => reply.send(&counts.outputs()),
             Request::Ask { ask: Ask::Change { was, new, client }, reply } => {
                 reply.send(&self.change(&was, new, client.as_deref().unwrap_or_default(), now));
             }

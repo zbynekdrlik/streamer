@@ -1,0 +1,386 @@
+//! How the computer is, and the programs of streamer on it.
+
+use std::io::{Error, Result};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use st_api::{Computer, Load, Program, ProgramId, Runs};
+use tokio::process::Command;
+use tokio::sync::{Mutex, oneshot, watch};
+use tokio::time::{Instant, timeout};
+use tracing::{info, warn};
+
+/// All who ask within this time get the same answer, however many they are.
+const FRESH: Duration = Duration::from_millis(900);
+/// How busy the processor is counts from the look before. After this it would be that of a time long gone, so it is
+/// looked at twice.
+const STALE: Duration = Duration::from_secs(5);
+/// The time between these two.
+const BETWEEN: Duration = Duration::from_millis(200);
+/// systemd and the driver of the graphics card answer at once. After this they hang.
+const PATIENCE: Duration = Duration::from_secs(2);
+
+/// Looks how the computer is, when somebody asks. A copy is the same one.
+#[derive(Clone)]
+pub struct Pulse(Source);
+
+#[derive(Clone)]
+enum Source {
+    Here(Arc<Mutex<Here>>),
+    Pretended(watch::Receiver<Computer>),
+}
+
+/// This computer.
+#[derive(Default)]
+struct Here {
+    last: Option<(Instant, Computer)>,
+    loads: Loads,
+    /// Nobody knows how the programs run, and that is in the log.
+    is_told: bool,
+}
+
+/// How busy and how hot it is. A thread of its own asks, because the driver of the graphics card can hang, and then it
+/// may hold neither the page nor the end of this program.
+#[derive(Default)]
+struct Loads {
+    /// It is with the thread while that asks. It is always the same one, so the card is opened once.
+    computer: Option<rig_computer::Computer>,
+    asked: Option<oneshot::Receiver<Loaded>>,
+    /// Nobody answers, and that is in the log.
+    is_told: bool,
+}
+
+impl Pulse {
+    /// Of the computer on which this program runs.
+    pub fn here() -> Self {
+        Self(Source::Here(Arc::default()))
+    }
+
+    /// Of one that is not there.
+    pub fn pretended(computer: watch::Receiver<Computer>) -> Self {
+        Self(Source::Pretended(computer))
+    }
+
+    pub(crate) async fn now(&self) -> Computer {
+        match &self.0 {
+            Source::Here(here) => here.lock().await.now().await,
+            Source::Pretended(computer) => computer.borrow().clone(),
+        }
+    }
+}
+
+impl Here {
+    async fn now(&mut self) -> Computer {
+        if let Some((at, last)) = &self.last
+            && at.elapsed() < FRESH
+        {
+            return last.clone();
+        }
+        let is_stale = is_stale(self.last.as_ref().map(|(at, _)| at.elapsed()));
+        let (said, loads) = tokio::join!(timeout(PATIENCE, ask()), self.loads.now(is_stale));
+        let programs = match said.unwrap_or_else(|_| Err(Error::other("it hangs"))) {
+            Ok(said) => {
+                if std::mem::take(&mut self.is_told) {
+                    info!("systemd says again how the programs run");
+                }
+                programs(&said)
+            }
+            Err(e) => {
+                if !std::mem::replace(&mut self.is_told, true) {
+                    warn!("systemd does not say how the programs run: {e}");
+                }
+                Vec::new()
+            }
+        };
+        let now = Computer { processor: load(loads.processor), card: load(loads.card), programs };
+        self.last = Some((Instant::now(), now.clone()));
+        now
+    }
+}
+
+/// `ago` was the last look, if there was one.
+fn is_stale(ago: Option<Duration>) -> bool {
+    ago.is_none_or(|ago| ago > STALE)
+}
+
+impl Loads {
+    async fn now(&mut self, mut is_stale: bool) -> rig_computer::Now {
+        loop {
+            // Whoever asked did not wait for the answer. It says how it was then, perhaps hours ago.
+            let is_late = self.asked.is_some();
+            let computer = &mut self.computer;
+            let asked =
+                self.asked.get_or_insert_with(|| ask_loads(computer.take().unwrap_or_default(), is_stale));
+            let Ok(answer) = timeout(PATIENCE, asked).await else {
+                if !std::mem::replace(&mut self.is_told, true) {
+                    warn!("nobody says how busy the computer is, the driver of the graphics card may hang");
+                }
+                return rig_computer::Now::default();
+            };
+            self.asked = None;
+            if std::mem::take(&mut self.is_told) {
+                info!("it is known again how busy the computer is");
+            }
+            let (computer, now) = answer.expect("the thread does not end without an answer");
+            self.computer = Some(computer);
+            if !is_late {
+                return now;
+            }
+            is_stale = true;
+        }
+    }
+}
+
+type Loaded = (rig_computer::Computer, rig_computer::Now);
+
+fn ask_loads(mut computer: rig_computer::Computer, is_stale: bool) -> oneshot::Receiver<Loaded> {
+    let (tell, asked) = oneshot::channel();
+    thread::spawn(move || {
+        if is_stale {
+            computer.now();
+            thread::sleep(BETWEEN);
+        }
+        let now = computer.now();
+        // Nobody waits for it when the program ends.
+        let _ = tell.send((computer, now));
+    });
+    asked
+}
+
+fn load(it: rig_computer::Load) -> Load {
+    Load { percent: it.percent, celsius: it.celsius }
+}
+
+fn unit(program: ProgramId) -> &'static str {
+    match program {
+        ProgramId::Engine => "streamer-engine.service",
+        ProgramId::Out => "streamer-out.service",
+        ProgramId::Ndi => "streamer-ndi.service",
+        ProgramId::Pages => "streamer-pages.service",
+        ProgramId::View => "streamer-view.service",
+        ProgramId::Unknown => "",
+    }
+}
+
+/// What systemd says of all programs.
+async fn ask() -> Result<String> {
+    let mut systemctl = Command::new("systemctl");
+    systemctl.args(["--user", "show", "--timestamp=unix"]);
+    systemctl.arg("--property=Id,ActiveState,SubState,ActiveEnterTimestamp,NRestarts");
+    systemctl.args(ProgramId::ALL.map(unit)).stdin(Stdio::null()).kill_on_drop(true);
+    let answer = systemctl.output().await?;
+    if !answer.status.success() {
+        return Err(Error::other(String::from_utf8_lossy(&answer.stderr).trim().to_owned()));
+    }
+    Ok(String::from_utf8_lossy(&answer.stdout).into_owned())
+}
+
+/// It says a few lines of each, and an empty one between two. One that is not installed is `inactive`.
+fn programs(said: &str) -> Vec<Program> {
+    let units: Vec<_> = said.split("\n\n").collect();
+    let program = |id| {
+        let lines = units.iter().find(|lines| field(lines, "Id") == Some(unit(id)))?;
+        let state = match (field(lines, "ActiveState")?, field(lines, "SubState")?) {
+            ("active" | "reloading", _) => Runs::Runs,
+            // One that hung is ended by systemd, which can take a while.
+            ("deactivating", "stop-watchdog" | "final-watchdog")
+            | ("failed", _)
+            | ("activating", "auto-restart" | "auto-restart-queued") => Runs::Fails,
+            ("activating", _) => Runs::Starts,
+            _ => Runs::Off,
+        };
+        let since_s: Option<u64> =
+            field(lines, "ActiveEnterTimestamp").and_then(|at| at.strip_prefix('@')?.parse().ok());
+        let since_ms = since_s.filter(|_| state == Runs::Runs).map(|since| since * 1000);
+        let restarts = field(lines, "NRestarts")?.parse().ok()?;
+        Some(Program { id, state, since_ms, restarts })
+    };
+    ProgramId::ALL.into_iter().filter_map(program).collect()
+}
+
+fn field<'a>(lines: &'a str, name: &str) -> Option<&'a str> {
+    lines.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// As systemd 255 says it.
+    fn said(unit: &str, active: &str, sub: &str, since: &str, restarts: u32) -> String {
+        format!(
+            "NRestarts={restarts}\nId={unit}\nActiveState={active}\nSubState={sub}\nActiveEnterTimestamp={since}\n"
+        )
+    }
+
+    #[test]
+    fn the_programs_are_as_systemd_says() {
+        let all = [
+            said("streamer-out.service", "activating", "auto-restart", "@1798595013", 4),
+            said("streamer-engine.service", "active", "running", "@1798595013", 2),
+            said("streamer-ndi.service", "activating", "start", "", 0),
+            said("streamer-pages.service", "inactive", "dead", "@1798595013", 0),
+            said("streamer-view.service", "failed", "failed", "", 1),
+        ];
+        let program = |id, state, since_ms, restarts| Program { id, state, since_ms, restarts };
+        let right = [
+            program(ProgramId::Engine, Runs::Runs, Some(1_798_595_013_000), 2),
+            program(ProgramId::Out, Runs::Fails, None, 4),
+            program(ProgramId::Ndi, Runs::Starts, None, 0),
+            program(ProgramId::Pages, Runs::Off, None, 0),
+            program(ProgramId::View, Runs::Fails, None, 1),
+        ];
+        assert_eq!(programs(&all.join("\n")), right);
+        let others = [
+            said("streamer-engine.service", "reloading", "reload", "@7", 0),
+            said("streamer-out.service", "activating", "auto-restart-queued", "", 1),
+            said("streamer-ndi.service", "deactivating", "stop-sigterm", "@7", 0),
+            said("streamer-pages.service", "deactivating", "stop-watchdog", "@7", 3),
+            said("streamer-view.service", "deactivating", "final-watchdog", "@7", 0),
+            said("streamer-server.service", "active", "running", "@7", 0),
+        ];
+        let right = [
+            program(ProgramId::Engine, Runs::Runs, Some(7000), 0),
+            program(ProgramId::Out, Runs::Fails, None, 1),
+            program(ProgramId::Ndi, Runs::Off, None, 0),
+            program(ProgramId::Pages, Runs::Fails, None, 3),
+            program(ProgramId::View, Runs::Fails, None, 0),
+        ];
+        assert_eq!(programs(&others.join("\n")), right);
+        assert_eq!(programs(""), []);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn many_who_ask_look_once() {
+        let known = Computer {
+            programs: vec![Program {
+                id: ProgramId::Engine,
+                state: Runs::Starts,
+                since_ms: None,
+                restarts: 77,
+            }],
+            ..Computer::default()
+        };
+        let mut here = Here { last: Some((Instant::now(), known.clone())), is_told: true, ..Here::default() };
+        tokio::time::advance(Duration::from_millis(899)).await;
+        assert_eq!(here.now().await, known);
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert_ne!(here.now().await, known);
+        // Whatever systemd said, that is the newest now.
+        assert_eq!(here.last.as_ref().map(|(at, _)| *at), Some(Instant::now()));
+    }
+
+    /// A computer in a folder: how long its cores were busy and how long idle, and a hot sensor of the processor.
+    struct Pretended(tempfile::TempDir);
+
+    impl Pretended {
+        fn new() -> Self {
+            let folder = Self(tempfile::tempdir().unwrap());
+            for (file, text) in [("name", "k10temp"), ("temp1_label", "Tctl"), ("temp1_input", "61875")] {
+                folder.write(&format!("sys/class/hwmon/hwmon3/{file}"), text);
+            }
+            folder.write("sys/class/drm/card1/device/gpu_busy_percent", "41");
+            std::fs::create_dir(folder.0.path().join("proc")).unwrap();
+            folder
+        }
+
+        fn write(&self, file: &str, text: &str) {
+            let at = self.0.path().join(file);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, text).unwrap();
+        }
+
+        fn cores(&self, busy: u32, idle: u32) {
+            self.write("proc/stat", &format!("cpu  {busy} 0 0 {idle} 0 0 0 0"));
+        }
+
+        fn loads(&self) -> Loads {
+            Loads { computer: Some(rig_computer::Computer::at(self.0.path())), ..Loads::default() }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_processor_is_as_busy_as_since_the_look_before() {
+        let folder = Pretended::new();
+        let mut loads = folder.loads();
+        folder.cores(100, 100);
+        let first = loads.now(false).await;
+        assert_eq!(load(first.processor), Load { percent: None, celsius: Some(61) });
+        assert_eq!(load(first.card), Load { percent: Some(41), celsius: None });
+        folder.cores(130, 170);
+        assert_eq!(loads.now(false).await.processor.percent, Some(30));
+        let mut here = Here { loads: folder.loads(), ..Here::default() };
+        assert_eq!(here.now().await.card.percent, Some(41));
+        // After a pause only what happens between two looks counts, and here that is nothing.
+        folder.cores(930, 170);
+        let asked = Instant::now();
+        assert_eq!(loads.now(true).await.processor.percent, None);
+        assert!(asked.elapsed() >= BETWEEN);
+    }
+
+    #[tokio::test]
+    async fn whoever_asks_for_the_first_time_or_after_a_pause_hears_how_busy_it_is() {
+        // The real one, on which something happens all the time.
+        let mut here = Here::default();
+        assert!(here.now().await.processor.percent.is_some());
+        let (at, _) = here.last.as_mut().unwrap();
+        *at -= STALE + FRESH;
+        let asked = Instant::now();
+        assert!(here.now().await.processor.percent.is_some());
+        assert!(asked.elapsed() >= BETWEEN);
+    }
+
+    #[test]
+    fn a_look_is_stale_when_nobody_asked_for_a_while() {
+        let second = Duration::from_secs(1);
+        let looks = [None, Some(second), Some(STALE), Some(STALE + second)];
+        assert_eq!(looks.map(is_stale), [true, false, false, true]);
+    }
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> Result<usize> {
+            self.0.lock().unwrap().write(bytes)
+        }
+
+        fn flush(&mut self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_driver_that_hangs_is_asked_once_and_heard_when_it_answers() {
+        let log = Log::default();
+        let to = log.clone();
+        let subscriber = tracing_subscriber::fmt().with_writer(move || to.clone()).finish();
+        let _here = tracing::subscriber::set_default(subscriber);
+        let told =
+            |words: &str| String::from_utf8(log.0.lock().unwrap().clone()).unwrap().matches(words).count();
+        let folder = Pretended::new();
+        let pipe = folder.0.path().join("proc/stat");
+        // Whoever reads it waits until somebody writes.
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let mut loads = folder.loads();
+        for _ in 0..2 {
+            assert_eq!(loads.now(false).await, rig_computer::Now::default());
+            assert!(loads.computer.is_none());
+            assert_eq!(told("nobody says how busy the computer is"), 1);
+        }
+        let (hangs, answers) = (folder.0.path().join("hangs"), pipe);
+        std::fs::rename(&answers, &hangs).unwrap();
+        folder.cores(100, 100);
+        std::fs::write(&hangs, "cpu  1 0 0 1 0 0 0 0").unwrap();
+        // What it says now is how it was when it was asked, so it is asked again.
+        let asked = Instant::now();
+        assert_eq!(loads.now(false).await.processor.celsius, Some(61));
+        assert!(asked.elapsed() >= BETWEEN);
+        assert!(loads.computer.is_some());
+        loads.now(false).await;
+        assert_eq!(told("it is known again how busy the computer is"), 1);
+        assert_eq!(told("nobody says"), 1);
+    }
+}

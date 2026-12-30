@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use anyhow::Context;
 use axum::{Extension, Router};
 use clap::Parser;
-use st_server::{Ears, Engine, Eyes, Identity, Secure, Site};
+use st_server::{Ears, Engine, Eyes, Identity, Ndi, Pulse, Secure, Site};
 use tokio::runtime::Runtime;
 use tracing_subscriber::EnvFilter;
 use wstack_state::Link;
@@ -24,6 +24,9 @@ struct Args {
     /// The socket where the engine gives its sound, for the levels and for listening. It need not be there yet.
     #[arg(long)]
     sounds: PathBuf,
+    /// The socket where `streamer-ndi` says how the broadcast in the network goes. It need not be there yet.
+    #[arg(long)]
+    ndi: Option<PathBuf>,
     /// The socket where `streamer-view` gives the live picture for the page. It need not be there yet. Without this the
     /// page has none.
     #[arg(long)]
@@ -59,7 +62,13 @@ fn main() -> anyhow::Result<()> {
     runtime.block_on(async {
         let identity = Identity::In(args.machine);
         let eyes = args.view.as_deref().map_or_else(Eyes::shut, Eyes::to);
-        let engine = Engine { link: Link::to(args.link), ears: Ears::to(args.sounds), eyes };
+        let engine = Engine {
+            link: Link::to(args.link),
+            ears: Ears::to(args.sounds),
+            eyes,
+            ndi: args.ndi.map(Ndi::to),
+            pulse: Pulse::here(),
+        };
         let router = st_server::router(env!("CARGO_PKG_VERSION"), identity, engine, Router::new());
         let site = args.site.zip(args.token).zip(args.certificate);
         let Some(((name, token), certificate)) = site else {

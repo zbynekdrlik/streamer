@@ -5,7 +5,15 @@ import { expect, test } from '../streamer.ts';
 /** Everything that is needed for a cut is on the screen, and nothing beside it. */
 async function fits(page: Page) {
   for (const name of [/^Strih$/, /^Prelínačka/, /^PRE/, /^PRO/, /^POST/]) {
-    await expect(page.getByRole('button', { name })).toBeInViewport({ ratio: 1 });
+    const key = page.getByRole('button', { name });
+    await expect(key).toBeInViewport({ ratio: 1 });
+    // The bar with the pages lies over the end of the screen on a phone.
+    const isFree = await key.evaluate((it) => {
+      const { left, right, top, bottom } = it.getBoundingClientRect();
+      const middle = (left + right) / 2;
+      return [top + 1, bottom - 1].every((y) => it.contains(document.elementFromPoint(middle, y)));
+    });
+    expect(isFree, `nothing lies over ${name}`).toBe(true);
   }
   const { wide, window } = await page.evaluate(() => ({ wide: document.documentElement.scrollWidth, window: innerWidth }));
   expect(wide).toBeLessThanOrEqual(window);
@@ -56,6 +64,49 @@ for (const [how, screen] of [
     await fits(page);
   });
 }
+
+const SIDEWAYS = [
+  { width: 568, height: 320 },
+  { width: 734, height: 340 },
+  { width: 756, height: 308 },
+  { width: 852, height: 393 },
+];
+
+for (const size of [null, ...SIDEWAYS])
+test(`what came of a press lies over no key${size ? ` at ${size.width}x${size.height}` : ''}`, async ({ page, press, streamer }) => {
+  if (size) await page.setViewportSize(size);
+  await streamer.signal('post', 'lost');
+  await expect(page.getByRole('alert').first()).toHaveText('POST nemá obraz (je v náhľade)');
+  await press(page.getByRole('button', { name: /^Strih$/ }));
+  const message = page.locator('.ws-message.ws-seen');
+  await expect(message).toHaveText('Do programu išlo niečo bez obrazu');
+  await page.waitForTimeout(300);
+  const over = (await message.boundingBox())!;
+  const keys = [page.getByRole('navigation'), ...[/^Strih$/, /^Prelínačka/, /^POST/, /^Začať/].map((name) => page.getByRole('button', { name }).first())];
+  for (const key of keys) {
+    const { x, y, width, height } = (await key.boundingBox())!;
+    const isApart = x >= over.x + over.width || over.x >= x + width || y >= over.y + over.height || over.y >= y + height;
+    expect(isApart, JSON.stringify({ over, key: { x, y, width, height } })).toBe(true);
+  }
+});
+
+test('the longest notice hides nothing of Stav', async ({ page, streamer }) => {
+  await page.goto(`${streamer.address}/#stav`);
+  const since = page.getByRole('region', { name: 'Prichádza' }).getByRole('heading').locator('small');
+  await expect(since).not.toBeEmpty();
+  await streamer.signal('post', 'lost');
+  const notice = page.getByRole('alert').first().locator('span').first();
+  await expect(notice).toHaveText('POST nemá obraz (je v náhľade)');
+  await notice.evaluate((it, words) => (it.textContent = words), LONGEST);
+  const isFree = await since.evaluate((it) => {
+    const { left, right, top } = it.getBoundingClientRect();
+    return it === document.elementFromPoint((left + right) / 2, top + 1);
+  });
+  expect(isFree).toBe(true);
+  // The bar stays when somebody reads on, so the way back is always there.
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  await expect(page.getByRole('navigation')).toBeInViewport({ ratio: 1 });
+});
 
 test('a long notice does not move the keys of a tablet', async ({ page, streamer }) => {
   await page.setViewportSize({ width: 1024, height: 698 });

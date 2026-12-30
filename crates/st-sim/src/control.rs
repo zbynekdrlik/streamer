@@ -4,11 +4,11 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::put;
 use axum::{Json, Router};
-use serde::Deserialize;
-use st_api::{Signal, SourceId};
+use serde::{Deserialize, Deserializer};
+use st_api::{Computer, NdiOutput, Signal, SourceId};
 use tokio::sync::mpsc;
 
-use crate::{Missing, Pretended};
+use crate::{Missing, Pretended, Trouble};
 
 type Control = mpsc::Sender<Pretended>;
 
@@ -42,6 +42,27 @@ struct MissingSound {
     signal: Option<Signal>,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct TroubleBody {
+    pictures: TroublePictures,
+    /// `null` is a `streamer-ndi` that says nothing.
+    #[serde(deserialize_with = "said")]
+    ndi: Option<Option<NdiOutput>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct TroublePictures {
+    late: u64,
+    left_out: u64,
+}
+
+/// What stands there, also `null`.
+fn said<'de, D: Deserializer<'de>>(from: D) -> Result<Option<Option<NdiOutput>>, D::Error> {
+    Option::deserialize(from).map(Some)
+}
+
 #[derive(Deserialize)]
 struct WorksBody {
     works: bool,
@@ -73,6 +94,13 @@ pub fn router(control: Control) -> Router {
         let missing = Missing { pictures: picture.lost, samples: sound.lost, sound: sound.signal };
         pretend(&control, Pretended::Missing(missing)).await
     };
+    let outputs = async |State(control): State<Control>, Json(body): Json<TroubleBody>| {
+        let TroubleBody { pictures: TroublePictures { late, left_out }, ndi } = body;
+        pretend(&control, Pretended::Trouble(Trouble { late, left_out, ndi })).await
+    };
+    let computer = async |State(control): State<Control>, Json(body): Json<Computer>| {
+        pretend(&control, Pretended::Computer(body)).await
+    };
     let restreamer = async |State(control): State<Control>, Json(body): Json<WorksBody>| {
         pretend(&control, Pretended::Restreamer(body.works)).await
     };
@@ -85,6 +113,8 @@ pub fn router(control: Control) -> Router {
     Router::new()
         .route("/sim/sources/{id}/signal", put(signal))
         .route("/sim/inputs", put(inputs))
+        .route("/sim/outputs", put(outputs))
+        .route("/sim/computer", put(computer))
         .route("/sim/restreamer", put(restreamer))
         .route("/sim/disk", put(disk))
         .route("/sim/disk/room", put(room))

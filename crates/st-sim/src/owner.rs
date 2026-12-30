@@ -4,11 +4,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::tz::TimeZone;
-use st_api::StreamerApi;
+use st_api::{Computer, StreamerApi};
 use st_beside::sound::{Sounds, sounds};
 use st_core::{News, Setup};
 use st_desk::{Clock, Desk};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::{MissedTickBehavior, interval};
 use wstack_state::{Link, Request};
 
@@ -29,6 +29,8 @@ pub struct Simulator {
     pub pretend: mpsc::Sender<Pretended>,
     /// What there is to hear, a tone for each source.
     pub sounds: Sounds,
+    /// How the computer is.
+    pub computer: watch::Receiver<Computer>,
 }
 
 /// Starts it. What is wanted and the settings are kept in `folder`, or nowhere without one. Has to be called inside of tokio.
@@ -40,8 +42,9 @@ pub fn start(setup: Setup, folder: Option<PathBuf>) -> io::Result<Simulator> {
     let (link, requests) = Link::new();
     let (pretend, pretended) = mpsc::channel(8);
     let sounds = sounds();
-    tokio::spawn(own(desk, world, clock, requests, pretended, sounds.clone()));
-    Ok(Simulator { link, pretend, sounds })
+    let (tell, computer) = watch::channel(world.computer().clone());
+    tokio::spawn(own(desk, world, clock, requests, pretended, sounds.clone(), tell));
+    Ok(Simulator { link, pretend, sounds, computer })
 }
 
 async fn own(
@@ -51,6 +54,7 @@ async fn own(
     mut requests: mpsc::Receiver<Request<StreamerApi>>,
     mut pretended: mpsc::Receiver<Pretended>,
     sounds: Sounds,
+    computer: watch::Sender<Computer>,
 ) {
     let mut pictures = interval(PICTURE);
     pictures.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -64,10 +68,13 @@ async fn own(
                 }
             }
             request = requests.recv() => match request {
-                Some(request) => desk.serve(request, clock.now(), || world.inputs()),
+                Some(request) => desk.serve(request, clock.now(), &world),
                 None => return,
             },
-            Some(what) = pretended.recv() => world.pretend(what),
+            Some(what) = pretended.recv() => {
+                world.pretend(what);
+                computer.send_replace(world.computer().clone());
+            }
         }
         let now = clock.now();
         desk.step(now);

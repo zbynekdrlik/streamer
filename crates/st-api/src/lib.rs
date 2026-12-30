@@ -4,17 +4,21 @@
 //! `Unknown`, and a field added later needs `#[serde(default)]`.
 
 mod command;
+mod computer;
 mod door;
 mod inputs;
 mod levels;
+mod outputs;
 mod settings;
 mod state;
 mod view;
 
 pub use command::*;
+pub use computer::*;
 pub use door::*;
 pub use inputs::*;
 pub use levels::*;
+pub use outputs::*;
 pub use settings::*;
 pub use state::*;
 pub use view::*;

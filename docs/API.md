@@ -74,6 +74,47 @@ The exact description is made from the code and served by streamer itself: a pag
 - Of the sound, `lost` are samples, 48,000 for a second. From the first sound on also all the time in which nothing comes, as it passes. `underruns` says how often it was not there when it had to be heard, or did not go on where it ended. After two seconds of that `signal` is `late`, also when none of it is lost.
 - What nobody knows is left out and never 0. While the part that makes the picture does not answer, the answer is 503 (`unavailable`).
 
+## What goes out
+
+`GET /api/v1/outputs` has the counts of what streamer makes and sends.
+
+```json outputs
+{
+  "sinceMs": 1798560000000,
+  "pictures": { "made": 107991, "late": 6, "leftOut": 9, "leftOutAtMs": 1798561200000, "takesMs": 21 },
+  "broadcast": { "width": 3840, "height": 2160, "bytes": 8694000000, "leftOut": 0 },
+  "recording": { "bytes": 4347000000, "freeBytes": 412000000000, "leftOut": 0 },
+  "ndi": { "name": "STREAM-SNV (stream)", "signal": "ok", "receivers": 2 }
+}
+```
+
+- The numbers count since `sinceMs`, like those of the strih.
+- Without the part that makes the picture the answer is 503 (`unavailable`), as for what comes.
+- `pictures` are made 30 times a second, also while nothing is broadcast. `late` of them were made after their time, because something had held up the computer; nobody sees that. `leftOut` had no time at all: there the last picture stayed, and `leftOutAtMs` is when the last of them was. `takesMs` is how long a picture takes until it is encoded, the mean of the last second. The next one comes after 33 ms. It is missing until the first one is encoded.
+- `broadcast.bytes` are those that restreamer has got, over all broadcasts. Two answers say how many bits a second go out. `leftOut` are the pictures for which the way to it was too slow. Those of a time without any connection are not among them: that is said by `broadcast` of the state.
+- `recording.bytes` is the size of the file that is written now, and missing without one. `freeBytes` is what is free on its disk, with what has to stay free; how many hours of a recording that is, says `fitsHours` of the state. Both are looked at every two seconds. It is missing while the disk is away or the program that writes says nothing. `leftOut` are the pictures that are missing in the recordings, because the disk was too slow.
+- `ndi` is missing while the program that sends it says nothing. `signal` is `ok` or `lost`, and then `error` says why, in English.
+
+## The computer
+
+`GET /api/v1/computer` says how the computer is and the programs of streamer on it. It is there without the part that makes the picture too.
+
+```json computer
+{
+  "processor": { "percent": 34, "celsius": 61 },
+  "card": { "percent": 41, "celsius": 58 },
+  "programs": [
+    { "id": "engine", "state": "runs", "sinceMs": 1798560000000, "restarts": 0 },
+    { "id": "out", "state": "starts", "restarts": 0 },
+    { "id": "ndi", "state": "fails", "restarts": 7 },
+    { "id": "pages", "state": "off", "restarts": 0 }
+  ]
+}
+```
+
+- `card` is the graphics card. What nobody knows is left out.
+- `programs`: `engine` makes the picture and the sound and sends the broadcast, `out` writes the recording, `ndi` sends the broadcast over NDI, `pages` draws PRE and POST, `view` makes the live picture for the page. One that `runs` does so since `sinceMs`, one that `starts` is not ready yet, and one that is `off` was stopped or is not installed. One that `fails` hung or ended by itself, and is started again. `restarts` counts how often that was since somebody started it. The list is empty when systemd does not say how they run.
+
 ## The live picture
 
 **`/api/v1/view`** is a WebSocket with one small picture of 1280x1620, in H.264, up to 30 times a second: what goes out above, the preview below it, each 1280x720, and under both a strip with the four sources in their order, each 320x180. So a page needs one decoder, and all its pictures are of the same moment. It is encoded only while somebody watches, and what goes out comes first: a picture is left out when the graphics card is late with the broadcast.
@@ -234,6 +275,8 @@ People are `companion` and `page`; `--people` says others. `--box` is the name o
 |---|---|---|
 | `/sim/sources/{id}/signal` | `{"signal": "ok"}`, `late`, `lost`, `off` | a picture comes, too late, or not at all; with `pro` its counts go that way too |
 | `/sim/inputs` | `{"picture": {"lost": 3}, "sound": {"lost": 480, "signal": "lost"}}`, or a part of it | so many of the next pictures and samples are lost, less than half a second of them, and the sound comes (`ok`) or not. An outage of the picture is the `signal` above, one of the sound the `signal` here |
+| `/sim/outputs` | `{"pictures": {"late": 2, "leftOut": 1}, "ndi": {"name": "STREAM-SIM (stream)", "signal": "lost", "receivers": 0, "error": "no nstack"}}`, or a part of it | so many of the next pictures are made late or not at all, and NDI is like this from now on; `null` is a program that says nothing |
+| `/sim/computer` | the whole answer of `/api/v1/computer` | the computer is like this from now on |
 | `/sim/restreamer` | `{"works": false}` | an outage of the broadcast |
 | `/sim/disk` | `{"works": false}` | the recording cannot be written |
 | `/sim/disk/room` | `{"hours": 5}` | so many hours of a recording still fit |

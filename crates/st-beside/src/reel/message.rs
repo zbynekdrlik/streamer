@@ -21,10 +21,21 @@ pub enum Message {
 pub enum Answer {
     /// The name of the file into which it writes the recording with this number, or none when it cannot write one.
     File { run: u64, name: Option<String> },
-    /// So many bytes can still be recorded. It says it again and again, also while nothing is recorded.
-    Room(u64),
+    /// It says it again and again, also while nothing is recorded.
+    Room(Room),
     /// The file at this path is complete.
     Finished(String),
+}
+
+/// How it stands with the disk of the recordings, in bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Room {
+    /// So much can still be recorded: none when the disk is away.
+    pub left: u64,
+    /// What is free on the disk, with what has to stay free. None when the disk is away.
+    pub free: Option<u64>,
+    /// How long the file is that is written now.
+    pub file: Option<u64>,
 }
 
 /// In bytes. A disk takes no longer name, and Linux no longer path.
@@ -40,6 +51,21 @@ const WRITES: u8 = 6;
 const FAILS: u8 = 7;
 const ROOM: u8 = 8;
 const FINISHED: u8 = 9;
+
+/// A number, or that nobody knows it.
+fn maybe(number: Option<u64>) -> Vec<u8> {
+    number.map_or(vec![0], |number| [&[1], &number.to_be_bytes()[..]].concat())
+}
+
+/// The same, and what follows it.
+fn heard_maybe(bytes: &[u8]) -> Option<(Option<u64>, &[u8])> {
+    let (is_known, rest) = bytes.split_first()?;
+    match is_known {
+        0 => Some((None, rest)),
+        1 => rest.split_first_chunk().map(|(number, rest)| (Some(u64::from_be_bytes(*number)), rest)),
+        _ => None,
+    }
+}
 
 fn bytes(kind: u8, number: [u8; 8], data: &[u8]) -> Vec<u8> {
     [&[kind], &number[..], data].concat()
@@ -80,7 +106,9 @@ impl Said for Answer {
         match self {
             Self::File { run, name: Some(name) } => bytes(WRITES, run.to_be_bytes(), name.as_bytes()),
             Self::File { run, name: None } => bytes(FAILS, run.to_be_bytes(), &[]),
-            Self::Room(left) => bytes(ROOM, left.to_be_bytes(), &[]),
+            Self::Room(Room { left, free, file }) => {
+                bytes(ROOM, left.to_be_bytes(), &[maybe(*free), maybe(*file)].concat())
+            }
             Self::Finished(path) => [&[FINISHED], path.as_bytes()].concat(),
         }
     }
@@ -98,7 +126,11 @@ impl Said for Answer {
                 Self::File { run: number, name: Some(String::from_utf8(name.to_vec()).ok()?) }
             }
             FAILS => Self::File { run: number, name: None },
-            ROOM => Self::Room(number),
+            ROOM => {
+                let (free, rest) = heard_maybe(name)?;
+                let (file, []) = heard_maybe(rest)? else { return None };
+                Self::Room(Room { left: number, free, file })
+            }
             _ => return None,
         })
     }
@@ -130,7 +162,10 @@ mod tests {
         for answer in [
             Answer::File { run: 3, name: Some("2026-12-31 17-00-05.mkv".into()) },
             Answer::File { run: 3, name: None },
-            Answer::Room(1 << 40),
+            Answer::Room(Room { left: 1 << 40, free: Some(1 << 41), file: None }),
+            Answer::Room(Room { left: 0, free: Some(5), file: Some(u64::MAX) }),
+            Answer::Room(Room { left: 0, free: None, file: Some(7) }),
+            Answer::Room(Room::default()),
             Answer::Finished("/disk/2026-12-31 17-00-05 ž.mkv".into()),
         ] {
             assert_eq!(heard(&answer.to_bytes()), Some(answer));
@@ -146,6 +181,11 @@ mod tests {
             &[WRITES, 0, 0, 0, 0, 0, 0, 0, 1],
         ] {
             assert_eq!(heard::<Message>(wrong), None, "{wrong:?}");
+        }
+        let wrong: [&[u8]; 6] = [&[], &[0], &[0, 0, 0], &[0, 2], &[2, 0], &[0, 1, 0, 0, 0, 0, 0, 0, 1]];
+        for rest in wrong {
+            let room = [&[ROOM, 0, 0, 0, 0, 0, 0, 0, 1], rest].concat();
+            assert_eq!(heard::<Answer>(&room), None, "{rest:?}");
         }
         let long = |length: usize| [&[WRITES, 0, 0, 0, 0, 0, 0, 0, 1][..], &vec![b'a'; length]].concat();
         assert!(heard::<Answer>(&long(255)).is_some(), "the longest name of a file");

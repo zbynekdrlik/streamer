@@ -2,10 +2,13 @@
 //! state and passes everything on to whoever owns it: the engine in another process, or the simulator in the same.
 
 mod commands;
+mod counts;
 mod ears;
 mod eyes;
 mod https;
+mod ndi;
 mod page;
+mod pulse;
 mod rig;
 mod run;
 
@@ -14,9 +17,13 @@ use axum::Router;
 use st_api::StreamerApi;
 use wstack_state::{Door, Link};
 
+use counts::Counts;
+
 pub use ears::Ears;
 pub use eyes::Eyes;
 pub use https::{Secure, Site};
+pub use ndi::Ndi;
+pub use pulse::Pulse;
 pub use rig::Identity;
 pub use run::{run, serve};
 
@@ -31,11 +38,15 @@ pub struct Engine {
     pub link: Link<StreamerApi>,
     pub ears: Ears,
     pub eyes: Eyes,
+    /// None when the engine says itself how NDI goes, as the simulator does.
+    pub ndi: Option<Ndi>,
+    pub pulse: Pulse,
 }
 
 /// Everything that streamer answers, with the page when the program has it. `beside` is what else is there.
 pub fn router(version: &str, identity: Identity, engine: Engine, beside: Router) -> Router {
-    let Engine { link, ears, eyes } = engine;
+    let Engine { link, ears, eyes, ndi, pulse } = engine;
+    let counts = Counts { link: link.clone(), ndi, pulse };
     let beside = beside.merge(rig::routes(version, identity, link.clone())).merge(page::routes());
     let door = Door::new(link).domains(DOMAINS);
     let about = Info {
@@ -44,6 +55,7 @@ pub fn router(version: &str, identity: Identity, engine: Engine, beside: Router)
         description: Some(ABOUT.into()),
         ..Info::default()
     };
-    let own = commands::routes().with_state(door.clone()).merge(ears.routes()).merge(eyes.routes());
+    let own = commands::routes().with_state(door.clone()).merge(counts.routes());
+    let own = own.merge(ears.routes()).merge(eyes.routes());
     door.router(about, own, beside)
 }

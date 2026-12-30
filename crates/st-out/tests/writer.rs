@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use common::{FIRST, Played, SIZE, assert_shows, files, read};
 use recording_file::{Begun, Folder, Target};
-use st_beside::reel::{Answer, Message};
+use st_beside::reel::{Answer, Message, Room};
 use st_out::{Disk, Writer};
 use st_send::{Packet, Sound};
 
@@ -182,6 +182,10 @@ impl Disk for Mine {
         Ok(self.left.load(Ordering::Relaxed))
     }
 
+    fn length(&self, name: &str) -> io::Result<u64> {
+        Disk::length(&self.folder, name)
+    }
+
     fn path(&self, name: &str) -> io::Result<PathBuf> {
         Disk::path(&self.folder, name)
     }
@@ -303,6 +307,32 @@ fn a_folder_that_is_not_there_is_tried_again() {
 }
 
 #[test]
+fn the_length_of_the_file_is_known_while_it_is_written() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut writer, now) = (Writer::new(Mine::new(&folder), 0, SIZE), Instant::now());
+    let (mut played, room) = (Played::new(), writer.room());
+    let length = || match room() {
+        Answer::Room(room) => room.file,
+        other => panic!("{other:?}"),
+    };
+    writer.hear(begin(&played, 1), now);
+    assert_eq!(length(), None);
+    let name = told(&mut writer, played.slots(1, 1), now).1.unwrap();
+    // It comes onto the disk while more is made.
+    let on_disk = || std::fs::metadata(folder.path().join(&name)).unwrap().len();
+    let end = Instant::now() + Duration::from_secs(20);
+    while on_disk() < 10_000 {
+        assert!(Instant::now() < end, "only {} bytes", on_disk());
+        write(&mut writer, played.slots(5, 5), now);
+    }
+    let (before, length, after) = (on_disk(), length().unwrap(), on_disk());
+    assert!((before..=after).contains(&length), "{length} is not between {before} and {after}");
+    writer.hear(Message::End, now);
+    assert!(matches!(room(), Answer::Room(Room { file: None, .. })), "it is not written any more");
+    writer.close();
+}
+
+#[test]
 fn the_disk_is_not_filled() {
     let folder = tempfile::tempdir().unwrap();
     let disk = Mine::new(&folder);
@@ -310,9 +340,9 @@ fn the_disk_is_not_filled() {
     let mut played = Played::new();
     let left = |bytes| disk.left.store(bytes, Ordering::Relaxed);
     left(7 * GB);
-    assert_eq!(writer.room()(), Answer::Room(2 * GB));
+    assert_eq!(writer.room()(), Answer::Room(Room { left: 2 * GB, free: Some(7 * GB), file: None }));
     left(5 * GB - 1);
-    assert_eq!(writer.room()(), Answer::Room(0));
+    assert_eq!(writer.room()(), Answer::Room(Room { left: 0, free: Some(5 * GB - 1), file: None }));
     writer.hear(begin(&played, 1), now);
     // One word, though each picture is a key picture.
     assert_eq!(told(&mut writer, played.slots(1, 1), now), (1, None));

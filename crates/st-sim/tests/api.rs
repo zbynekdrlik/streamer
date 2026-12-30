@@ -10,7 +10,7 @@ use common::{Client, fetch, get, post, pretend};
 use serde_json::{Value, json};
 use st_api::{AlertCode, OnAir, Signal, SourceId, Writing};
 use st_core::Setup;
-use st_server::{Ears, Engine, Eyes, Identity};
+use st_server::{Ears, Engine, Eyes, Identity, Pulse};
 use tokio::net::TcpListener;
 
 async fn simulator() -> SocketAddr {
@@ -21,7 +21,13 @@ async fn simulator() -> SocketAddr {
         people: vec!["companion".into()],
     };
     let simulator = st_sim::start(setup, None).unwrap();
-    let engine = Engine { link: simulator.link, ears: Ears::here(simulator.sounds), eyes: Eyes::shut() };
+    let engine = Engine {
+        link: simulator.link,
+        ears: Ears::here(simulator.sounds),
+        eyes: Eyes::shut(),
+        ndi: None,
+        pulse: Pulse::pretended(simulator.computer),
+    };
     let beside = st_sim::control(simulator.pretend);
     let router = st_server::router("1.2.3", Identity::named("stream-test"), engine, beside);
     listen(router).await
@@ -199,7 +205,13 @@ async fn it_describes_itself() {
         assert!(post["requestBody"].is_object(), "{path}: {post}");
         assert!(!post["summary"].as_str().unwrap().is_empty());
     }
-    assert!(api["paths"]["/api/v1/inputs"]["get"]["responses"]["200"].is_object());
+    for path in ["inputs", "outputs", "computer"] {
+        let get = &api["paths"][format!("/api/v1/{path}")]["get"];
+        assert!(
+            get["responses"]["200"].is_object() && !get["summary"].as_str().unwrap().is_empty(),
+            "{path}"
+        );
+    }
     let messages = get(address, "/api/v1/messages.json").await.to_string();
     for word in ["people_only", "broadcast", "no_signal", "rev"] {
         assert!(messages.contains(word), "{word}");
@@ -247,4 +259,53 @@ async fn it_says_what_comes_from_the_strih() {
         let missing = json!({"picture": {"lost": pictures}, "sound": {"lost": samples}});
         assert_eq!(pretend(address, "/sim/inputs", missing).await, status, "{pictures} {samples}");
     }
+}
+
+#[tokio::test]
+async fn it_says_what_goes_out() {
+    let address = simulator().await;
+    let first = get(address, "/api/v1/outputs").await;
+    assert_eq!(first["ndi"]["name"], "STREAM-TEST (stream)");
+    assert_eq!(first["pictures"]["leftOut"], 0);
+    let lost =
+        json!({"name": "STREAM-TEST (stream)", "signal": "lost", "receivers": 0, "error": "no nstack"});
+    let trouble = json!({"pictures": {"late": 2, "leftOut": 1}, "ndi": lost});
+    assert_eq!(pretend(address, "/sim/outputs", trouble).await, 204);
+    let counted = async {
+        loop {
+            let now = get(address, "/api/v1/outputs").await;
+            if (&now["pictures"]["leftOut"], &now["pictures"]["late"]) == (&json!(1), &json!(2)) {
+                break now;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let now = tokio::time::timeout(Duration::from_secs(5), counted).await.expect("they are not counted");
+    assert_eq!(now["ndi"], lost);
+    assert!(now["pictures"]["leftOutAtMs"].is_u64());
+    // What is not said stays, and with `null` the program says nothing.
+    assert_eq!(pretend(address, "/sim/outputs", json!({})).await, 204);
+    assert_eq!(get(address, "/api/v1/outputs").await["ndi"], lost);
+    assert_eq!(pretend(address, "/sim/outputs", json!({"ndi": null})).await, 204);
+    assert_eq!(get(address, "/api/v1/outputs").await["ndi"], Value::Null);
+    // A disk can be larger than any.
+    assert_eq!(pretend(address, "/sim/disk/room", json!({"hours": u32::MAX})).await, 204);
+    assert_eq!(get(address, "/api/v1/outputs").await["recording"]["freeBytes"], u64::MAX);
+    for body in [json!({"picture": {}}), json!({"pictures": {"lost": 1}}), json!({"ndi": {"name": "x"}})] {
+        let status = pretend(address, "/sim/outputs", body.clone()).await;
+        assert!((400..500).contains(&status), "{body}: {status}");
+    }
+}
+
+#[tokio::test]
+async fn it_says_how_the_computer_is() {
+    let address = simulator().await;
+    let mut computer = get(address, "/api/v1/computer").await;
+    assert_eq!(computer["processor"], json!({"percent": 34, "celsius": 61}));
+    let ids: Vec<_> = computer["programs"].as_array().unwrap().iter().map(|it| it["id"].clone()).collect();
+    assert_eq!(ids, ["engine", "out", "ndi", "pages", "view"]);
+    computer["programs"][3] = json!({"id": "pages", "state": "fails", "restarts": 4});
+    computer["card"] = json!({"percent": 97});
+    assert_eq!(pretend(address, "/sim/computer", computer.clone()).await, 204);
+    assert_eq!(get(address, "/api/v1/computer").await, computer);
 }

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use clap::Parser;
-use dlink::{Config, Place};
+use dlink::Place;
 use grid_source::{Grid, Ticks};
 use st_beside::reel::Told;
 use st_beside::{Life, sight, sound};
@@ -18,7 +18,8 @@ use st_card::{Both, Encoder, Held, Offer, Shelf};
 use st_core::{News, Setup};
 use st_desk::{Clock, Desk};
 use st_engine::{
-    Dante, Engine, Keeper, Line, Live, Need, OnCard, Out, Pages, Painter, Strih, Timing, Way, hours,
+    Channel, Dante, Engine, Keeper, Line, Live, Need, OnCard, Out, Pages, Painter, Strih, Timing, Way,
+    device, hours,
 };
 use st_picture::{Picture, Size};
 use st_send::{Queue, Restreamer};
@@ -92,9 +93,13 @@ struct Args {
     /// The network card of Dante.
     #[arg(long)]
     dante: String,
-    /// The name of the Dante device. What it hears is set in Dante Controller and kept.
+    /// The name of the Dante device.
     #[arg(long)]
     dante_name: String,
+    /// What the Dante device hears, left and right, each as `CHANNEL@DEVICE`. What Dante Controller sets is kept and
+    /// counts more.
+    #[arg(long, num_args = 2, value_names = ["LEFT", "RIGHT"])]
+    hears: Vec<Channel>,
     /// The rate of the Dante network.
     #[arg(long, default_value_t = 96_000)]
     dante_rate: u32,
@@ -135,10 +140,7 @@ fn main() -> anyhow::Result<()> {
     let mut keeper = Keeper::new(both.card(), size, waiting + HELD, grid, args.latency_ms, need.clone())?;
     let strih = Strih::start(line, grid, move |arrived| keeper.keep(arrived))?;
     let timing = Timing { picture_ms: args.latency_ms, sound_ms: args.sound_ms };
-    let device = Config::new(args.dante_name, args.keep.join("dante.toml"))
-        .rx(["Program L", "Program R"])
-        .network_rate(args.dante_rate)
-        .product("streamer", "streamer");
+    let device = device(args.dante_name, args.keep.join("dante.toml"), args.dante_rate, &args.hears);
     let dante = Dante::start(device, Place::Iface(args.dante), timing).context("the Dante device")?;
     let pages = Pages::new(args.latency_ms);
     let live = Live::new(strih, need, dante, pages.clone(), clock.now().wall_ms);

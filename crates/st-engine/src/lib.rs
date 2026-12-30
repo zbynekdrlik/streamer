@@ -15,7 +15,7 @@ mod sight;
 mod strih;
 
 pub use card::OnCard;
-pub use dante::{Dante, Timing};
+pub use dante::{Channel, Dante, Timing, device};
 pub use engine::{Engine, Maker, Out, Pictures, Sources, Way, hours};
 pub use keeper::Keeper;
 pub use live::Live;

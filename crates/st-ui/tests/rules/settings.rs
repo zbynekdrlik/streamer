@@ -34,7 +34,7 @@ fn each_is_shown_in_its_unit() {
 }
 
 fn read(field: Field, typed: &str) -> Result<Settings, String> {
-    Ok(settings().with(&field.read(typed, &settings())?.unwrap_or_default()))
+    Ok(settings().with(&field.read(typed)?))
 }
 
 #[test]
@@ -51,13 +51,10 @@ fn what_somebody_types_is_understood() {
         Ok(Settings { post: "http://presenter.lan/x".into(), ..was() })
     );
     assert_eq!(read(Post, ""), Ok(Settings { post: String::new(), ..was() }));
-    // Each asks for itself only, and only for what is another value.
+    assert_eq!(read(Post, "httpd/x"), Ok(Settings { post: "http://httpd/x".into(), ..was() }));
+    // Each asks for itself only.
     let one = SettingsArgs { sound_ms: Some(364), ..SettingsArgs::default() };
-    assert_eq!(Sound.read("364", &was()), Ok(Some(one)));
-    for (field, same) in [(Fade, "2"), (Tail, "30,0"), (Free, "50"), (Sound, "147"), (Post, "https://b/post")]
-    {
-        assert_eq!(field.read(same, &was()), Ok(None), "{same}");
-    }
+    assert_eq!(Sound.read("364"), Ok(one));
 }
 
 #[test]
@@ -76,7 +73,7 @@ fn what_cannot_be_is_refused_with_what_can() {
     }
     assert_eq!([read(Free, "0"), read(Sound, "54")].map(|it| it.is_err()), [true; 2]);
     assert_eq!([read(Free, "1"), read(Sound, "55")].map(|it| it.is_ok()), [true; 2]);
-    for wrong in ["ftp://a/", "http://", "a b", "http://a b"] {
+    for wrong in ["ftp://a/", "http://", "a b", "http://a b", "http:/a/x", "https//a", "http:a", "https"] {
         let words = "Adresa stránky sa začína http:// alebo https:// a nemá v sebe medzery.";
         assert_eq!([read(Pre, wrong), read(Post, wrong)], [Err(words.into()), Err(words.into())], "{wrong}");
     }

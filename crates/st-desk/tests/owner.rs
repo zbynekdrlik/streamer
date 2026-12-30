@@ -1,6 +1,7 @@
 //! What the server gets from the owner of the rules.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use std::{fs, io};
@@ -389,4 +390,38 @@ async fn what_is_counted_is_said_by_whoever_counts() {
     let mut desk = open(None).unwrap();
     assert_eq!(question::<Inputs>(&mut desk, Ask::Inputs).await, Counted.inputs());
     assert_eq!(question::<Outputs>(&mut desk, Ask::Outputs).await, Counted.outputs());
+}
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// An address that somebody wrote over can be found again.
+#[test]
+fn the_log_says_what_a_setting_was_before() {
+    let log = Log::default();
+    let to = log.clone();
+    let subscriber =
+        tracing_subscriber::fmt().with_ansi(false).without_time().with_writer(move || to.clone()).finish();
+    tracing::subscriber::with_default(subscriber, || {
+        let mut desk = open(None).unwrap();
+        let set = |args| command(json!({"name": "settings", "args": args}));
+        for args in [json!({"pre": "http://new/", "tailMs": 30_000}), json!({}), json!({"fadeMs": 99_999})] {
+            ask(&mut desk, set(args), DECK, at(1));
+        }
+        ask(&mut desk, program("post"), DECK, at(2));
+    });
+    let said = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    let right = r#"the settings are {"pre":"http://new/"}, before {"pre":"http://pre/"} client="companion""#;
+    assert!(said.contains(right), "{said}");
+    assert_eq!(said.matches("the settings are").count(), 1, "{said}");
 }

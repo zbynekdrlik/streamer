@@ -47,6 +47,9 @@ pub trait Sources {
     /// From this slot on the sound of the strih goes out so long after it was heard.
     fn goes_after(&mut self, sound_ms: u32, slot: Slot);
 
+    /// Whether PRE and POST have an address. One without has no picture.
+    fn has_pages(&mut self, there: [bool; 2]);
+
     /// What has come from the strih until now.
     fn inputs(&self) -> Inputs;
 }
@@ -330,6 +333,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
             return;
         }
         self.sources.goes_after(settings.sound_ms, slot);
+        self.sources.has_pages([&settings.pre, &settings.post].map(|address| !address.is_empty()));
         tell(&self.out.free, keeps_free(&self.desk));
         tell(&self.out.pages, wants(&self.desk));
         self.settled = Some((settings.clone(), reloads));

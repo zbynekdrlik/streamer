@@ -100,8 +100,6 @@ impl Dante {
     pub fn sound(&self, slot: Slot) -> [Frame; PICTURE] {
         let of = |timing: Timing| cut(&self.tape, timing.begin(slot));
         match self.before {
-            // Slots that were missed come later than they should.
-            Some((first, before)) if slot < first => of(before),
             // One goes over into the other, so that nobody hears a click.
             Some((first, before)) if slot == first => fade(&of(before), &of(self.timing), 0, 1),
             _ => of(self.timing),
@@ -309,8 +307,6 @@ mod tests {
             "nobody hears a click"
         );
         assert_eq!(next(1), cut(&dante.tape, begin + 1600 - 33 * 48));
-        // One that was missed still has its own sound.
-        assert_eq!(dante.sound(Slot(slot.0 - 1)), [[-0.25; 2]; PICTURE]);
     }
 
     #[test]

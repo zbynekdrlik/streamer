@@ -49,7 +49,7 @@ The exact description is made from the code and served by streamer itself: a pag
 - **`broadcast`: `on` is what was asked for, `state` what is.** `on: false` is a wanted end, and `by` says who wanted it; it is missing when streamer [ended a test](#pro-is-for-people) by its own rule, and before anybody has asked for anything. `on: true` with a `state` other than `live` is no end: `connecting` was not live yet, `retrying` is an outage, and streamer connects again by itself. `to` is the address and the port of the restreamer that gets every broadcast, never its key. With `127.0.0.1` it is the one on this computer.
 - `recording.state` is `off`, `starting` (nothing is in the file yet), `writing`, with the name of the `file`, or `failed` (streamer tries again by itself). `by` is missing when streamer began or ended it by its own rule. `sinceMs` says since when it is on, `endsAtMs` when it ends by itself. `fitsHours` is how many whole hours the disk still takes, also while nothing is recorded; it is missing while nobody knows it. `finished` is the whole path of the last file that is complete, on the disk of this computer. It comes a moment after the end of the recording, stays until the next file is complete, and is missing after a new start of streamer.
 - `settings` are those that hold now, see [Settings](#settings). `fadeMs` beside them is the same number, for older clients.
-- `alerts` are for the operator, in Slovak. Their codes: `no_picture` (of what is on the air or in the preview), `broadcast_down` (an outage, or 10 s without restreamer taking it), `recording_failed`, `disk_low` (less than 8 hours of a recording fit on the disk), `forgotten` (streamer does not know what was on before its start; until a person does something, also over another start), `not_kept` (what is wanted, or a saved setting, does not get to the disk, so a restart would not go on with it), `settings_lost` (the settings on the disk are damaged; the usual ones hold until somebody saves some, also over another start).
+- `alerts` are for the operator, in Slovak. Their codes: `no_picture` (of what is on the air or in the preview), `broadcast_down` (an outage, or 10 s without restreamer taking it), `recording_failed`, `disk_low` (less than 8 hours of a recording fit on the disk), `forgotten` (streamer does not know what was on before its start; until a person switches, begins or ends something, also over another start), `not_kept` (what is wanted, or a saved setting, does not get to the disk, so a restart would not go on with it), `settings_lost` (the settings on the disk are damaged; the usual ones hold until somebody saves some, also over another start).
 
 ## What comes from the strih
 
@@ -203,14 +203,14 @@ curl -X POST http://<streamer>/api/v1/take -H 'x-client: companion' -H 'content-
 | Setting | Values | What it is |
 |---|---|---|
 | `fadeMs` | 0 to 10,000 | how long a fade takes when the command does not say it. One that runs stays as it is |
-| `pre`, `post` | an address with `http://` or `https://`, or empty | the web page that is PRE or POST. Until the new one is there, the old one stays |
+| `pre`, `post` | an address with `http://` or `https://`, or empty | the web page that is PRE or POST. Another address closes the page that was there: its last picture stays, without sound, until the new one is drawn. An empty one is no page: the picture is black, and `signal` is `off` |
 | `tailMs` | 0 to 600,000 | how long the [recording](#recording) goes on after POST came on the air or the broadcast ended. An end that is known already does not move |
 | `keepFreeGb` | 1 to 10,000 | so many GB of the disk stay free of recordings |
 | `soundMs` | 55 to 9000 | how long after it was heard the sound of the strih goes out. More makes it later against the picture |
 
 What nobody has changed is as the computer says it, in the options of `streamer-engine`.
 
-`reload` loads the page of `pre` or `post` anew, with the same address. Without an address there is nothing to load (`bad_request`).
+`reload` loads the page of `pre` or `post` anew, with the same address. The one that was there goes on until the new one is drawn. Without an address there is nothing to load (`bad_request`).
 
 ### PRO is for people
 

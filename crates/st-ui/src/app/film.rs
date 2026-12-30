@@ -57,6 +57,32 @@ impl Live {
     fn is_live(self) -> bool {
         self.shown.with(|shown| shown.stream.is_some() && shown.why.is_none())
     }
+
+    /// Why nothing is seen, once that is known or lasts.
+    pub fn why(self) -> Memo<Option<String>> {
+        // It has to be a good while without one: the picture takes a moment.
+        let is_long = RwSignal::new(false);
+        let is_seen = move || !document().hidden();
+        let seen = RwSignal::new(is_seen());
+        let turns = window_event_listener_untyped("visibilitychange", move |_| seen.set(is_seen()));
+        on_cleanup(move || turns.remove());
+        // A page that nobody sees lets go of it.
+        let comes = Memo::new(move |_| seen.get() && !self.is_live());
+        Effect::new(move |before: Option<Option<TimeoutHandle>>| {
+            if let Some(before) = before.flatten() {
+                before.clear();
+            }
+            is_long.set(false);
+            // The page may be gone by then.
+            let late = move || {
+                is_long.try_set(true);
+            };
+            comes.get().then(|| set_timeout_with_handle(late, LONG)).and_then(Result::ok)
+        });
+        Memo::new(move |_| {
+            self.shown.with(|shown| words::no_picture(shown.why?, &shown.detail, is_long.get()))
+        })
+    }
 }
 
 fn area(part: Part) -> Area {
@@ -76,28 +102,7 @@ pub fn Films(children: Children) -> impl IntoView {
     // Those who are inside have theirs by then.
     let children = children();
     live.start();
-    // It has to be a good while without one: the picture takes a moment.
-    let is_long = RwSignal::new(false);
-    let is_seen = move || !document().hidden();
-    let seen = RwSignal::new(is_seen());
-    let turns = window_event_listener_untyped("visibilitychange", move |_| seen.set(is_seen()));
-    on_cleanup(move || turns.remove());
-    // A page that nobody sees lets go of it.
-    let comes = Memo::new(move |_| seen.get() && !live.is_live());
-    Effect::new(move |before: Option<Option<TimeoutHandle>>| {
-        if let Some(before) = before.flatten() {
-            before.clear();
-        }
-        is_long.set(false);
-        // The page may be gone by then.
-        let late = move || {
-            is_long.try_set(true);
-        };
-        comes.get().then(|| set_timeout_with_handle(late, LONG)).and_then(Result::ok)
-    });
-    let why = Memo::new(move |_| {
-        live.shown.with(|shown| words::no_picture(shown.why?, &shown.detail, is_long.get()))
-    });
+    let why = live.why();
     view! {
         <main class="cut">
             <Film side=Side::Preview canvas=preview why/>

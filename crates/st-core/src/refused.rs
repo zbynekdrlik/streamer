@@ -1,4 +1,6 @@
-use st_api::{ErrorCode, MAX_FADE_MS, SourceId};
+use st_api::{ErrorCode, MAX_FADE_MS, Settings, SourceId};
+
+const LONGEST: usize = Settings::LONGEST_ADDRESS;
 
 /// Why a command was not done. The text is for a person who reads a log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -11,7 +13,9 @@ pub enum Refused {
     TooLong(u32),
     #[error("{field} is {value}, and it can be from {least} to {most}")]
     OutOf { field: &'static str, value: u32, least: u32, most: u32 },
-    #[error("{0} is no address of a page: it begins with http:// or https:// and has no space")]
+    #[error(
+        "{0} is no address of a page: it begins with http:// or https://, has no space and at most {LONGEST} letters"
+    )]
     NoAddress(&'static str),
     #[error("only PRE and POST are pages, and only with an address")]
     NoPage,

@@ -8,7 +8,7 @@ use st_api::{
 };
 use st_core::{News, Now, Refused, Setup, Streamer, Wanted, check};
 use tokio::sync::broadcast;
-use tracing::warn;
+use tracing::{info, warn};
 use wstack_state::{Change, Done, Request, Watch};
 
 use crate::memory::{Memory, Remembered};
@@ -149,11 +149,20 @@ impl Desk {
     }
 
     fn work(&mut self, command: &Command, client: &str, now: Now) -> Outcome {
+        let before = matches!(command, Command::Settings(_)).then(|| self.streamer.settings().clone());
         let done = self.streamer.apply(command, client, now);
         self.tell();
-        if let (Command::Settings(_), Ok(_), Some(kept)) = (command, &done, &mut self.kept) {
-            let changed = self.streamer.settings().unlike(&self.usual);
-            kept.settings.keep(Some(Usable(changed)), now);
+        if let (Some(before), Ok(_)) = (before, &done) {
+            let settings = self.streamer.settings();
+            let words = |args: SettingsArgs| serde_json::to_string(&args).unwrap_or_default();
+            // An address that somebody wrote over is in no other place.
+            if *settings != before {
+                let (new, old) = (words(settings.unlike(&before)), words(before.unlike(settings)));
+                info!(client, "the settings are {new}, before {old}");
+            }
+            if let Some(kept) = &mut self.kept {
+                kept.settings.keep(Some(Usable(settings.unlike(&self.usual))), now);
+            }
         }
         match done {
             Ok(done) => Outcome::Done(Done { warning: done.warning, ..Done::at(done.rev) }),

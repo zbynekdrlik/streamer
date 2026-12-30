@@ -129,7 +129,7 @@ impl Streamer {
         };
         let switch = Switch::new(program, preview);
         let air = Air::new(wanted.broadcast, now);
-        let mut tape = Tape::new(wanted.recording, setup.settings.tail_ms, now);
+        let mut tape = Tape::new(wanted.recording, now);
         tape.step(now);
         let signals = SourceId::ALL.map(|source| (source, Signal::Off)).into();
         let mut state = show(&setup, &switch, &air, &tape, &signals);

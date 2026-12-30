@@ -103,9 +103,10 @@ fn what_does_not_come_is_seen_at_once() {
 
 #[test]
 fn a_page_is_said_with_its_address() {
-    let settings = Settings { pre: "http://a/pre".into(), ..Settings::default() };
+    let settings = Settings { pre: "http://a/pre".into(), post: "https://b".into(), ..Settings::default() };
     let all = arrives(&State { settings: Some(settings), ..state(json!({})) }, None, None);
-    assert_eq!(lines(&all)[2..], [(Good, "Stránka PRE", "a/pre", "ide", ""), POST]);
+    let right = [(Good, "Stránka PRE", "a/pre", "ide", ""), (Good, "Stránka POST", "b", "ide", "")];
+    assert_eq!(lines(&all)[2..], right);
 }
 
 /// Whoever watches has not seen them either.
@@ -186,6 +187,20 @@ fn what_nobody_knows_is_not_called_well() {
         assert_eq!(before.sees(None, 9000), after);
     }
     assert_eq!(Health::Unknown.sees(Some(true), 9000), Health::Ill(9000));
+}
+
+/// Somebody wanted none. The bar would never say again that all is well.
+#[test]
+fn a_page_that_nobody_wants_is_no_trouble() {
+    let settings =
+        json!({"fadeMs": 1, "pre": "", "post": "http://a/", "tailMs": 1, "keepFreeGb": 1, "soundMs": 55});
+    for signal in ["off", "lost", "ok"] {
+        let pre = arrives(&with_signal(0, signal, json!({"settings": settings})), None, None).remove(2);
+        assert_eq!((pre.mood, pre.says.as_str(), pre.about.as_str()), (Off, "bez adresy", ""), "{signal}");
+        assert!(!pre.is_news());
+    }
+    let post = arrives(&with_signal(2, "off", json!({"settings": settings})), None, None).remove(3);
+    assert_eq!((post.mood, post.says.as_str(), post.is_news()), (Bad, "neprichádza", true));
 }
 
 /// The bar has room for one, and what it says already does not have to be said again.

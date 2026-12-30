@@ -140,7 +140,6 @@ html:has(.plain) { scroll-padding: 64px 0; }
 .number { display: flex; align-items: center; gap: 9px; color: var(--muted); }
 .number .ws-field { width: 84px; text-align: right; font-variant-numeric: tabular-nums; }
 .number > span { width: 20px; }
-.key:disabled { opacity: .45; }
 /* The picture, beside it the name over the address, and the key. */
 .page-of { grid-template: auto auto / 148px minmax(0, 1fr) auto; gap: 6px 16px; }
 .page-of .small { grid-row: 1 / 3; display: block; overflow: hidden; border-radius: 7px; }
@@ -152,7 +151,7 @@ html:has(.plain) { scroll-padding: 64px 0; }
 @media (hover: hover) {
   .pages a:hover, .all-well:hover { color: var(--text); }
   .all-well:hover { background: var(--line); }
-  .key:not(.main):not(.end):hover { background: var(--line); color: var(--text); }
+  .key:not(.main, .end, :disabled):hover { background: var(--line); color: var(--text); }
   .take:not(:disabled):hover, .key.main:hover, .key.end:hover, .listen:hover { filter: brightness(1.1); }
   .source:not(.in-program):not(.in-preview):hover { --mark: var(--muted); }
 }
@@ -176,7 +175,7 @@ html:has(.plain) { scroll-padding: 64px 0; }
 /* What came of a press is said above the pictures, because the keys and on a phone also the pages are below. wstack's
    own rule comes after these. */
 @media (max-width: 760px) and (orientation: portrait), (max-height: 500px) and (orientation: landscape) {
-  body .ws-message { top: calc(56px + env(safe-area-inset-top)); bottom: auto; }
+  body .ws-message { top: calc(56px + env(safe-area-inset-top) + var(--ws-above, 0px)); bottom: auto; }
 }
 /* A phone held sideways, and a window as low. */
 @media (max-height: 390px) and (orientation: landscape) {

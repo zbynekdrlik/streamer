@@ -56,7 +56,22 @@ test('Nastavenia show what PRE and POST look like', async ({ page, streamer }) =
   for (const name of ['PRE', 'POST'] as const) {
     await shows(page.getByRole('group', { name, exact: true }).locator('canvas'), COLOURS[name]);
   }
+  const pages = page.getByRole('navigation');
+  await pages.getByRole('link', { name: 'Stav', exact: true }).click();
+  await expect.poll(() => card.takers).toBe(0);
+  await pages.getByRole('link', { name: 'Nastavenia' }).click();
+  await shows(page.getByRole('group', { name: 'POST', exact: true }).locator('canvas'), COLOURS.POST);
+  await pages.getByRole('link', { name: 'Ovládanie' }).click();
+  for (const name of ['Program', 'Náhľad'] as const) {
+    await expect(page.getByRole('region', { name, exact: true }).getByRole('note')).toHaveCount(0);
+  }
+  await shows(page.getByRole('region', { name: 'Program', exact: true }).locator('canvas'), COLOURS.program);
+
+  // Black says nothing about PRE itself.
+  await pages.getByRole('link', { name: 'Nastavenia' }).click();
+  await shows(page.getByRole('group', { name: 'POST', exact: true }).locator('canvas'), COLOURS.POST);
   card.close();
+  await expect(page.getByRole('group', { name: 'PRE', exact: true }).locator('b')).toHaveText('PREŽivý obraz na počítači nie je spustený');
 });
 
 test('nothing is encoded for a page on which Stav is open', async ({ page, streamer }) => {

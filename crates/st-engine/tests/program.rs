@@ -335,6 +335,7 @@ async fn a_page_goes_out() {
         say(&mut drawn, &message).await.unwrap();
     }
     let link = rig.link();
+    assert_eq!(link.ask::<Inputs>(Ask::Inputs).await.unwrap().sound.unwrap().delay_ms, 300);
     let becomes = async |wanted| {
         let becomes = async {
             while link.watch().await.unwrap().state.sources[0].signal != wanted {
@@ -362,6 +363,8 @@ async fn a_page_goes_out() {
         let seen = picture.y()[1080 * picture.strides().0 + 1920];
         assert!(seen.abs_diff(200) <= 2, "{n}: {seen}");
     }
+    rig.done(json!({"name": "settings", "args": {"pre": ""}})).await;
+    becomes(Signal::Off).await;
 }
 
 /// Its picture and its sound go out with the slot of their time, and a flood of them takes nothing from the strih.

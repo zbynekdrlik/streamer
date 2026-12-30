@@ -54,18 +54,17 @@ impl Field {
         }
     }
 
-    /// What somebody typed. Nothing when it is as `now`, and why when it cannot be so.
-    pub fn read(self, typed: &str, now: &Settings) -> Result<Option<SettingsArgs>, String> {
+    /// What somebody typed, or why it cannot be so.
+    pub fn read(self, typed: &str) -> Result<SettingsArgs, String> {
         let typed = typed.trim();
-        let args = match self {
+        Ok(match self {
             Self::Pre => SettingsArgs { pre: Some(address(typed)?), ..SettingsArgs::default() },
             Self::Post => SettingsArgs { post: Some(address(typed)?), ..SettingsArgs::default() },
             Self::Fade => SettingsArgs { fade_ms: self.value(typed)?, ..SettingsArgs::default() },
             Self::Tail => SettingsArgs { tail_ms: self.value(typed)?, ..SettingsArgs::default() },
             Self::Free => SettingsArgs { keep_free_gb: self.value(typed)?, ..SettingsArgs::default() },
             Self::Sound => SettingsArgs { sound_ms: self.value(typed)?, ..SettingsArgs::default() },
-        };
-        Ok((now.clone().with(&args) != *now).then_some(args))
+        })
     }
 
     fn value(self, typed: &str) -> Result<Option<u32>, String> {
@@ -88,8 +87,10 @@ fn number(value: u32, per: u32) -> String {
 
 /// People leave out how it begins, and Stav does not say it either.
 fn address(typed: &str) -> Result<String, String> {
-    let whole =
-        if typed.is_empty() || typed.contains("://") { typed.into() } else { format!("http://{typed}") };
+    // Whoever wrote it with a mistake did not leave it out.
+    let begins = typed.contains("://")
+        || ["http", "https"].contains(&typed.split([':', '/']).next().unwrap_or_default());
+    let whole = if typed.is_empty() || begins { typed.into() } else { format!("http://{typed}") };
     match whole.is_empty() || Settings::is_address(&whole) {
         true => Ok(whole),
         false => Err("Adresa stránky sa začína http:// alebo https:// a nemá v sebe medzery.".into()),

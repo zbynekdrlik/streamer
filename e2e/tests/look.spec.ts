@@ -51,6 +51,8 @@ for (const [how, screen] of [
   ['held sideways', { width: 734, height: 340 }],
   ['on a low phone held sideways', { width: 756, height: 308 }],
   ['on a small phone held sideways', { width: 568, height: 320 }],
+  ['on a small tablet', { width: 768, height: 1024 }],
+  ['in half of a window', { width: 960, height: 900 }],
 ] as const) {
   test(`the keys fit on the screen and a notice can be read, ${how}`, async ({ page, streamer }) => {
     if (screen) await page.setViewportSize(screen);

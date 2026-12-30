@@ -39,7 +39,7 @@ impl Settings {
     pub const KEEP_FREE_GB: RangeInclusive<u32> = 1..=10_000;
     /// All of the sound of a picture has to be there, and it is kept for ten seconds.
     pub const SOUND_MS: RangeInclusive<u32> = 55..=9000;
-    /// How many bytes an address has at most.
+    /// How many letters an address has at most.
     pub const LONGEST_ADDRESS: usize = 2000;
 
     /// Whether a page can be there.
@@ -47,7 +47,7 @@ impl Settings {
         let rest = text.strip_prefix("http://").or_else(|| text.strip_prefix("https://"));
         let is_whole = rest.is_some_and(|rest| rest.starts_with(|c: char| c.is_alphanumeric() || c == '['));
         let is_one = !text.contains(|c: char| c.is_whitespace() || c.is_control());
-        is_whole && is_one && text.len() <= Self::LONGEST_ADDRESS
+        is_whole && is_one && text.chars().count() <= Self::LONGEST_ADDRESS
     }
 
     /// These with some of them changed.
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn an_address_says_how_the_page_is_got() {
-        let long = |more: usize| format!("http://{}", "a".repeat(Settings::LONGEST_ADDRESS - 7 + more));
+        let long = |more: usize| format!("http://{}", "ž".repeat(Settings::LONGEST_ADDRESS - 7 + more));
         for right in ["http://a", "https://a.b/c?d=e#f", "http://[::1]:80/", "http://žiar/", &long(0)] {
             assert!(Settings::is_address(right), "{right}");
         }

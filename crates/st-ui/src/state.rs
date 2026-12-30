@@ -187,9 +187,13 @@ pub fn arrives(state: &State, inputs: Option<&Inputs>, missing_ms: Option<u64>) 
     let heard = Fact::new(mood, "Zvuk", says).about(about).more(more);
 
     let page = |name, source, address: fn(&Settings) -> &String| {
-        let (mood, says) = comes(signal(state, source));
-        let address = state.settings.as_ref().map(|it| short(address(it))).unwrap_or_default();
-        Fact::new(mood, name, says).about(address).told(no_picture(source))
+        let address = state.settings.as_ref().map(|it| short(address(it)));
+        // Somebody wanted none, and that is no trouble.
+        let (mood, says) = match address {
+            Some("") => (Mood::Off, "bez adresy"),
+            _ => comes(signal(state, source)),
+        };
+        Fact::new(mood, name, says).about(address.unwrap_or_default()).told(no_picture(source))
     };
     let pre = page("Stránka PRE", SourceId::Pre, |it| &it.pre);
     let post = page("Stránka POST", SourceId::Post, |it| &it.post);

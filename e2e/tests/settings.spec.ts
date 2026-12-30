@@ -47,6 +47,8 @@ test('what was saved is said beside the name of its group, for a moment', async 
   await expect(tape!).toHaveCSS('opacity', '1');
   await expect(cut!).toBeEmpty();
   await expect(tape!).toHaveCSS('opacity', '0');
+  // A reader says the same words again only when they were gone.
+  await expect(tape!).toBeEmpty();
 });
 
 test('what cannot be is refused in words, and the old value is there again', async ({ page, streamer }) => {
@@ -60,6 +62,9 @@ test('what cannot be is refused in words, and the old value is there again', asy
   await post.fill('dve slová');
   await post.blur();
   await expect(message).toHaveText('Adresa stránky sa začína http:// alebo https:// a nemá v sebe medzery.');
+  await expect(post).toHaveValue('http://presenter.lan/stream/post');
+  await post.fill('http:/presenter.lan/y');
+  await post.press('Enter');
   await expect(post).toHaveValue('http://presenter.lan/stream/post');
   await post.fill('presenter.lan/y');
   await post.press('Escape');
@@ -75,6 +80,41 @@ test('a change from elsewhere is seen, and takes nothing from whoever types', as
   await expect(fade).toHaveValue('3');
   await fade.press('Escape');
   await expect(fade).toHaveValue('0,7');
+});
+
+test('half of an address is not saved while somebody fetches the rest', async ({ page, streamer }) => {
+  const pre = field(page, 'Adresa PRE');
+  await pre.fill('presenter.lan/');
+  // As when the window loses the focus: the field keeps it.
+  await pre.evaluate((it) => it.dispatchEvent(new FocusEvent('blur')));
+  await page.waitForTimeout(500);
+  await expect(pre).toHaveValue('presenter.lan/');
+  expect((await streamer.state()).settings.pre).toBe('http://presenter.lan/stream/pre');
+  await pre.fill('presenter.lan/whole');
+  await pre.press('Enter');
+  await expect(pre).toHaveValue('http://presenter.lan/whole');
+  expect((await streamer.state()).settings.pre).toBe('http://presenter.lan/whole');
+});
+
+test('the last of two quick changes holds, and a late answer takes nothing away', async ({ page, streamer }) => {
+  const way = await Way.of(page);
+  const fade = field(page, 'Prelínačka trvá');
+  await expect(fade).toHaveValue('1,5');
+  way.hold();
+  await fade.fill('3');
+  await fade.press('Enter');
+  await expect.poll(async () => (await streamer.state()).settings.fadeMs).toBe(3000);
+  // Back to what the page still knows.
+  await fade.fill('1,5');
+  await fade.press('Enter');
+  await expect.poll(async () => (await streamer.state()).settings.fadeMs).toBe(1500);
+  await fade.fill('4,25');
+  way.release();
+  await expect(group(page, 'Strih').getByRole('status')).toHaveText('uložené');
+  await expect(fade).toHaveValue('4,25');
+  await fade.press('Enter');
+  await expect.poll(async () => (await streamer.state()).settings.fadeMs).toBe(4250);
+  await expect(fade).toHaveValue('4,25');
 });
 
 test('what somebody typed is saved when they go to another page', async ({ page, press, streamer }) => {
@@ -102,8 +142,9 @@ test('a page is loaded again, and says when it does not come', async ({ page, pr
   await expect(post!.getByRole('button')).toBeDisabled();
   await expect(pre!.getByRole('button')).toBeEnabled();
   await press(link(page, 'Stav'));
-  const line = page.getByRole('listitem').filter({ hasText: 'Stránka PRE' });
-  await expect(line).toHaveText('Stránka PREpresenter.lan/stream/preneprichádza');
+  const line = (name: string) => page.getByRole('listitem').filter({ hasText: `Stránka ${name}` });
+  await expect(line('PRE')).toHaveText('Stránka PREpresenter.lan/stream/preneprichádza');
+  await expect(line('POST')).toHaveText('Stránka POSTbez adresy');
 });
 
 test('without a connection nothing is saved', async ({ page, streamer }) => {

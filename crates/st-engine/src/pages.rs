@@ -48,6 +48,8 @@ struct Looks<P> {
     /// It stays until the next one, whatever happens to `streamer-pages`.
     shown: Option<P>,
     works: bool,
+    /// It has an address. What still comes from one that had one is not wanted.
+    is_there: bool,
     /// The last picture could not be kept.
     is_refused: bool,
 }
@@ -60,7 +62,8 @@ impl<P> Clone for Pages<P> {
 
 impl<P> Default for Kept<P> {
     fn default() -> Self {
-        let looks = Looks { waiting: VecDeque::new(), shown: None, works: false, is_refused: false };
+        let (waiting, shown) = Default::default();
+        let looks = Looks { waiting, shown, works: false, is_there: true, is_refused: false };
         Self { looks: Mutex::new(looks), tape: Tape::default() }
     }
 }
@@ -90,6 +93,18 @@ impl<P: Clone> Pages<P> {
             }
             Some(Message::Lives { works: [pre, post] }) => self.work(pre, post),
             None => self.work(false, false),
+        }
+    }
+
+    /// Whether PRE and POST have an address. One that has none is black.
+    pub fn are(&self, there: [bool; 2]) {
+        for (page, is_there) in [&self.0.pre, &self.0.post].into_iter().zip(there) {
+            let looks = &mut *page.looks();
+            looks.is_there = is_there;
+            if !is_there {
+                looks.waiting.clear();
+                looks.shown = None;
+            }
         }
     }
 
@@ -141,6 +156,9 @@ impl<P: Clone> Pages<P> {
 impl<P> Kept<P> {
     fn draw<E: Display>(&self, at_ns: i64, picture: Result<P, E>) {
         let (at, looks) = (place(at_ns), &mut *self.looks());
+        if !looks.is_there {
+            return;
+        }
         let was_refused = std::mem::replace(&mut looks.is_refused, picture.is_err());
         match picture {
             Ok(picture) => {
@@ -254,6 +272,31 @@ mod tests {
         says(&pages, None);
         assert_eq!(signals(), [Signal::Lost, Signal::Off]);
         assert_eq!(shown(&pages, Page::Pre, 1..2), [Some(7)]);
+    }
+
+    #[test]
+    fn a_page_without_an_address_is_black() {
+        let pages = Pages::new(893);
+        says(&pages, Some(Message::Lives { works: [true, true] }));
+        let draws = |n, picture| {
+            for page in [Page::Pre, Page::Post] {
+                draws(&pages, page, made(n) - 100 * MS, picture);
+            }
+        };
+        let both =
+            |n| [Page::Pre, Page::Post].map(|page| (shown(&pages, page, n..n + 1)[0], pages.signal(page)));
+        draws(0, 1);
+        assert_eq!(both(0), [(Some(1), Signal::Ok); 2]);
+        // One waits for its time, and one comes that was on its way.
+        draws(2, 2);
+        pages.are([false, true]);
+        draws(3, 3);
+        assert_eq!(both(1), [(None, Signal::Off), (Some(1), Signal::Ok)]);
+        assert_eq!(both(3), [(None, Signal::Off), (Some(3), Signal::Ok)]);
+        pages.are([true, true]);
+        assert_eq!(both(4), [(None, Signal::Off), (Some(3), Signal::Ok)]);
+        draws(5, 4);
+        assert_eq!(both(5), [(Some(4), Signal::Ok); 2]);
     }
 
     #[test]

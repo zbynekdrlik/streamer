@@ -65,6 +65,8 @@ struct Rig {
     takes_us: Option<u64>,
     /// How long after it was heard the sound goes out, and from which slot on.
     delays: Vec<(u32, u64)>,
+    /// Whether PRE and POST have an address.
+    pages: Vec<[bool; 2]>,
 }
 
 impl Rig {
@@ -97,6 +99,10 @@ impl Sources for Shared {
 
     fn goes_after(&mut self, sound_ms: u32, slot: Slot) {
         self.0.lock().unwrap().delays.push((sound_ms, slot.0));
+    }
+
+    fn has_pages(&mut self, there: [bool; 2]) {
+        self.0.lock().unwrap().pages.push(there);
     }
 
     fn inputs(&self) -> Inputs {
@@ -362,6 +368,7 @@ fn everybody_hears_the_settings_first_and_when_they_change() {
     assert_eq!(*bench.free.borrow_and_update(), 20_000_000_000);
     let wants = |reloads| Wants { addresses: ["http://a/".into(), "http://b/".into()], reloads };
     assert_eq!(*bench.pages.borrow_and_update(), wants([0, 0]));
+    assert_eq!(bench.rig.0.lock().unwrap().pages, [[false; 2], [true; 2]]);
     let _again = bench.ask("reload", json!({"source": "post"}));
     bench.beats(1);
     assert_eq!(*bench.pages.borrow_and_update(), wants([0, 1]));

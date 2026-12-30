@@ -18,6 +18,7 @@ tracing-subscriber.workspace = true
 wstack-view = { workspace = true, features = ["card"] }
 
 [dev-dependencies]
+grid-source.workspace = true
 openh264 = "0.9"
 st-card.workspace = true
 st-engine.workspace = true

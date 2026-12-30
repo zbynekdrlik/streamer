@@ -1,27 +1,18 @@
-//! The way of the sound to `streamer-server`, which measures it for the page and lets people listen. Nothing of the
-//! broadcast hangs on it.
+//! What goes out and the preview, to hear: `streamer-server` measures it for the page and lets people listen, and
+//! `streamer-ndi` sends the first of them over the network.
 
-use std::convert::Infallible;
-use std::sync::Arc;
-use std::time::Duration;
+use tokio::sync::broadcast;
 
-use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::broadcast::{self, error::RecvError};
-use tokio::time::timeout;
-use tracing::info;
-
-use crate::wire::{accept, bytes_of, frames_of};
-use crate::{Said, say};
+use crate::wire::{bytes_of, frames_of};
+use crate::{Live, Said};
 
 /// So many slots may wait for a listener. Whoever is slower misses some.
 const WAIT: usize = 8;
-/// Whoever takes nothing for so long hangs.
-const TAKES: Duration = Duration::from_secs(2);
 
 /// What there was to hear in a slot, left and right, 48,000 a second.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Heard {
-    /// They go up by one. More than that is missing between two of them.
+    /// The one in which it goes out. They go up by one. More than that is missing between two of them.
     pub slot: i64,
     /// What goes out.
     pub program: Vec<[f32; 2]>,
@@ -51,35 +42,12 @@ impl Said for Heard {
     }
 }
 
-/// Where the engine puts what there is to hear. It has a receiver for each who listens, and putting never waits.
-pub type Sounds = broadcast::Sender<Arc<Heard>>;
+/// Where the engine puts what there is to hear.
+pub type Sounds = Live<Heard>;
 
+/// For `streamer-server` and `streamer-ndi`.
 pub fn sounds() -> Sounds {
     broadcast::channel(WAIT).0
-}
-
-/// Gives it to everybody who connects, for as long as the connection lasts.
-pub async fn serve(socket: UnixListener, sounds: Sounds) -> Infallible {
-    loop {
-        let to = accept(&socket, "streamer-server").await;
-        tokio::spawn(give(to, sounds.subscribe()));
-    }
-}
-
-async fn give(mut to: UnixStream, mut sounds: broadcast::Receiver<Arc<Heard>>) {
-    let why = loop {
-        let heard = match sounds.recv().await {
-            Ok(heard) => heard,
-            Err(RecvError::Lagged(_)) => continue,
-            Err(RecvError::Closed) => return,
-        };
-        match timeout(TAKES, say(&mut to, &*heard)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => break e.to_string(),
-            Err(_) => break "it takes nothing any more".into(),
-        }
-    };
-    info!("streamer-server does not listen any more: {why}");
 }
 
 #[cfg(test)]

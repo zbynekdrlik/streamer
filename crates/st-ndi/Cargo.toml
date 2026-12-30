@@ -1,0 +1,33 @@
+[package]
+name = "st-ndi"
+description = "Sends what goes out over NDI"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "streamer-ndi"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+av-ndi.workspace = true
+clap.workspace = true
+ndi-output.workspace = true
+rig-memory.workspace = true
+st-beside.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# It takes our NDI library, a file that is not public, so nobody runs it who does not name it.
+[[test]]
+name = "network"
+test = false
+
+[lints]
+workspace = true

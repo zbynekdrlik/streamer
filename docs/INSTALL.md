@@ -4,7 +4,7 @@ Every version on `main` is a release on GitHub with two files: `streamer-vX.Y.Z-
 
 | In the archive | What |
 |---|---|
-| `bin/` | `streamer-engine`, `-out`, `-server`, `-tray`, `-view` |
+| `bin/` | `streamer-engine`, `-ndi`, `-out`, `-server`, `-tray`, `-view` |
 | `pages/` | `streamer-pages` with the files of Chromium. It runs only from this folder |
 | `systemd/` | The units, all of them for the user who has the desktop |
 | `SHA256SUMS` | Of every file in it |
@@ -16,18 +16,18 @@ As the user of the desktop, without root:
 1. Unpack it in `~/.local/lib`. It makes `~/.local/lib/streamer-vX.Y.Z`.
 2. `ln -sfn streamer-vX.Y.Z ~/.local/lib/streamer`. The units name their programs behind this link, so all of them change at once.
 3. Copy `systemd/*` to `~/.config/systemd/user/`, then `systemctl --user daemon-reload`.
-4. `systemctl --user enable` the six services. This starts none of them: they belong to `streamer.target`.
+4. `systemctl --user enable` the seven services. This starts none of them: they belong to `streamer.target`.
 
-A new version is the same, from 1 to 4, and then `systemctl --user try-restart streamer.target`. It does nothing when streamer is off; `restart` would start it beside OBS. When streamer is on, the broadcast is interrupted for as long as the engine starts. Do 2 to 4 and the restart without a pause: parts of different versions need not understand each other. The way back to an older version is the same from step 2 on.
+A new version is the same, from 1 to 4, and then `systemctl --user try-restart streamer.target`. It does nothing when streamer is off; `restart` would start it beside OBS. When streamer is on, the broadcast is interrupted for as long as the engine starts. Do 2 to 4 and the restart without a pause: parts of different versions need not understand each other. The way back to an older version is the same from step 2 on; a service that it does not have is ended and disabled first, else systemd tries to start it for ever: `systemctl --user disable --now streamer-ndi` before 0.9.0.
 
 ## streamer or OBS
 
-Both want the port of the strih's program, the Dante device and the encoder, so only one of them runs.
+Both want the port of the strih's program, the Dante device, the encoder and the port of NDI, so only one of them runs.
 
 - `systemctl --user enable --now streamer.target` starts streamer, also after the next start of the computer.
 - `systemctl --user disable --now streamer.target` stops all of it. Nothing answers at its port then, and its icon is gone from the bar.
 
-Nothing here knows OBS. That one is stopped before the other starts, and that neither starts beside the other, is said on the computer, in drop-ins: for `streamer-engine.service`, and for `streamer.target` too, because only the end of the target ends all six.
+Nothing here knows OBS. That one is stopped before the other starts, and that neither starts beside the other, is said on the computer, in drop-ins: for `streamer-engine.service`; for `streamer-ndi.service`, which has the name and the port 5961 of OBS's NDI, and would send a black picture beside it; and for `streamer.target`, because only its end ends all seven.
 
 ## What belongs to the computer and is not in the archive
 
@@ -50,6 +50,8 @@ Nothing here knows OBS. That one is stopped before the other starts, and that ne
 - **`~/.config/streamer/tray.env`**, when others open the page at another address than this computer: `OPTIONS=--url https://…`. The icon opens and copies it.
 - **`/run/vstack/share`**, the folder in which programs give pictures to each other on the graphics card. It has to be there after each boot and belong to the user of streamer, so it is made by `tmpfiles.d`. Without it the page has no picture; the broadcast goes on.
 - **The ports from 319 on for programs of a user:** `net.ipv4.ip_unprivileged_port_start = 319` in `/etc/sysctl.d`, as mediabox sets it where OBS takes its sound from Dante. The Dante device of the engine follows Dante's clock on 319, and without it runs on the clock of the computer. The page needs 443 under its public name. A higher value there would take the clock away.
+- **`libnstack.so`** in `/usr/lib/nstack`, our own library for NDI. The file is private and not in the archive. With it the broadcast is in the network as `STREAM-SNV (stream)`, on the port 5961, where those who take it know it from. It goes by the same settings of NDI as OBS (`~/.ndi/ndi-config.v1.json`). Without it `streamer-ndi` says so in the log and tries again, and everything else goes on.
+- **The memory.** The engine, the recording and NDI keep their memory in place, so that no picture waits for the disk when another program takes the rest of it. For that the user may lock as much as it wants: `[Service]` and `LimitMEMLOCK=infinity` in `/etc/systemd/system/user@.service.d/`. It holds from the next start of the computer on. Without it they run too, and the log says that the memory can be put on the disk.
 - **`dleg.slice`.** The engine runs in it, because the network of Dante takes nothing from outside of it (dstack, `docs/two-networks.md`).
 - **`/etc/mediabox/machine.json`** says which machine it is. Without it the status says so.
 - **The cores.** Nothing here chooses any. A computer that keeps some for others says so in a drop-in (`CPUAffinity=`).
@@ -61,6 +63,6 @@ What streamer keeps itself is in `~/.local/state/streamer` (what is on, the sett
 
 ## Seeing that it runs
 
-`curl http://127.0.0.1:8785/api/status` says the version, `health` and `problems`. `systemctl --user list-dependencies streamer.target` shows the six parts, and `journalctl --user -u 'streamer-*'` what they say.
+`curl http://127.0.0.1:8785/api/status` says the version, `health` and `problems`. `systemctl --user list-dependencies streamer.target` shows the seven parts, and `journalctl --user -u 'streamer-*'` what they say.
 
 `scripts/pack.sh` makes the archive and `scripts/check-pack.sh` installs it in an empty home folder and looks at it. CI does both for every pull request.

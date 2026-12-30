@@ -1,0 +1,20 @@
+# What goes out, over NDI, under the name `COMPUTER (stream)`. How it is installed: docs/INSTALL.md.
+# It is a program of its own, because the library for the network can end it, and that must not end the broadcast.
+[Unit]
+Description=streamer: the broadcast over NDI
+PartOf=streamer.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecStart=%h/.local/lib/streamer/bin/streamer-ndi --sights %t/streamer/sights.sock --sounds %t/streamer/sounds.sock --mark %h/.local/state/streamer/nstack-on-trial
+WatchdogSec=30
+TimeoutStopSec=5
+Restart=always
+RestartSec=1
+# What is on the disk makes a picture late when another program takes the memory (vswitcher#80).
+MemorySwapMax=0
+LimitMEMLOCK=infinity
+
+[Install]
+WantedBy=streamer.target

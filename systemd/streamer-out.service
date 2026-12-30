@@ -13,7 +13,9 @@ ExecStart=%h/.local/lib/streamer/bin/streamer-out %t/streamer/out.sock --folder 
 TimeoutStopSec=15
 Restart=always
 RestartSec=1
+# What is on the disk makes a picture late when another program takes the memory (vswitcher#80).
 MemorySwapMax=0
+LimitMEMLOCK=infinity
 
 [Install]
 WantedBy=streamer.target

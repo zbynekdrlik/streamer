@@ -6,6 +6,7 @@ use std::process::{Child, Command};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use grid_source::Slot;
 use openh264::decoder::Decoder;
 use openh264::formats::YUVSource;
 use st_api::SourceId::{self, Post, Pre};
@@ -48,7 +49,7 @@ fn a_page_gets_what_goes_out_the_preview_and_the_sources() {
     let size = Size::new(1920, 1080).unwrap();
     let both = Both::open(&Choice::Best).expect("a card that computes and encodes H.264");
     let offer = both.offer(size, &name, None).unwrap();
-    let mut maker = OnCard::new(&both, size, 19_000_000, Default::default(), Some(offer)).unwrap();
+    let mut maker = OnCard::new(&both, size, 19_000_000, Default::default(), Some(offer), None).unwrap();
     let shelf = Shelf::new(both.card(), size, 3).unwrap();
     let flat = |grey: u8| -> Held {
         let (y, c) = (vec![grey; 1920 * 1080], vec![128; 960 * 1080]);
@@ -73,7 +74,7 @@ fn a_page_gets_what_goes_out_the_preview_and_the_sources() {
     let (mut rest, mut decoder, mut number, mut seen) = (Vec::new(), Decoder::new().unwrap(), 0, 0);
     while seen < 30 {
         assert!(Instant::now() < end, "only {seen} pictures");
-        maker.make(number, sources.clone(), Shown::only(Pre), Post, number == 0).unwrap();
+        maker.make(number, Slot(1), sources.clone(), Shown::only(Pre), Post, number == 0).unwrap();
         number += 1;
         while let Some(message) = message(&mut server, &mut rest) {
             let Message::Picture(head, stream) = Message::decode(&message).unwrap() else { continue };

@@ -6,20 +6,23 @@
 //! gets its missing rows of colour first. Then the fade is made in the size of the sources, and what comes out of
 //! it is made larger with the Lanczos filter.
 //!
-//! A [`Page`] has the same picture small, with the preview, for the page of the operator.
+//! A [`Page`] has the same picture small, with the preview, for the page of the operator, and [`Plain`] has it in the size
+//! of the sources for NDI.
 //!
-//! Everything is counted in whole numbers. [`cpu`] and [`Page::draw`] say what the right picture is, to the byte.
+//! Everything is counted in whole numbers. [`cpu`], [`Page::draw`] and [`Plain::draw`] say what the right picture is, to the byte.
 
 mod bgra;
 pub mod cpu;
 mod lanczos;
 mod page;
 mod picture;
+mod plain;
 mod share;
 
 pub use bgra::of_a_page;
 pub use page::{Page, Seen};
 pub use picture::{Error, Picture, Program, Size};
+pub use plain::Plain;
 pub use share::Share;
 
 /// What the picture is made of.

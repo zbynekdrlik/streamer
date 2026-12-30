@@ -89,7 +89,7 @@ fn sample(
     match seen.fade {
         _ if y >= large.1 => rounded(of(seen.preview)),
         None => rounded(of(seen.first)),
-        Some((second, share)) => share.mix_ninefold(of(seen.first), of(second)),
+        Some((second, share)) => share.mix_sums::<9>(of(seen.first), of(second)),
     }
 }
 

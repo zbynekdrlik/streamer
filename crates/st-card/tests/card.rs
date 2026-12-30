@@ -163,6 +163,20 @@ fn a_shelf_gives_a_room_again_when_nobody_needs_it() {
     assert_eq!((keep(), shelf.keep(&planes.picture()).is_ok()), (Ok(()), true));
 }
 
+#[test]
+fn the_processor_reads_what_is_on_the_shelf() {
+    let size = Size::new(16, 8).unwrap();
+    let shelf = Shelf::new(&card(), size, 1).unwrap();
+    // The one in 4:2:0 gets the room of the other.
+    for is_halved in [false, true] {
+        let planes = Planes::new(size, is_halved, 3);
+        let held = shelf.keep(&planes.picture()).unwrap();
+        let picture = held.picture().unwrap();
+        assert_eq!((picture.size(), picture.is_halved()), (size, is_halved));
+        assert_eq!(picture.planes(), planes.picture().planes());
+    }
+}
+
 /// Two places are drawn one after the other, and each has its own picture.
 #[test]
 fn each_place_has_its_own_picture() {

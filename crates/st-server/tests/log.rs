@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
-use st_beside::sound::{Heard, Sounds, serve, sounds};
+use st_beside::serve;
+use st_beside::sound::{Heard, Sounds, sounds};
 use st_server::{Ears, Engine, Eyes, Identity};
 use tokio::net::{TcpListener, UnixListener};
 use tokio::time::{sleep, timeout};
@@ -76,7 +77,7 @@ async fn it_is_told_once_that_the_sound_comes_and_that_it_does_not() {
         let _ = std::fs::remove_file(&socket);
         let (theirs, to_all) = (UnixListener::bind(&socket).unwrap(), sounds());
         let gives = tokio::spawn(plays(to_all.clone()));
-        let serves = tokio::spawn(async move { match serve(theirs, to_all).await {} });
+        let serves = tokio::spawn(async move { match serve(theirs, "sound", to_all).await {} });
         log.has(COMES, turn).await;
         sleep(Duration::from_millis(300)).await;
         assert_eq!((log.count(MISSING), log.count(COMES)), (turn, turn));

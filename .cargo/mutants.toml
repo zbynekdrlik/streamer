@@ -11,6 +11,7 @@ exclude_globs = [
     "crates/st-card/src/offer.rs",
     "crates/st-engine/src/card.rs",
     "crates/st-engine/src/main.rs",
+    "crates/st-ndi/src/main.rs",
     "crates/st-pages/src/main.rs",
     "crates/st-tray/src/main.rs",
     "crates/st-ui/src/app.rs",

@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use axum::Router;
 use futures_util::StreamExt;
-use st_beside::sound::{Heard, Sounds, serve, sounds};
+use st_beside::serve;
+use st_beside::sound::{Heard, Sounds, sounds};
 use st_server::{Ears, Eyes, Identity};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
 use tokio::task::JoinHandle;
@@ -32,7 +33,7 @@ impl Engine {
         let socket = UnixListener::bind(socket).unwrap();
         let sounds = sounds();
         let (to_all, gives) = (sounds.clone(), sounds.clone());
-        let serves = tokio::spawn(async move { match serve(socket, to_all).await {} });
+        let serves = tokio::spawn(async move { match serve(socket, "sound", to_all).await {} });
         let gives = tokio::spawn(async move {
             let mut slots = interval(Duration::from_micros(33_333));
             for slot in 0..=i64::MAX {

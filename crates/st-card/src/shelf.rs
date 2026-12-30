@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use card_compute::ash::vk;
 use card_compute::{Card, Error, Kit, Mapped};
-use st_picture::{Picture, Size};
+use st_picture::{Error as Unusable, Picture, Size};
 
 /// Memory for the pictures of the sources, of which each holds one.
 #[derive(Clone)]
@@ -94,6 +94,18 @@ impl Held {
 
     pub fn size(&self) -> Size {
         self.0.shelf.size
+    }
+
+    /// For the processor, which reads it as fast as any other memory.
+    pub fn picture(&self) -> Result<Picture<'_>, Unusable> {
+        let size = self.size();
+        // SAFETY: the kit is in the shelf, which is here, and the card only reads a room.
+        let bytes = self.0.room.as_ref().map_or(&[][..], |room| unsafe { room.memory.bytes() });
+        let bright = size.width() * size.height();
+        let coloured = if self.is_halved() { bright / 4 } else { bright / 2 };
+        let planes = [0..bright, bright..bright + coloured, bright + coloured..bright + 2 * coloured];
+        let [y, u, v] = planes.map(|plane| bytes.get(plane).unwrap_or_default());
+        Picture::new(size, y, u, v)
     }
 }
 

@@ -35,6 +35,7 @@ async fn main() -> anyhow::Result<()> {
         .log_internal_errors(false)
         .init();
     let args = Args::parse();
+    rig_memory::keep();
     let kept = args.keep_free_gb.checked_mul(1_000_000_000).context("no disk is so large")?;
     let writer = Writer::new(Folder::new(args.folder), kept, SIZE);
     let mut asked = [signal(SignalKind::terminate())?, signal(SignalKind::interrupt())?];

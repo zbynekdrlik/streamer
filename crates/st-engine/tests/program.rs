@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use st_api::{Ask, Inputs, OnAir, PictureInput, Signal, SourceId, StreamerApi};
 use st_beside::pages::{self, Page};
 use st_beside::reel::Message;
+use st_beside::sight::Seen;
 use st_beside::sound::Heard;
 use st_beside::{hear, say};
 use st_card::card_share::{ShareName, ShareReader};
@@ -103,6 +104,7 @@ impl Rig {
         command.arg("--out").arg(folder.join("out.sock"));
         command.arg("--pages").arg(folder.join("pages.sock"));
         command.arg("--sounds").arg(folder.join("sounds.sock"));
+        command.arg("--sights").arg(folder.join("sights.sock"));
         command.arg("--link").arg(folder.join("engine.sock")).arg("--keep").arg(folder);
         command.args(["--box", "test", "--strih", "strih-test", "--listen", &self.listen]);
         let restreamer = self.restreamer.local_addr().unwrap();
@@ -379,6 +381,18 @@ async fn a_page_goes_out_at_its_time() {
         panic!("it hung up");
     });
 
+    // And who sends it over the network.
+    let mut sights = rig.connected("sights.sock").await;
+    let light_seen = tokio::spawn(async move {
+        while let Some(Seen { slot, width, height, pixels }) = hear(&mut sights).await.unwrap() {
+            assert_eq!((width, height), (1920, 1080));
+            if pixels[0] == 200 {
+                return slot;
+            }
+        }
+        panic!("it hung up");
+    });
+
     // The begin of a slot, so that it is clear which one is the nearest.
     let slot = now() / 1_000_000 * 3 / 100 + 15;
     let at_ns = slot * 100_000_000 / 3;
@@ -387,8 +401,9 @@ async fn a_page_goes_out_at_its_time() {
     for message in [grey(Page::Pre, at_ns, 200), sound] {
         say(&mut drawn, &message).await.unwrap();
     }
-    // The picture of a slot is made 600 ms after it, and the page goes out 100 ms after its time.
-    let expected = slot - 15;
+    // The picture of a slot is made 600 ms after it, and the page goes out 100 ms after its time. Whoever takes it live is
+    // told of the slot in which it goes out.
+    let (expected, live) = (slot - 15, slot + 3);
 
     let (mut decoder, mut dark, mut bright) = (Decoder::new().unwrap(), None, None);
     let (mut listener, mut loud) = (listener(&config), None);
@@ -419,7 +434,8 @@ async fn a_page_goes_out_at_its_time() {
     );
     let late = loud.unwrap() - expected * 1600;
     assert!((-240..240).contains(&late), "the tone comes {late} samples after the picture");
-    assert_eq!(timeout(SOON, tone_heard).await.expect("no tone").unwrap(), expected);
+    assert_eq!(timeout(SOON, tone_heard).await.expect("no tone").unwrap(), live);
+    assert_eq!(timeout(SOON, light_seen).await.expect("it stays dark").unwrap(), live);
     let log = std::fs::read_to_string(log).unwrap();
     assert!(!log.contains("cannot be"), "{log}");
 }

@@ -6,6 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+sd-notify.workspace = true
 st-send.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 tracing.workspace = true

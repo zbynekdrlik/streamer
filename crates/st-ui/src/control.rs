@@ -209,9 +209,10 @@ pub fn fade(state: &State) -> Option<Fade> {
 }
 
 /// How well something goes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mood {
-    /// It is not wanted.
+    /// It is not wanted, or nobody knows.
+    #[default]
     Off,
     Good,
     Bad,

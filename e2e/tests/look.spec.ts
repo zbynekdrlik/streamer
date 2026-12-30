@@ -5,7 +5,15 @@ import { expect, test } from '../streamer.ts';
 /** Everything that is needed for a cut is on the screen, and nothing beside it. */
 async function fits(page: Page) {
   for (const name of [/^Strih$/, /^Prelínačka/, /^PRE/, /^PRO/, /^POST/]) {
-    await expect(page.getByRole('button', { name })).toBeInViewport({ ratio: 1 });
+    const key = page.getByRole('button', { name });
+    await expect(key).toBeInViewport({ ratio: 1 });
+    // The bar with the pages lies over the end of the screen on a phone.
+    const isFree = await key.evaluate((it) => {
+      const { left, right, top, bottom } = it.getBoundingClientRect();
+      const middle = (left + right) / 2;
+      return [top + 1, bottom - 1].every((y) => it.contains(document.elementFromPoint(middle, y)));
+    });
+    expect(isFree, `nothing lies over ${name}`).toBe(true);
   }
   const { wide, window } = await page.evaluate(() => ({ wide: document.documentElement.scrollWidth, window: innerWidth }));
   expect(wide).toBeLessThanOrEqual(window);

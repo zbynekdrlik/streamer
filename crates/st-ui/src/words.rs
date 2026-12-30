@@ -55,6 +55,84 @@ pub fn length(ms: u64) -> String {
     format!("{}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60)
 }
 
+/// How long something has lasted already, such as `4 s`, `12 min` and `1 h 5 min`.
+pub fn lasts(ms: u64) -> String {
+    let seconds = ms / 1000;
+    match (seconds / 3600, seconds / 60 % 60) {
+        (0, 0) => format!("{seconds} s"),
+        (0, minutes) => format!("{minutes} min"),
+        (hours, minutes) => format!("{hours} h {minutes} min"),
+    }
+}
+
+/// The word that belongs to a number: for one, for two to four, and for all others.
+pub fn plural(count: u64, [one, few, many]: [&'static str; 3]) -> &'static str {
+    match count {
+        1 => one,
+        2..=4 => few,
+        _ => many,
+    }
+}
+
+/// So many pictures were not there, such as `chýbali 3 obrazy`.
+pub fn missed(pictures: u64) -> String {
+    let verb = plural(pictures, ["chýbal", "chýbali", "chýbalo"]);
+    format!("{verb} {pictures} {}", plural(pictures, ["obraz", "obrazy", "obrazov"]))
+}
+
+/// How long so many samples of the sound last.
+pub fn sound(samples: u64) -> String {
+    match samples / 48 {
+        ms @ 0..1000 => format!("{ms} ms zvuku"),
+        ms @ 1000..60_000 => format!("{} zvuku", seconds(ms as u32)),
+        ms => format!("{} zvuku", lasts(ms)),
+    }
+}
+
+/// So many kbit in a second, such as `19,3 Mbit/s`.
+pub fn rate(kbit: u64) -> String {
+    format!("{} Mbit/s", tenths((kbit + 50) / 100))
+}
+
+/// So many bytes, such as `8,3 GB`.
+pub fn size(bytes: u64) -> String {
+    match bytes {
+        0..1_000_000_000 => format!("{} MB", bytes / 1_000_000),
+        1_000_000_000..100_000_000_000 => format!("{} GB", tenths(bytes / 100_000_000)),
+        _ => format!("{} GB", bytes / 1_000_000_000),
+    }
+}
+
+fn tenths(tenths: u64) -> String {
+    format!("{},{}", tenths / 10, tenths % 10)
+}
+
+/// A moment by the clock on the wall.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moment {
+    pub day: u32,
+    pub month: u32,
+    pub hours: u32,
+    pub minutes: u32,
+}
+
+/// Such as `8:52`, and with the day when that is not today: `29. 12. o 8:52`.
+pub fn moment(at: Moment, today: Moment) -> String {
+    let Moment { day, month, hours, minutes } = at;
+    let time = format!("{hours}:{minutes:02}");
+    if (day, month) == (today.day, today.month) { time } else { format!("{day}. {month}. o {time}") }
+}
+
+/// The preposition for a moment that has no day.
+pub fn on(moment: &str) -> String {
+    if moment.contains(' ') { moment.into() } else { format!("o {moment}") }
+}
+
+/// All that is counted since then.
+pub fn since_start(moment: &str) -> String {
+    format!("od štartu {}", on(moment))
+}
+
 pub fn ends_in(ms: u64) -> String {
     format!("skončí sa o {} s", ms.div_ceil(1000))
 }

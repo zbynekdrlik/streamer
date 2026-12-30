@@ -58,6 +58,11 @@ export class Streamer {
     await this.ask('PUT', `/sim/sources/${source}/signal`, { signal });
   }
 
+  /** What is not in the state: `outputs`, `computer`, or `disk/room`. */
+  async pretends(what: 'outputs' | 'computer' | 'disk/room', body: object): Promise<void> {
+    await this.ask('PUT', `/sim/${what}`, body);
+  }
+
   /** Whether restreamer takes the broadcast, or the disk the recording. */
   async works(what: 'restreamer' | 'disk', works: boolean): Promise<void> {
     await this.ask('PUT', `/sim/${what}`, { works });

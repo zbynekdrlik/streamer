@@ -6,7 +6,7 @@ use st_api::{Command, OnArgs, SourceId, Switch, TransitionKind};
 use wstack_look::page::Dialog;
 
 use super::film::{Films, Picture};
-use super::{Clock, Streamer, now_ms};
+use super::{Clock, Streamer, now_ms, steady_ms};
 use crate::control::{self as rules, Hand, Mood, Row, Shown, Side};
 use crate::words;
 
@@ -63,11 +63,6 @@ fn Sources() -> impl IntoView {
             {SourceId::ALL.map(one)}
         </div>
     }
-}
-
-/// The time since the page was opened, which goes on when somebody sets the clock.
-fn steady_ms() -> u64 {
-    window().performance().map_or(0.0, |it| it.now()) as u64
 }
 
 /// The two keys that change what goes out.

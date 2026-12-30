@@ -3,6 +3,7 @@
 mod control;
 mod film;
 mod sound;
+mod state;
 
 use std::time::Duration;
 
@@ -14,8 +15,10 @@ use web_sys::HtmlButtonElement;
 use wstack_look::page::{How, Message, Said};
 use wstack_state::page::{Page, Remote};
 
+use crate::state::Outage;
 use crate::{control as rules, words};
 use control::Control;
+use state::State;
 
 type Streamer = Remote<StreamerApi>;
 
@@ -26,6 +29,42 @@ const PAGE: Page<StreamerApi> = Page {
     words: words::notice,
 };
 
+/// The pages of the page. Which one is open stands in the address, so that it can be loaded anew and sent to somebody.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Screen {
+    Control,
+    State,
+}
+
+impl Screen {
+    /// With the end of its address, its name and its picture.
+    const ALL: [(Self, &str, &str, &str); 2] = [
+        (Self::Control, "#", "Ovládanie", "M4 5h6v14H4zM14 5h6v14h-6z"),
+        (Self::State, "#stav", "Stav", "M3 12h4l3-7 4 14 3-7h4"),
+    ];
+
+    /// The one in the address.
+    fn asked() -> Self {
+        let hash = window().location().hash().unwrap_or_default();
+        Self::ALL.into_iter().find(|it| it.1 == hash).map_or(Self::Control, |it| it.0)
+    }
+}
+
+/// Changes to another one.
+#[component]
+fn Screens(open: RwSignal<Screen>) -> impl IntoView {
+    let one = move |(screen, to, name, picture)| {
+        let is_open = move || (open.get() == screen).then_some("page");
+        view! {
+            <a href=to aria-current=is_open>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d=picture/></svg>
+                {name}
+            </a>
+        }
+    };
+    view! { <nav class="pages">{Screen::ALL.map(one)}</nav> }
+}
+
 #[component]
 pub fn App() -> impl IntoView {
     // Its name says that a person is there, and so it may touch PRO.
@@ -34,6 +73,14 @@ pub fn App() -> impl IntoView {
     let clock = Clock::start(remote);
     provide_context(clock);
     window_event_listener(leptos::ev::keydown, press_once);
+    let open = RwSignal::new(Screen::asked());
+    window_event_listener(leptos::ev::hashchange, move |_| open.set(Screen::asked()));
+    // It is seen here also while nobody looks at it.
+    let outage = RwSignal::new(Outage::default());
+    provide_context(outage);
+    Effect::new(move |_| {
+        remote.state.with(|state| state.as_deref().map(|state| outage.update(|outage| outage.sees(state))));
+    });
 
     let said = RwSignal::new(None);
     Effect::new(move |_| {
@@ -53,7 +100,7 @@ pub fn App() -> impl IntoView {
     view! {
         <div class="app" class:is-live=is_live class:away=remote.is_away>
             <header class="bar">
-                <b class="app-name">"streamer"</b>
+                <Screens open/>
                 <News/>
                 {move || on_air().map(|(words, mood)| view! {
                     <span class="on-air" data-mood=format!("{mood:?}")>{words}</span>
@@ -66,7 +113,12 @@ pub fn App() -> impl IntoView {
                 when=move || state.get().is_some()
                 fallback=move || view! { <p class="wait">{move || words::waiting(remote.is_off.get())}</p> }
             >
-                <Control/>
+                <Show when=move || open.get() == Screen::Control>
+                    <Control/>
+                </Show>
+            </Show>
+            <Show when=move || open.get() == Screen::State>
+                <State/>
             </Show>
         </div>
         <Message said/>
@@ -88,11 +140,15 @@ fn News() -> impl IntoView {
     let first = move || {
         let all = news.get()?;
         let Some(first) = all.first() else {
-            return Some(view! { <p class="all-well"><i class="dot"></i>"Všetko ide"</p> }.into_any());
+            return Some(
+                view! { <a class="all-well" href="#stav"><i class="dot"></i>"Všetko ide"</a> }.into_any(),
+            );
         };
         let more = (all.len() > 1).then(|| view! { <b>{format!("+{}", all.len() - 1)}</b> });
         let whole = all.join("\n");
-        Some(view! { <p class="alert" title=whole><i class="dot bad"></i><span>{first.clone()}</span>{more}</p> }.into_any())
+        Some(view! {
+            <a class="alert" href="#stav" title=whole><i class="dot bad"></i><span>{first.clone()}</span>{more}</a>
+        }.into_any())
     };
     view! { <div class="news" role="alert">{first}</div> }
 }
@@ -101,6 +157,11 @@ fn News() -> impl IntoView {
 /// after the page has begun, and whoever follows this hears of it.
 fn now_ms(remote: Streamer) -> u64 {
     (js_sys::Date::now() - remote.ahead.get()) as u64
+}
+
+/// The time since the page was opened, which goes on when somebody sets the clock.
+fn steady_ms() -> u64 {
+    window().performance().map_or(0.0, |it| it.now()) as u64
 }
 
 /// The time, by the clock of the server.

@@ -4947,6 +4947,7 @@ dependencies = [
  "gloo-timers",
  "js-sys",
  "leptos",
+ "serde",
  "serde_json",
  "st-api",
  "wasm-bindgen",

@@ -47,7 +47,7 @@ struct Here {
 struct Loads {
     /// It is with the thread while that asks. It is always the same one, so the card is opened once.
     computer: Option<rig_computer::Computer>,
-    asked: Option<oneshot::Receiver<(rig_computer::Computer, rig_computer::Now)>>,
+    asked: Option<oneshot::Receiver<Loaded>>,
     /// Nobody answers, and that is in the log.
     is_told: bool,
 }
@@ -101,36 +101,47 @@ impl Here {
 }
 
 impl Loads {
-    async fn now(&mut self, is_stale: bool) -> rig_computer::Now {
-        let computer = &mut self.computer;
-        let asked = self.asked.get_or_insert_with(|| {
-            let mut computer = computer.take().unwrap_or_default();
-            let (tell, asked) = oneshot::channel();
-            thread::spawn(move || {
-                if is_stale {
-                    computer.now();
-                    thread::sleep(BETWEEN);
+    async fn now(&mut self, mut is_stale: bool) -> rig_computer::Now {
+        loop {
+            // Whoever asked did not wait for the answer. It says how it was then, perhaps hours ago.
+            let is_late = self.asked.is_some();
+            let computer = &mut self.computer;
+            let asked =
+                self.asked.get_or_insert_with(|| ask_loads(computer.take().unwrap_or_default(), is_stale));
+            let Ok(answer) = timeout(PATIENCE, asked).await else {
+                if !std::mem::replace(&mut self.is_told, true) {
+                    warn!("nobody says how busy the computer is, the driver of the graphics card may hang");
                 }
-                let now = computer.now();
-                // Nobody waits for it when the program ends.
-                let _ = tell.send((computer, now));
-            });
-            asked
-        });
-        let Ok(answer) = timeout(PATIENCE, &mut *asked).await else {
-            if !std::mem::replace(&mut self.is_told, true) {
-                warn!("nobody says how busy the computer is, the driver of the graphics card may hang");
+                return rig_computer::Now::default();
+            };
+            self.asked = None;
+            if std::mem::take(&mut self.is_told) {
+                info!("it is known again how busy the computer is");
             }
-            return rig_computer::Now::default();
-        };
-        self.asked = None;
-        if std::mem::take(&mut self.is_told) {
-            info!("it is known again how busy the computer is");
+            let (computer, now) = answer.expect("the thread does not end without an answer");
+            self.computer = Some(computer);
+            if !is_late {
+                return now;
+            }
+            is_stale = true;
         }
-        let (computer, now) = answer.expect("the thread does not end without an answer");
-        self.computer = Some(computer);
-        now
     }
+}
+
+type Loaded = (rig_computer::Computer, rig_computer::Now);
+
+fn ask_loads(mut computer: rig_computer::Computer, is_stale: bool) -> oneshot::Receiver<Loaded> {
+    let (tell, asked) = oneshot::channel();
+    thread::spawn(move || {
+        if is_stale {
+            computer.now();
+            thread::sleep(BETWEEN);
+        }
+        let now = computer.now();
+        // Nobody waits for it when the program ends.
+        let _ = tell.send((computer, now));
+    });
+    asked
 }
 
 fn load(it: rig_computer::Load) -> Load {
@@ -295,6 +306,8 @@ mod tests {
         assert_eq!(load(first.card), Load { percent: Some(41), celsius: None });
         folder.cores(130, 170);
         assert_eq!(loads.now(false).await.processor.percent, Some(30));
+        let mut here = Here { loads: folder.loads(), ..Here::default() };
+        assert_eq!(here.now().await.card.percent, Some(41));
         // After a pause only what happens between two looks counts, and here that is nothing.
         folder.cores(930, 170);
         let asked = Instant::now();
@@ -325,8 +338,14 @@ mod tests {
             assert_eq!(loads.now(false).await, rig_computer::Now::default());
             assert!(loads.is_told && loads.computer.is_none());
         }
-        std::fs::write(&pipe, "cpu  1 0 0 1 0 0 0 0").unwrap();
+        let (hangs, answers) = (folder.0.path().join("hangs"), pipe);
+        std::fs::rename(&answers, &hangs).unwrap();
+        folder.cores(100, 100);
+        std::fs::write(&hangs, "cpu  1 0 0 1 0 0 0 0").unwrap();
+        // What it says now is how it was when it was asked, so it is asked again.
+        let asked = Instant::now();
         assert_eq!(loads.now(false).await.processor.celsius, Some(61));
+        assert!(asked.elapsed() >= BETWEEN);
         assert!(!loads.is_told && loads.computer.is_some());
     }
 }

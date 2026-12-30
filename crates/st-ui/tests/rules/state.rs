@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use st_api::{Computer, Inputs, Outputs, State};
 use st_ui::control::Mood::{self, Bad, Good, Off};
-use st_ui::state::{Fact, Outage, Sent, arrives, computer, departs, programs, unsure};
+use st_ui::state::{Fact, Health, Outage, Sent, arrives, computer, departs, old, programs};
 
 use crate::control::{NOW, state, with_signal};
 
@@ -116,13 +116,17 @@ fn a_picture_that_came_too_late_is_missing_too() {
     assert_eq!(more(json!({"lost": null, "dropped": 7, "surplus": 0})), "");
 }
 
+/// It is silence for whoever listens, also when all of it came in the end.
 #[test]
-fn sound_that_only_waits_is_not_lost() {
+fn sound_that_comes_too_late_is_not_called_well() {
     let sound = |lost: u64| {
         let there = inputs(json!({"sound": {"signal": "late", "lost": lost}}));
-        lines(&arrives(&state(json!({})), Some(&there), None))[1].3.to_owned()
+        let all = arrives(&state(json!({})), Some(&there), None);
+        let (mood, _, _, says, more) = lines(&all)[1];
+        (mood, says.to_owned(), more.to_owned())
     };
-    assert_eq!([sound(0), sound(1)], ["mešká", "vypadáva"]);
+    assert_eq!(sound(0), (Bad, "vypadáva".into(), "prichádza neskoro".into()));
+    assert_eq!(sound(48), (Bad, "vypadáva".into(), "chýbalo 1 ms zvuku".into()));
 }
 
 #[test]
@@ -130,10 +134,28 @@ fn without_a_connection_nobody_knows_how_it_goes() {
     let live = state(json!({"broadcast": {"on": true, "state": "live"}}));
     let before = departs(&live, &sent(json!({"ndi": null})), NOW, &at);
     assert_eq!([before[0].mood, before[2].mood], [Good, Bad]);
-    let after = unsure(before.clone());
-    assert_eq!(after.iter().map(|it| it.mood).collect::<Vec<_>>(), [Off; 4]);
+    let after = old(before.clone());
+    assert!(after.iter().all(|it| it.mood == Off && it.is_old));
+    assert!(!before.iter().any(|it| it.is_old));
     let words = |all: &[Fact]| all.iter().map(|it| it.says.clone()).collect::<Vec<_>>();
     assert_eq!(words(&after), words(&before));
+}
+
+#[test]
+fn what_is_over_in_a_moment_is_no_trouble() {
+    let mut health = Health::default();
+    let mut seen = |is_bad, now_ms| {
+        health = health.sees(is_bad, now_ms);
+        health
+    };
+    assert_eq!(seen(false, 0), Health::Well);
+    assert_eq!(seen(true, 1000), Health::Ill(1000));
+    assert_eq!(seen(true, 5999), Health::Ill(1000));
+    assert_eq!(seen(false, 6000), Health::Well);
+    assert_eq!(seen(true, 7000), Health::Ill(7000));
+    assert_eq!(seen(true, 12_000), Health::Bad);
+    assert_eq!(seen(true, 12_001), Health::Bad);
+    assert_eq!(seen(false, 12_002), Health::Well);
 }
 
 #[test]
@@ -288,7 +310,7 @@ fn what_does_not_go_out_is_seen_at_once() {
         let all = departs(&self::state(wanted), &well, NOW, &at);
         (lines(&all)[1].0, lines(&all)[1].3.to_owned(), lines(&all)[1].4.to_owned())
     };
-    assert_eq!(recording("failed"), (Bad, "nedá sa zapísať".into(), "zapnuté od @0".into()));
+    assert_eq!(recording("failed"), (Bad, "nedá sa zapísať".into(), "zapnutý od @0".into()));
     assert_eq!(recording("starting"), (Good, "začína sa".into(), "od @0".into()));
 
     let nothing = state(json!({}));
@@ -299,7 +321,7 @@ fn what_does_not_go_out_is_seen_at_once() {
 
     let ndi = |ndi: Value| departs(&nothing, &sent(json!({"ndi": ndi})), NOW, &at)[2].clone();
     let lost = ndi(json!({"signal": "lost", "error": "no nstack"}));
-    assert_eq!(lines(&[lost]), [(Bad, "NDI", "STREAM-SNV (stream)", "nejde", "no nstack")]);
+    assert_eq!(lines(&[lost]), [(Bad, "NDI", "STREAM-SNV (stream)", "nejde", "")]);
     assert_eq!(lines(&[ndi(Value::Null)]), [(Bad, "NDI", "", "neodpovedá", "")]);
     assert_eq!(ndi(json!({"receivers": 0})).more, "nikto si ho neberie");
 
@@ -326,7 +348,7 @@ fn the_computer_says_when_it_is_too_much() {
         self::state(json!({"recording": recording}))
     };
     let well = this(json!({"percent": 18, "celsius": 64}), json!({"percent": 89, "celsius": 89}));
-    let all = computer(&state(json!({"fitsHours": 26})), Some(&outputs(json!({}))), Some(&well));
+    let all = computer(Some(&state(json!({"fitsHours": 26}))), Some(&outputs(json!({}))), false, Some(&well));
     let right = [
         (Good, "Obraz je hotový za", "najviac môže 33 ms", "21 ms", ""),
         (Good, "Procesor", "", "18 %", "64 °C"),
@@ -336,22 +358,38 @@ fn the_computer_says_when_it_is_too_much() {
     assert_eq!(lines(&all), right);
 
     let much = this(json!({"percent": 90, "celsius": 40}), json!({"percent": 40, "celsius": 90}));
-    let slow = outputs(json!({"pictures": {"takesMs": 34}, "recording": {"freeBytes": null}}));
+    let slow = outputs(json!({"pictures": {"takesMs": 34}, "recording": {"freeBytes": 60_000_000_000_u64}}));
     let mut low = state(json!({"fitsHours": 3}));
     low.alerts = serde_json::from_value(json!([{"code": "disk_low", "text": "x"}])).unwrap();
-    let all = computer(&low, Some(&slow), Some(&much));
+    let all = computer(Some(&low), Some(&slow), false, Some(&much));
     assert_eq!(all.iter().map(|it| it.mood).collect::<Vec<_>>(), [Bad; 4]);
-    assert_eq!(lines(&all)[3], (Bad, "Disk na záznam", "", "ešte 3 hodiny", ""));
+    assert_eq!(lines(&all)[3], (Bad, "Disk na záznam", "60,0 GB voľných", "ešte 3 hodiny", ""));
     for (just, mood) in [(33, Good), (34, Bad)] {
         let takes = outputs(json!({"pictures": {"takesMs": just}}));
-        assert_eq!(computer(&low, Some(&takes), None)[0].mood, mood, "{just} ms");
+        assert_eq!(computer(Some(&low), Some(&takes), false, None)[0].mood, mood, "{just} ms");
     }
 
-    // What nobody knows is not there.
-    assert_eq!(computer(&state(json!({})), None, None), []);
+    // The engine does not answer.
     let hot = this(json!({"celsius": 91}), json!({}));
-    let all = computer(&state(json!({})), None, Some(&hot));
-    assert_eq!(lines(&all), [(Bad, "Procesor", "", "91 °C", "")]);
+    let unknown = |name, about| (Off, name, about, "nedá sa zistiť", "");
+    let takes = unknown("Obraz je hotový za", "najviac môže 33 ms");
+    let hours = |hours: Value| state(json!({"fitsHours": hours}));
+    let all = computer(Some(&hours(Value::Null)), None, false, Some(&hot));
+    let (processor, card) = ((Bad, "Procesor", "", "91 °C", ""), unknown("Grafická karta", ""));
+    assert_eq!(lines(&all), [takes, processor, card, unknown("Disk na záznam", "")]);
+    // Before the page has heard of it at all.
+    assert_eq!(lines(&computer(None, None, true, None)), [unknown("Procesor", ""), card]);
+    // The computer says itself how busy it is.
+    let all = computer(Some(&low), Some(&slow), true, Some(&much));
+    let sure: Vec<_> = all.iter().map(|it| (it.mood, it.is_old)).collect();
+    assert_eq!(sure, [(Off, true), (Bad, false), (Bad, false), (Off, true)]);
+
+    let away = outputs(json!({"recording": {"freeBytes": null}}));
+    let full = outputs(json!({"recording": {"freeBytes": 5_000_000_000_u64}}));
+    let disk = |outputs| lines(&computer(Some(&hours(json!(0))), outputs, false, None))[3].3.to_owned();
+    assert_eq!(disk(Some(&away)), "chýba");
+    assert_eq!([disk(Some(&full)), disk(None)], ["menej než hodina"; 2]);
+    assert_eq!(computer(Some(&hours(json!(0))), Some(&away), false, None)[3].mood, Bad);
 }
 
 #[test]

@@ -1,105 +1,141 @@
 //! What comes and what goes out, and how the computer and its programs are.
 
-use futures_util::FutureExt;
-use futures_util::future::{abortable, join3};
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use st_api::{Computer, Inputs};
+use serde::de::DeserializeOwned;
+use st_api::{Computer, Inputs, Outputs};
 use wstack_state::page::get;
 
-use super::{Clock, Ill, Streamer, steady_ms};
+use super::{Clock, Streamer, steady_ms};
 use crate::control::Mood;
-use crate::state::{self as rules, Fact, Outage, Sent};
+use crate::state::{self as rules, Fact, Health, Outage, Sent};
 use crate::words::{self, Moment};
 
-/// So often it is asked for, as long as somebody looks at it.
+/// So often it is asked for, as long as somebody looks at the page.
 const AGAIN_MS: u32 = 1000;
+/// An answer comes in every second, or in every third one while something hangs. An older one is from before the device
+/// slept.
+const OLD_MS: f64 = 5000.0;
 
-/// What is not in the state of streamer.
-#[derive(Clone, Copy)]
-struct Asked {
-    /// Nothing can be said before the first answers.
-    is_known: RwSignal<bool>,
-    inputs: RwSignal<Option<Inputs>>,
-    sent: RwSignal<Sent>,
-    computer: RwSignal<Option<Computer>>,
+/// The last answer, which can be that there was none. It holds nothing until one has come.
+struct Answer<T: 'static>(RwSignal<Option<(f64, Option<T>)>>);
+
+impl<T> Clone for Answer<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
 }
 
-impl Asked {
-    /// It asks again and again as long as whoever made it is there.
-    fn start() -> Self {
-        let asked = Self {
-            is_known: RwSignal::new(false),
-            inputs: RwSignal::new(None),
-            sent: RwSignal::default(),
-            computer: RwSignal::new(None),
-        };
-        let (follow, end) = abortable(asked.follow());
-        spawn_local(follow.map(|_aborted| ()));
-        let pauses = move |_| asked.sent.update_untracked(Sent::pauses);
-        let pauses = window_event_listener_untyped("visibilitychange", pauses);
-        on_cleanup(move || {
-            end.abort();
-            pauses.remove();
+impl<T> Copy for Answer<T> {}
+
+impl<T: DeserializeOwned + Send + Sync + 'static> Answer<T> {
+    /// `hears` is told of each.
+    fn follow(path: &'static str, hears: impl Fn(Option<&T>) + 'static) -> Self {
+        let answer = Self(RwSignal::new(None));
+        spawn_local(async move {
+            loop {
+                if !document().hidden() {
+                    let it = get(path).await;
+                    hears(it.as_ref());
+                    // The clock on the wall goes on while the device sleeps.
+                    answer.0.set(Some((js_sys::Date::now(), it)));
+                }
+                TimeoutFuture::new(AGAIN_MS).await;
+            }
         });
-        asked
+        answer
     }
 
-    async fn follow(self) {
-        loop {
-            if !document().hidden() {
-                let all = join3(get("/api/v1/inputs"), get("/api/v1/outputs"), get("/api/v1/computer"));
-                let (inputs, outputs, computer) = all.await;
-                self.inputs.set(inputs);
-                self.sent.update(|sent| sent.hears(outputs, steady_ms()));
-                self.computer.set(computer);
-                self.is_known.set(true);
+    fn is_known(self) -> bool {
+        self.0.with(Option::is_some)
+    }
+
+    fn with<U>(self, f: impl FnOnce(Option<&T>) -> U) -> U {
+        self.0.with(|it| f(it.as_ref().and_then(|(_, it)| it.as_ref())))
+    }
+
+    /// Whoever follows this hears of it when it gets old.
+    fn is_old(self, clock: Clock) -> bool {
+        clock.ms();
+        self.0.with(|it| it.as_ref().is_some_and(|(at, _)| js_sys::Date::now() - at > OLD_MS))
+    }
+}
+
+/// All that is said under Stav. It is known also while somebody looks at another page.
+#[derive(Clone, Copy)]
+pub struct Facts {
+    arrives: Memo<Vec<Fact>>,
+    departs: Memo<Vec<Fact>>,
+    computer: Memo<Vec<Fact>>,
+    programs: Memo<Vec<Fact>>,
+    /// Since when the engine counts.
+    since: Signal<String>,
+    pub health: RwSignal<Health>,
+}
+
+impl Facts {
+    pub fn follow(remote: Streamer, clock: Clock, outage: RwSignal<Outage>) -> Self {
+        let sent = RwSignal::new(Sent::default());
+        let pauses = move |_| sent.update_untracked(Sent::pauses);
+        window_event_listener_untyped("visibilitychange", pauses);
+        let hears = move |outputs: Option<&Outputs>| {
+            sent.update(|sent| sent.hears(outputs.cloned(), steady_ms()));
+        };
+        let inputs = Answer::<Inputs>::follow("/api/v1/inputs", |_| ());
+        let outputs = Answer::<Outputs>::follow("/api/v1/outputs", hears);
+        let of_computer = Answer::<Computer>::follow("/api/v1/computer", |_| ());
+
+        let at = move |ms| words::moment(moment(ms), moment(clock.ms()));
+        let may_be_old = move |facts, is_old| if is_old { rules::old(facts) } else { facts };
+        let arrives = Memo::new(move |_| {
+            let missing_ms = outage.get().lasts_ms(clock.ms());
+            let of = |state: &_| inputs.with(|inputs| rules::arrives(state, inputs, missing_ms));
+            let facts = remote.state.with(|state| state.as_deref().filter(|_| inputs.is_known()).map(of));
+            may_be_old(facts.unwrap_or_default(), remote.is_away.get() || inputs.is_old(clock))
+        });
+        let departs = Memo::new(move |_| {
+            let of = |state: &_| sent.with(|sent| rules::departs(state, sent, clock.ms(), &at));
+            let facts = remote.state.with(|state| state.as_deref().filter(|_| outputs.is_known()).map(of));
+            may_be_old(facts.unwrap_or_default(), remote.is_away.get() || outputs.is_old(clock))
+        });
+        let computer = Memo::new(move |_| {
+            if !of_computer.is_known() {
+                return Vec::new();
             }
-            TimeoutFuture::new(AGAIN_MS).await;
-        }
+            let is_old = remote.is_away.get() || outputs.is_old(clock);
+            let of = |state: Option<&_>| {
+                outputs.with(|sent| of_computer.with(|it| rules::computer(state, sent, is_old, it)))
+            };
+            may_be_old(remote.state.with(|state| of(state.as_deref())), of_computer.is_old(clock))
+        });
+        let programs = Memo::new(move |_| {
+            let facts = of_computer.is_known().then(|| of_computer.with(|it| rules::programs(it, &at)));
+            may_be_old(facts.unwrap_or_default(), of_computer.is_old(clock))
+        });
+        let since = Signal::derive(move || {
+            let since = inputs.with(|it| it.map(|it| it.since_ms));
+            since.map(|since| words::since_start(&at(since))).unwrap_or_default()
+        });
+
+        let health = RwSignal::new(Health::default());
+        let is_bad = |facts: Memo<Vec<Fact>>| facts.with(|all| all.iter().any(|it| it.mood == Mood::Bad));
+        Effect::new(move |_| {
+            clock.ms();
+            let is_bad = [arrives, departs, computer, programs].into_iter().any(is_bad);
+            let new = health.get_untracked().sees(is_bad, steady_ms());
+            if new != health.get_untracked() {
+                health.set(new);
+            }
+        });
+        Self { arrives, departs, computer, programs, since, health }
     }
 }
 
 #[component]
 pub fn State() -> impl IntoView {
     let remote = expect_context::<Streamer>();
-    let clock = expect_context::<Clock>();
-    let outage = expect_context::<RwSignal<Outage>>();
-    let asked = Asked::start();
-    let at = move |ms| words::moment(moment(ms), moment(clock.ms()));
-    // The programs are said also while the one that has the state does not run.
-    let of_state = move |facts: &dyn Fn(&st_api::State) -> Vec<Fact>| {
-        let is_known = asked.is_known.get();
-        let facts = remote.state.with(|state| state.as_deref().filter(|_| is_known).map(facts));
-        let facts = facts.unwrap_or_default();
-        if remote.is_away.get() { rules::unsure(facts) } else { facts }
-    };
-    let arrives = Memo::new(move |_| {
-        let missing_ms = outage.get().lasts_ms(clock.ms());
-        asked.inputs.with(|inputs| of_state(&|state| rules::arrives(state, inputs.as_ref(), missing_ms)))
-    });
-    let departs = Memo::new(move |_| {
-        asked.sent.with(|sent| of_state(&|state| rules::departs(state, sent, clock.ms(), &at)))
-    });
-    let computer = Memo::new(move |_| {
-        let of = |state: &_| {
-            asked.sent.with(|sent| asked.computer.with(|it| rules::computer(state, sent.now(), it.as_ref())))
-        };
-        of_state(&of)
-    });
-    let programs = Memo::new(move |_| {
-        let programs = || asked.computer.with(|it| rules::programs(it.as_ref(), &at));
-        asked.is_known.get().then(programs).unwrap_or_default()
-    });
-    let ill = expect_context::<Ill>().0;
-    let is_bad = |facts: Memo<Vec<Fact>>| facts.with(|all| all.iter().any(|it| it.mood == Mood::Bad));
-    Effect::new(move |_| ill.set([arrives, departs, computer, programs].into_iter().any(is_bad)));
-    on_cleanup(move || ill.set(false));
-    let since = Signal::derive(move || {
-        let since = asked.inputs.with(|it| it.as_ref().map(|it| it.since_ms));
-        since.map(|since| words::since_start(&at(since))).unwrap_or_default()
-    });
+    let Facts { arrives, departs, computer, programs, since, .. } = expect_context();
     let box_name = remote.show(|state| state.box_name.clone());
     let box_name = Signal::derive(move || box_name.get().unwrap_or_default());
     let version = move || remote.server.get().map(|it| format!("verzia {}", it.version)).unwrap_or_default();
@@ -108,7 +144,7 @@ pub fn State() -> impl IntoView {
             <Group name="Prichádza" about=since facts=arrives/>
             <Group name="Odchádza" facts=departs/>
             <Group name="Počítač" about=box_name facts=computer/>
-            <Group name="Programy" about=Signal::derive(version) facts=programs own=true/>
+            <Group name="Programy" about=Signal::derive(version) facts=programs/>
         </main>
     }
 }
@@ -125,9 +161,6 @@ fn Group(
     name: &'static str,
     #[prop(optional)] about: Signal<String>,
     facts: Memo<Vec<Fact>>,
-    /// It is known also without the state of streamer.
-    #[prop(optional)]
-    own: bool,
 ) -> impl IntoView {
     let names = Memo::new(move |_| facts.with(|all| all.iter().map(|it| it.name).collect::<Vec<_>>()));
     let line = move |name: &'static str| {
@@ -136,7 +169,7 @@ fn Group(
         let is_bad = move || fact.with(|it| it.mood == Mood::Bad);
         let marks = move || if is_bad() { "Pozor" } else { "" };
         view! {
-            <li class="fact" class:bad=is_bad>
+            <li class="fact" class:bad=is_bad class:old=move || fact.with(|it| it.is_old)>
                 <i class=move || fact.with(|it| it.mood.class()) role="img" aria-label=marks></i>
                 <b>{name}<small>{move || fact.get().about}</small></b>
                 <span>{move || fact.get().says}<small>{move || fact.get().more}</small></span>
@@ -144,7 +177,7 @@ fn Group(
         }
     };
     view! {
-        <section class="group" class:own=own aria-label=name hidden=move || names.with(Vec::is_empty)>
+        <section class="group" aria-label=name hidden=move || names.with(Vec::is_empty)>
             <h2>{name}<small>{about}</small></h2>
             <ul><For each=move || names.get() key=|name| *name children=line/></ul>
         </section>

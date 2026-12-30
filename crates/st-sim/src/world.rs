@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::mem::take;
 
 use jiff::Timestamp;
@@ -38,7 +39,12 @@ pub enum Pretended {
 #[derive(Clone, Debug)]
 pub struct World {
     /// What streamer has not heard yet.
-    signals: Vec<(SourceId, Signal)>,
+    /// As a test has them.
+    signals: BTreeMap<SourceId, Signal>,
+    /// PRE and POST without an address.
+    absent: Vec<SourceId>,
+    /// Those of which something is to be told.
+    news: Vec<SourceId>,
     arrivals: Arrivals,
     departures: Departures,
     computer: Computer,
@@ -71,6 +77,8 @@ impl World {
     pub fn new(box_name: &str, zone: TimeZone, now: Now) -> Self {
         Self {
             signals: SourceId::ALL.map(|source| (source, Signal::Ok)).into(),
+            absent: vec![],
+            news: SourceId::ALL.into(),
             arrivals: Arrivals::new(box_name, now),
             departures: Departures::new(box_name, now),
             computer: well(now.wall_ms),
@@ -89,7 +97,8 @@ impl World {
                 if source == SourceId::Pro {
                     self.arrivals.picture = signal;
                 }
-                self.signals.push((source, signal));
+                self.signals.insert(source, signal);
+                self.news.push(source);
             }
             Pretended::Missing(missing) => self.arrivals.miss(missing),
             Pretended::Restreamer(is_up) => self.is_restreamer_up = is_up,
@@ -100,11 +109,27 @@ impl World {
         }
     }
 
+    /// Whether PRE and POST have an address. One without is black.
+    pub fn pages(&mut self, are: [bool; 2]) {
+        for (source, is_there) in [SourceId::Pre, SourceId::Post].into_iter().zip(are) {
+            if self.absent.contains(&source) != is_there {
+                continue;
+            }
+            self.absent.retain(|it| *it != source);
+            self.absent.extend((!is_there).then_some(source));
+            self.news.push(source);
+        }
+    }
+
     /// Does what is wanted now, and gives what streamer hears of it. To be asked again and again.
     pub fn follow(&mut self, wanted: &Wanted, now: Now) -> Vec<News> {
         self.arrivals.follow(now);
-        let signals = take(&mut self.signals).into_iter();
-        let mut news: Vec<_> = signals.map(|(source, signal)| News::Signal(source, signal)).collect();
+        let signal = |source| match self.absent.contains(&source) {
+            true => Signal::Off,
+            false => self.signals[&source],
+        };
+        let mut news: Vec<_> =
+            take(&mut self.news).into_iter().map(|source| News::Signal(source, signal(source))).collect();
         news.extend(self.broadcast(wanted, now.run_ms));
         news.extend(self.record(wanted, now.wall_ms).into_iter().flatten());
         let is_heard = std::mem::replace(&mut self.room.1, true);

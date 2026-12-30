@@ -97,6 +97,7 @@ async fn own(
         }
         let now = clock.now();
         desk.step(now);
+        world.pages(wants(&desk).addresses.map(|address| !address.is_empty()));
         for news in world.follow(&desk.wanted(), now) {
             desk.hear(news, now);
         }

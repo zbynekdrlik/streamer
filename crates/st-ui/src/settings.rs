@@ -88,8 +88,8 @@ fn number(value: u32, per: u32) -> String {
 /// People leave out how it begins, and Stav does not say it either.
 fn address(typed: &str) -> Result<String, String> {
     // Whoever wrote it with a mistake did not leave it out.
-    let begins = typed.contains("://")
-        || ["http", "https"].contains(&typed.split([':', '/']).next().unwrap_or_default());
+    let first = typed.split([':', '/']).next().unwrap_or_default().to_lowercase();
+    let begins = typed.contains("://") || ["http", "https"].contains(&&first[..]);
     let whole = if typed.is_empty() || begins { typed.into() } else { format!("http://{typed}") };
     match whole.is_empty() || Settings::is_address(&whole) {
         true => Ok(whole),

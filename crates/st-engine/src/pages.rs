@@ -48,7 +48,8 @@ struct Looks<P> {
     /// It stays until the next one, whatever happens to `streamer-pages`.
     shown: Option<P>,
     works: bool,
-    /// It has an address. What still comes from one that had one is not wanted.
+    /// It has an address. While it has none its pictures are only kept: `streamer-pages` tells one that stands still once,
+    /// so it would not come again with the address.
     is_there: bool,
     /// The last picture could not be kept.
     is_refused: bool,
@@ -99,12 +100,7 @@ impl<P: Clone> Pages<P> {
     /// Whether PRE and POST have an address. One that has none is black.
     pub fn are(&self, there: [bool; 2]) {
         for (page, is_there) in [&self.0.pre, &self.0.post].into_iter().zip(there) {
-            let looks = &mut *page.looks();
-            looks.is_there = is_there;
-            if !is_there {
-                looks.waiting.clear();
-                looks.shown = None;
-            }
+            page.looks().is_there = is_there;
         }
     }
 
@@ -118,7 +114,7 @@ impl<P: Clone> Pages<P> {
         while let Some((_, picture)) = looks.waiting.pop_front_if(is_due) {
             looks.shown = Some(picture);
         }
-        looks.shown.clone()
+        looks.shown.clone().filter(|_| looks.is_there)
     }
 
     pub fn sound(&self, page: Page, slot: Slot) -> [Frame; PICTURE] {
@@ -134,6 +130,7 @@ impl<P: Clone> Pages<P> {
     pub fn signal(&self, page: Page) -> Signal {
         let looks = self.of(page).looks();
         match (&looks.shown, looks.works) {
+            _ if !looks.is_there => Signal::Off,
             (None, _) => Signal::Off,
             (Some(_), true) => Signal::Ok,
             (Some(_), false) => Signal::Lost,
@@ -156,9 +153,6 @@ impl<P: Clone> Pages<P> {
 impl<P> Kept<P> {
     fn draw<E: Display>(&self, at_ns: i64, picture: Result<P, E>) {
         let (at, looks) = (place(at_ns), &mut *self.looks());
-        if !looks.is_there {
-            return;
-        }
         let was_refused = std::mem::replace(&mut looks.is_refused, picture.is_err());
         match picture {
             Ok(picture) => {
@@ -287,16 +281,14 @@ mod tests {
             |n| [Page::Pre, Page::Post].map(|page| (shown(&pages, page, n..n + 1)[0], pages.signal(page)));
         draws(0, 1);
         assert_eq!(both(0), [(Some(1), Signal::Ok); 2]);
-        // One waits for its time, and one comes that was on its way.
-        draws(2, 2);
         pages.are([false, true]);
-        draws(3, 3);
         assert_eq!(both(1), [(None, Signal::Off), (Some(1), Signal::Ok)]);
-        assert_eq!(both(3), [(None, Signal::Off), (Some(3), Signal::Ok)]);
+        // One comes that was on its way.
+        draws(2, 2);
+        assert_eq!(both(2), [(None, Signal::Off), (Some(2), Signal::Ok)]);
+        // With its address again it stands still, so nothing new comes.
         pages.are([true, true]);
-        assert_eq!(both(4), [(None, Signal::Off), (Some(3), Signal::Ok)]);
-        draws(5, 4);
-        assert_eq!(both(5), [(Some(4), Signal::Ok); 2]);
+        assert_eq!(both(3), [(Some(2), Signal::Ok); 2]);
     }
 
     #[test]

@@ -45,7 +45,7 @@ The exact description is made from the code and served by streamer itself: a pag
 - `atMs` is when the state last changed, not the time of the answer: after an hour without a change it is an hour old. A client that reckons with the clock of this computer takes `Date` from the answer's head.
 - `rev` grows by one with each change and begins at 0 when streamer starts anew. A client that connects takes the state it gets, whatever its number.
 - `program` goes out, `preview` goes out next. They are never the same. During a fade `program` is the new source from the first picture on, and `transition.from` the one that fades away.
-- `signal` is `ok`, `late` (pictures come, but too late for their place), `lost` (they stopped), or `off` (none since the start). With `late` and `lost` the last picture stays.
+- `signal` is `ok`, `late` (pictures come, but too late for their place), `lost` (they stopped), or `off` (none since the start, or a page without an address). With `late` and `lost` the last picture stays.
 - **`broadcast`: `on` is what was asked for, `state` what is.** `on: false` is a wanted end, and `by` says who wanted it; it is missing when streamer [ended a test](#pro-is-for-people) by its own rule, and before anybody has asked for anything. `on: true` with a `state` other than `live` is no end: `connecting` was not live yet, `retrying` is an outage, and streamer connects again by itself. `to` is the address and the port of the restreamer that gets every broadcast, never its key. With `127.0.0.1` it is the one on this computer.
 - `recording.state` is `off`, `starting` (nothing is in the file yet), `writing`, with the name of the `file`, or `failed` (streamer tries again by itself). `by` is missing when streamer began or ended it by its own rule. `sinceMs` says since when it is on, `endsAtMs` when it ends by itself. `fitsHours` is how many whole hours the disk still takes, also while nothing is recorded; it is missing while nobody knows it. `finished` is the whole path of the last file that is complete, on the disk of this computer. It comes a moment after the end of the recording, stays until the next file is complete, and is missing after a new start of streamer.
 - `settings` are those that hold now, see [Settings](#settings). `fadeMs` beside them is the same number, for older clients.
@@ -203,7 +203,7 @@ curl -X POST http://<streamer>/api/v1/take -H 'x-client: companion' -H 'content-
 | Setting | Values | What it is |
 |---|---|---|
 | `fadeMs` | 0 to 10,000 | how long a fade takes when the command does not say it. One that runs stays as it is |
-| `pre`, `post` | an address with `http://` or `https://`, or empty | the web page that is PRE or POST. Another address closes the page that was there: its last picture stays, without sound, until the new one is drawn. An empty one is no page: the picture is black, and `signal` is `off` |
+| `pre`, `post` | an address with `http://` or `https://`, or empty | the web page that is PRE or POST. Another address closes the page that was there: its last picture stays, without sound, until the new one is drawn, also with an empty address between them. An empty one is no page: the picture is black, and `signal` is `off` |
 | `tailMs` | 0 to 600,000 | how long the [recording](#recording) goes on after POST came on the air or the broadcast ended. An end that is known already does not move |
 | `keepFreeGb` | 1 to 10,000 | so many GB of the disk stay free of recordings |
 | `soundMs` | 55 to 9000 | how long after it was heard the sound of the strih goes out. More makes it later against the picture |
@@ -291,7 +291,7 @@ People are `companion` and `page`; `--people` says others. `--box` is the name o
 
 | `PUT` | Body | What happens |
 |---|---|---|
-| `/sim/sources/{id}/signal` | `{"signal": "ok"}`, `late`, `lost`, `off` | a picture comes, too late, or not at all; with `pro` its counts go that way too |
+| `/sim/sources/{id}/signal` | `{"signal": "ok"}`, `late`, `lost`, `off` | a picture comes, too late, or not at all; with `pro` its counts go that way too. PRE and POST without an address are `off` whatever is said here |
 | `/sim/inputs` | `{"picture": {"lost": 3}, "sound": {"lost": 480, "signal": "lost"}}`, or a part of it | so many of the next pictures and samples are lost, less than half a second of them, and the sound comes (`ok`) or not. An outage of the picture is the `signal` above, one of the sound the `signal` here |
 | `/sim/outputs` | `{"pictures": {"late": 2, "leftOut": 1}, "ndi": {"name": "STREAM-SIM (stream)", "signal": "lost", "receivers": 0, "error": "no nstack"}}`, or a part of it | so many of the next pictures are made late or not at all, and NDI is like this from now on; `null` is a program that says nothing |
 | `/sim/computer` | the whole answer of `/api/v1/computer` | the computer is like this from now on |

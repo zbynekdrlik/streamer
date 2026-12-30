@@ -96,6 +96,25 @@ fn all_pictures_are_there_until_one_is_lost() {
     assert_eq!(bench.pretend(Pretended::Signal(SourceId::Pro, Signal::Ok)).state().rev, rev + 1);
 }
 
+/// As with the real one: it says so by itself, and with its address it is again as a test has it.
+#[test]
+fn a_page_without_an_address_gives_no_picture() {
+    let mut bench = Bench::new();
+    let signals = |bench: &mut Bench, are| {
+        bench.world.pages(are);
+        let state = bench.wait(0).state();
+        [SourceId::Pre, SourceId::Post].map(|id| state.sources.iter().find(|s| s.id == id).unwrap().signal)
+    };
+    assert_eq!(signals(&mut bench, [true, true]), [Signal::Ok; 2]);
+    assert_eq!(signals(&mut bench, [true, false]), [Signal::Ok, Signal::Off]);
+    bench.pretend(Pretended::Signal(SourceId::Post, Signal::Lost));
+    assert_eq!(signals(&mut bench, [false, false]), [Signal::Off; 2]);
+    assert_eq!(signals(&mut bench, [true, true]), [Signal::Ok, Signal::Lost]);
+    let rev = bench.state().rev;
+    signals(&mut bench, [true, true]);
+    assert_eq!(bench.state().rev, rev);
+}
+
 #[test]
 fn a_broadcast_is_live_a_moment_later() {
     let mut bench = Bench::new();

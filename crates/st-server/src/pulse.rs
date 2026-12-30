@@ -368,8 +368,8 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(loads.now(false).await, rig_computer::Now::default());
             assert!(loads.computer.is_none());
+            assert_eq!(told("nobody says how busy the computer is"), 1);
         }
-        assert_eq!(told("nobody says how busy the computer is"), 1);
         let (hangs, answers) = (folder.0.path().join("hangs"), pipe);
         std::fs::rename(&answers, &hangs).unwrap();
         folder.cores(100, 100);

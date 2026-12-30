@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 use std::{fs, io};
 
 use serde::de::DeserializeOwned;
@@ -224,45 +224,34 @@ fn a_new_start_goes_on_with_what_was_wanted() {
 /// What was on the air at the last service, PRO too, does not come back days later by itself.
 #[tokio::test]
 async fn a_start_long_after_the_end_begins_anew() {
-    const MINUTE: u64 = 60_000;
-    const HOUR: u64 = 60 * MINUTE;
+    const HOUR: u64 = 3_600_000;
+    const ENDED: u64 = 1_798_646_400_000;
     let (_folder, path) = folder();
-    let wall = |wall_ms| Now { wall_ms, run_ms: 0 };
-    let start = |now| open_at(usual(), Some(path.clone()), now).unwrap();
+    let start = |wall_ms| open_at(usual(), Some(path.clone()), Now { wall_ms, run_ms: 0 }).unwrap();
     let is_on = |desk: &Desk| {
         let state = desk.state();
         assert!(!has(state, AlertCode::Forgotten));
         (state.program, state.preview, state.broadcast.on, state.recording.on)
     };
     let service = (SourceId::Pro, SourceId::Pre, true, true);
-    let mut desk = start(wall(20 * HOUR));
+    let mut desk = start(ENDED);
     assert_eq!(save(&mut desk, 1000, 400).await, Changed::Done);
-    ask(&mut desk, program("pro"), DECK, wall(20 * HOUR));
-    ask(&mut desk, broadcast(true), DECK, wall(20 * HOUR));
-    // Nobody does anything for four hours.
-    desk.step(Now { wall_ms: 20 * HOUR, run_ms: 5_000 });
-    desk.step(Now { wall_ms: 24 * HOUR + MINUTE - 1, run_ms: 4 * HOUR });
+    ask(&mut desk, program("pro"), DECK, at(10));
+    ask(&mut desk, broadcast(true), DECK, at(20));
+    desk.step(at(30));
     assert_eq!(is_on(&desk), service);
     drop(desk);
+    let kept = fs::File::open(path.join("wanted.json")).unwrap();
+    kept.set_modified(UNIX_EPOCH + Duration::from_millis(ENDED)).unwrap();
 
-    assert_eq!(is_on(&start(wall(25 * HOUR))), service, "a repair in the middle of a service");
-    assert_eq!(is_on(&start(wall(HOUR))), service, "somebody has put the clock back");
-    let desk = start(wall(25 * HOUR + 1));
-    assert_eq!(is_on(&desk), (SourceId::Pre, SourceId::Post, false, false));
-    assert_eq!(desk.settings().fade_ms, 400, "those hold for good");
-}
-
-/// 0.15.1 did not say when it ran.
-#[test]
-fn a_file_that_does_not_say_when_is_an_old_one() {
-    let (_folder, path) = folder();
-    fs::create_dir_all(&path).unwrap();
-    let kept = json!({"program": "pro", "preview": "test", "broadcast": {"on": true, "run": 3}});
-    fs::write(path.join("wanted.json"), kept.to_string()).unwrap();
-    let now = Now { wall_ms: 1_798_646_400_000, run_ms: 0 };
-    let desk = open_at(usual(), Some(path), now).unwrap();
-    assert_eq!((desk.state().program, desk.state().broadcast.on), (SourceId::Pre, false));
-    assert!(!has(desk.state(), AlertCode::Forgotten));
+    assert_eq!(is_on(&start(ENDED + HOUR)), service, "a repair in the middle of a service");
+    assert_eq!(is_on(&start(ENDED - HOUR)), service, "somebody has put the clock back");
+    for _ in 0..2 {
+        // It ends before its first picture.
+        let desk = start(ENDED + HOUR + 1);
+        assert_eq!(is_on(&desk), (SourceId::Pre, SourceId::Post, false, false));
+        assert_eq!(desk.settings().fade_ms, 400, "those hold for good");
+    }
 }
 
 #[tokio::test]

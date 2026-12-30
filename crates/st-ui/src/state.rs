@@ -22,6 +22,8 @@ pub struct Fact {
     pub more: String,
     /// It was so. Nobody knows whether it still is.
     pub is_old: bool,
+    /// It is bad, and the bar does not have to say it: there is an alert for it, or it is over.
+    pub is_told: bool,
 }
 
 impl Fact {
@@ -36,6 +38,19 @@ impl Fact {
     fn more(self, more: impl Into<String>) -> Self {
         Self { more: more.into(), ..self }
     }
+
+    fn told(self, is_told: bool) -> Self {
+        Self { is_told, ..self }
+    }
+
+    /// Something is wrong of which the bar says nothing yet.
+    pub fn is_news(&self) -> bool {
+        self.mood == Mood::Bad && !self.is_told
+    }
+}
+
+fn has_alert(state: &State, code: AlertCode, source: Option<SourceId>) -> bool {
+    state.alerts.iter().any(|alert| alert.code == code && alert.source == source)
 }
 
 /// They are from before the connection was lost or the device slept.
@@ -43,10 +58,12 @@ pub fn old(facts: Vec<Fact>) -> Vec<Fact> {
     facts.into_iter().map(|fact| Fact { mood: Mood::Off, is_old: true, ..fact }).collect()
 }
 
-/// Whether something is wrong, seen from page to page.
+/// Whether something is wrong for which there is no alert.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Health {
+    /// Something does not answer, so nobody may call it well.
     #[default]
+    Unknown,
     Well,
     /// Since then, by a clock that never goes back, in ms. At the beginning of a broadcast it is so for a moment too.
     Ill(u64),
@@ -58,12 +75,16 @@ pub enum Health {
 const LASTS_MS: u64 = 5000;
 
 impl Health {
-    pub fn sees(self, is_bad: bool, now_ms: u64) -> Self {
-        match self {
-            _ if !is_bad => Self::Well,
-            Self::Well => Self::Ill(now_ms),
-            Self::Ill(since) if now_ms.saturating_sub(since) < LASTS_MS => self,
-            Self::Ill(_) | Self::Bad => Self::Bad,
+    /// `is_bad` is none while something does not answer and the rest is well.
+    pub fn sees(self, is_bad: Option<bool>, now_ms: u64) -> Self {
+        match (self, is_bad) {
+            (_, Some(false)) => Self::Well,
+            // What was wrong did not go away by that.
+            (Self::Ill(_) | Self::Bad, None) => self,
+            (Self::Well | Self::Unknown, None) => Self::Unknown,
+            (Self::Well | Self::Unknown, Some(true)) => Self::Ill(now_ms),
+            (Self::Ill(since), Some(true)) if now_ms.saturating_sub(since) < LASTS_MS => self,
+            (Self::Ill(_) | Self::Bad, Some(true)) => Self::Bad,
         }
     }
 }
@@ -144,24 +165,26 @@ pub fn arrives(state: &State, inputs: Option<&Inputs>, missing_ms: Option<u64>) 
         Some(lost) => words::missed(lost),
         None => String::new(),
     };
-    let from_strih = Fact::new(mood, "Obraz zo strihu", says).about(about).more(more);
+    let no_picture = |source| has_alert(state, AlertCode::NoPicture, Some(source));
+    let is_told = !is_black && no_picture(SourceId::Pro);
+    let from_strih = Fact::new(mood, "Obraz zo strihu", says).about(about).more(more).told(is_told);
 
     let (mood, says) = comes(sound.map_or(Signal::Unknown, |it| it.signal));
-    // Sound that is not there in its time is silence.
-    let is_late = sound.is_some_and(|it| it.signal == Signal::Late);
-    let says = if is_late { "vypadáva" } else { says };
-    let more = match sound.map(|it| it.lost) {
-        Some(0) if is_late => "prichádza neskoro".into(),
-        Some(0) => "nič sa nestratilo".into(),
-        Some(samples) => format!("chýbalo {}", words::sound(samples)),
-        None => String::new(),
+    // Sound that is not there in its time is silence, and it is not among the lost one.
+    let says = if says == "mešká" { "vypadáva" } else { says };
+    let more = match sound {
+        Some(it) if it.signal == Signal::Late => "prichádza neskoro".into(),
+        Some(it) if it.lost > 0 => format!("chýbalo {}", words::sound(it.lost)),
+        Some(it) if it.underruns > 0 => words::gaps(it.underruns),
+        Some(it) if it.signal == Signal::Ok => "nič sa nestratilo".into(),
+        _ => String::new(),
     };
     let about = "z Dante, v programe spolu s obrazom";
     let heard = Fact::new(mood, "Zvuk", says).about(about).more(more);
 
     let page = |name, source| {
         let (mood, says) = comes(signal(state, source));
-        Fact::new(mood, name, says)
+        Fact::new(mood, name, says).told(no_picture(source))
     };
     vec![from_strih, heard, page("Stránka PRE", SourceId::Pre), page("Stránka POST", SourceId::Post)]
 }
@@ -211,6 +234,8 @@ impl Sent {
 
 /// After so long a picture that was left out is no news any more.
 const FORGIVEN_MS: u64 = 60_000;
+/// Nobody has to do anything about one that was left out. When there is another one within this time, it goes on.
+const OVER_MS: u64 = 3000;
 
 /// `now_ms` is by the clock of the server.
 pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact> {
@@ -236,7 +261,8 @@ pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact>
         left_out => format!("restreameru {}", words::missed(left_out)),
     };
     let more = since(it.since_ms.filter(|_| it.on), mood, "zapnuté");
-    let broadcast = Fact::new(mood, "Vysielanie", says).about(about).more(more);
+    let is_told = has_alert(state, AlertCode::BroadcastDown, None);
+    let broadcast = Fact::new(mood, "Vysielanie", says).about(about).more(more).told(is_told);
 
     let it = &state.recording;
     let written = outputs.map(|it| it.recording);
@@ -254,7 +280,8 @@ pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact>
         left_out => format!("v záznamoch {}", words::missed(left_out)),
     };
     let more = since(it.since_ms.filter(|_| it.on), mood, "zapnutý");
-    let recording = Fact::new(mood, "Záznam", says).about(about).more(more);
+    let is_told = has_alert(state, AlertCode::RecordingFailed, None);
+    let recording = Fact::new(mood, "Záznam", says).about(about).more(more).told(is_told);
 
     let ndi = match outputs.map(|it| it.ndi.as_ref()) {
         None => Fact::new(Mood::Off, "NDI", UNKNOWN),
@@ -274,13 +301,14 @@ pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact>
         None => Fact::new(Mood::Off, "Obrazy načas", UNKNOWN),
         Some(it) if it.left_out == 0 => Fact::new(Mood::Good, "Obrazy načas", "všetky"),
         Some(it) => {
-            let is_new = it.left_out_at_ms.is_some_and(|at| now_ms.saturating_sub(at) < FORGIVEN_MS);
-            let mood = if is_new { Mood::Bad } else { Mood::Good };
+            let ago = it.left_out_at_ms.map(|at| now_ms.saturating_sub(at));
+            let mood = if ago.is_some_and(|ago| ago < FORGIVEN_MS) { Mood::Bad } else { Mood::Good };
+            let is_over = ago.is_none_or(|ago| ago >= OVER_MS);
             let last = it
                 .left_out_at_ms
                 .map(|last| format!("naposledy {}", words::on(&at(last))))
                 .unwrap_or_default();
-            Fact::new(mood, "Obrazy načas", words::missed(it.left_out)).more(last)
+            Fact::new(mood, "Obrazy načas", words::missed(it.left_out)).more(last).told(is_over)
         }
     };
     vec![broadcast, recording, ndi, pictures.about("každú sekundu ich má byť 30")]
@@ -332,15 +360,16 @@ fn load(name: &'static str, load: Option<Load>) -> Fact {
 
 fn disk(state: &State, outputs: Option<&Outputs>) -> Fact {
     let name = "Disk na záznam";
+    let is_low = has_alert(state, AlertCode::DiskLow, None);
     let free = outputs.map(|it| it.recording.free_bytes);
     match state.recording.fits_hours {
         None => Fact::new(Mood::Off, name, UNKNOWN),
-        Some(0) if free == Some(None) => Fact::new(Mood::Bad, name, "chýba"),
+        Some(0) if free == Some(None) => Fact::new(Mood::Bad, name, "chýba").told(is_low),
         Some(hours) => {
-            let is_low = state.alerts.iter().any(|alert| alert.code == AlertCode::DiskLow);
             let about = free.flatten().map(|free| format!("{} voľných", words::size(free)));
             Fact::new(if is_low { Mood::Bad } else { Mood::Good }, name, words::fits(hours))
                 .about(about.unwrap_or_default())
+                .told(is_low)
         }
     }
 }

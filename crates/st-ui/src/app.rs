@@ -1,5 +1,6 @@
 //! Draws the page.
 
+mod asks;
 mod control;
 mod film;
 mod sound;
@@ -146,8 +147,8 @@ fn News() -> impl IntoView {
         if remote.is_away.get() {
             all.insert(0, words::lost(remote.is_off.get()).into());
         }
-        // There is no alert for all that Stav knows.
-        if all.is_empty() && health.get() == Health::Bad {
+        // There is no alert for all that Stav knows. One for something else does not hide it.
+        if health.get() == Health::Bad {
             all.push("Niečo nejde".into());
         }
         Some(all)

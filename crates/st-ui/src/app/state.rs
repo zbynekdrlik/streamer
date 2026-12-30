@@ -5,8 +5,8 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::de::DeserializeOwned;
 use st_api::{Computer, Inputs, Outputs};
-use wstack_state::page::get;
 
+use super::asks::get;
 use super::{Clock, Streamer, steady_ms};
 use crate::control::Mood;
 use crate::state::{self as rules, Fact, Health, Outage, Sent};
@@ -49,6 +49,11 @@ impl<T: DeserializeOwned + Send + Sync + 'static> Answer<T> {
 
     fn is_known(self) -> bool {
         self.0.with(Option::is_some)
+    }
+
+    /// What it says is so now.
+    fn is_sure(self, clock: Clock) -> bool {
+        self.0.with(|it| it.as_ref().is_some_and(|(_, it)| it.is_some())) && !self.is_old(clock)
     }
 
     fn with<U>(self, f: impl FnOnce(Option<&T>) -> U) -> U {
@@ -119,10 +124,12 @@ impl Facts {
         });
 
         let health = RwSignal::new(Health::default());
-        let is_bad = |facts: Memo<Vec<Fact>>| facts.with(|all| all.iter().any(|it| it.mood == Mood::Bad));
+        let is_ill = |facts: Memo<Vec<Fact>>| facts.with(|all| all.iter().any(Fact::is_news));
         Effect::new(move |_| {
             clock.ms();
-            let is_bad = [arrives, departs, computer, programs].into_iter().any(is_bad);
+            let is_ill = [arrives, departs, computer, programs].into_iter().any(is_ill);
+            let is_sure = inputs.is_sure(clock) && outputs.is_sure(clock) && of_computer.is_sure(clock);
+            let is_bad = (is_ill || is_sure).then_some(is_ill);
             let new = health.get_untracked().sees(is_bad, steady_ms());
             if new != health.get_untracked() {
                 health.set(new);

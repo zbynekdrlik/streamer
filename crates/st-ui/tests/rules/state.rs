@@ -193,7 +193,7 @@ fn what_nobody_knows_is_not_called_well() {
 #[test]
 fn a_page_that_nobody_wants_is_no_trouble() {
     let settings =
-        json!({"fadeMs": 1, "pre": "", "post": "http://a/", "tailMs": 1, "keepFreeGb": 1, "soundMs": 55});
+        json!({"fadeMs": 1, "pre": "", "post": "http://a/", "tailMs": 1, "keepFreeGb": 1, "soundMs": 65});
     for signal in ["off", "lost", "ok"] {
         let pre = arrives(&with_signal(0, signal, json!({"settings": settings})), None, None).remove(2);
         assert_eq!((pre.mood, pre.says.as_str(), pre.about.as_str()), (Off, "bez adresy", ""), "{signal}");

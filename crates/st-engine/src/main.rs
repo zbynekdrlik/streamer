@@ -104,7 +104,7 @@ struct Args {
     /// How long after it was captured a picture goes out, in ms.
     #[arg(long)]
     latency_ms: u32,
-    /// How long after it was heard the sound goes out, in ms, from 55 on.
+    /// How long after it was heard the sound goes out, in ms, from 65 on.
     #[arg(long)]
     sound_ms: u32,
     /// The network card of Dante.

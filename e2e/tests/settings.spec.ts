@@ -18,7 +18,7 @@ test('each setting is shown, saves itself and holds', async ({ page, streamer })
     ['Prelínačka trvá', '1,5', '2.5', '2,5', { fadeMs: 2500 }],
     ['Po strihu na POST sa nahráva ešte', '30', '45', '45', { tailMs: 45_000 }],
     ['Na disku ostane voľných', '5', '50', '50', { keepFreeGb: 50 }],
-    ['Zvuk čaká na obraz', '55', '147', '147', { soundMs: 147 }],
+    ['Zvuk čaká na obraz', '65', '147', '147', { soundMs: 147 }],
     ['Adresa PRE', 'http://presenter.lan/stream/pre', 'presenter.lan/x', 'http://presenter.lan/x', { pre: 'http://presenter.lan/x' }],
   ] as const) {
     const it = field(page, name);
@@ -150,15 +150,15 @@ test('a page is loaded again, and says when it does not come', async ({ page, pr
 test('without a connection nothing is saved', async ({ page, streamer }) => {
   const sound = field(page, 'Zvuk čaká na obraz');
   const way = await Way.of(page);
-  await expect(sound).toHaveValue('55');
+  await expect(sound).toHaveValue('65');
   way.cut();
   await expect(page.getByRole('alert').first()).toHaveText('Bez spojenia so streamerom');
   await sound.fill('400');
   await sound.press('Enter');
   await expect(page.locator('.ws-message.ws-seen')).toContainText('streamer neodpovedal');
-  await expect(sound).toHaveValue('55');
+  await expect(sound).toHaveValue('65');
   await expect(group(page, 'Obraz a zvuk').getByRole('status')).toBeEmpty();
-  expect((await streamer.state()).settings.soundMs).toBe(55);
+  expect((await streamer.state()).settings.soundMs).toBe(65);
 });
 
 for (const size of [null, { width: 734, height: 340 }, { width: 568, height: 320 }])

@@ -37,10 +37,14 @@ impl FromStr for Channel {
 /// and it is made with the picture. The rest is for a stall, such as those of 0.1 s that the driver of a card makes.
 const BACK_MS: u32 = 150;
 
-/// The device hears each sample 13.04 ms after it was sent: 1 ms for the network and the rest for this computer. Said here,
+/// The device hears each sample 23.04 ms after it was sent: 1 ms for the network and the rest for this computer. Said here,
 /// because `dlink` takes less for a device that also sends, and then the sound would no more fit the picture as measured.
 const NETWORK_NS: u64 = 1_000_000;
-const COMPUTER_NS: u64 = 12_041_666;
+const COMPUTER_NS: u64 = 22_041_666;
+
+/// So much of it is there for packets that got lost: they count only within it when they are sent again. It does not make
+/// the sound later, [`Timing::sound_ms`] is counted from before it.
+const AGAIN_MS: i64 = 10;
 
 /// The device with its two channels, left and right. It hears `hears`, unless Dante Controller has said something else,
 /// which is kept in `file`.
@@ -87,6 +91,11 @@ impl Timing {
         u64::try_from(picture + later).unwrap_or(0)
     }
 
+    /// Where that lies on the tape of the Dante device.
+    pub(crate) fn heard(self, slot: Slot) -> u64 {
+        self.begin(slot) + (AGAIN_MS * MS) as u64
+    }
+
     /// The place at which the sound of this slot leaves again.
     pub(crate) fn leaves(self, slot: Slot) -> u64 {
         slot.0 * PICTURE as u64 + u64::from(self.picture_ms + BACK_MS) * MS as u64
@@ -119,7 +128,7 @@ impl Dante {
 
     /// Notes whether the sound of this slot is there. To be asked once for each, when it has to be heard.
     pub fn look(&mut self, slot: Slot) {
-        self.watch.look(self.tape.reaches(self.timing.begin(slot) + PICTURE as u64));
+        self.watch.look(self.tape.reaches(self.timing.heard(slot) + PICTURE as u64));
     }
 
     /// From this slot on the sound goes out so long after it was heard.
@@ -133,7 +142,7 @@ impl Dante {
 
     /// The sound for the picture of a slot, silence where nothing came.
     pub fn sound(&self, slot: Slot) -> [Frame; PICTURE] {
-        let of = |timing: Timing| cut(&self.tape, timing.begin(slot));
+        let of = |timing: Timing| cut(&self.tape, timing.heard(slot));
         match self.before {
             // One goes over into the other, so that nobody hears a click.
             Some((first, before)) if slot == first => fade(&of(before), &of(self.timing), 0, 1),
@@ -269,6 +278,8 @@ mod tests {
         let later = Timing { picture_ms: 100, sound_ms: 364 };
         assert_eq!(later.begin(slot), second * 48_000 - 264 * 48);
         assert_eq!(later.begin(Slot(0)), 0, "there is nothing before 1970");
+        // The device holds it 10 ms longer than when that was measured.
+        assert_eq!(TIMING.heard(slot), TIMING.begin(slot) + 480);
     }
 
     #[test]
@@ -334,11 +345,11 @@ mod tests {
                 .map(drop)
                 .map_err(|e| e.to_string())
         };
-        for right in [55, 9000] {
+        for right in [65, 9000] {
             assert_eq!(start(right), Ok(()));
         }
         // The first ones are heard before they came, the others when they are not kept any more.
-        for wrong in [0, 20, 54, 9001, 10_100] {
+        for wrong in [0, 20, 64, 9001, 10_100] {
             assert!(start(wrong).is_err(), "{wrong} ms");
         }
     }
@@ -350,7 +361,7 @@ mod tests {
         let mut dante = Dante::start(config, Place::Iface("no-such-net".into()), TIMING, vec![]).unwrap();
         // What goes out with the first slot is 0.25, and what came a slot before it -0.25.
         let slot = Slot(53_956_800_000);
-        let begin = TIMING.begin(slot);
+        let begin = TIMING.heard(slot);
         dante.tape.write(begin - 1600, &[[-0.25; 2]; 1600]);
         dante.tape.write(begin, &[[0.25; 2]; 3200]);
         dante.tape.write(begin + 3200, &[[0.5; 2]; 1600]);

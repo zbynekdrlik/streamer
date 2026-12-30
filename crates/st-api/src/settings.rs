@@ -38,7 +38,7 @@ impl Settings {
     /// A disk that is full holds up more than the recording.
     pub const KEEP_FREE_GB: RangeInclusive<u32> = 1..=10_000;
     /// All of the sound of a picture has to be there, and it is kept for ten seconds.
-    pub const SOUND_MS: RangeInclusive<u32> = 55..=9000;
+    pub const SOUND_MS: RangeInclusive<u32> = 65..=9000;
     /// How many letters an address has at most.
     pub const LONGEST_ADDRESS: usize = 2000;
 

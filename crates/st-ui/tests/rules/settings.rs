@@ -63,7 +63,7 @@ fn what_cannot_be_is_refused_with_what_can() {
         (Fade, "10", "10,1", "Zadaj číslo od 0 do 10 s."),
         (Tail, "600", "600,001", "Zadaj číslo od 0 do 600 s."),
         (Free, "10000", "10001", "Zadaj číslo od 1 do 10000 GB."),
-        (Sound, "9000", "9001", "Zadaj číslo od 55 do 9000 ms."),
+        (Sound, "9000", "9001", "Zadaj číslo od 65 do 9000 ms."),
     ];
     for (field, most, more, words) in limits {
         assert!(read(field, most).is_ok(), "{field:?}");
@@ -71,8 +71,8 @@ fn what_cannot_be_is_refused_with_what_can() {
             assert_eq!(read(field, wrong), Err(words.into()), "{field:?}: {wrong}");
         }
     }
-    assert_eq!([read(Free, "0"), read(Sound, "54")].map(|it| it.is_err()), [true; 2]);
-    assert_eq!([read(Free, "1"), read(Sound, "55")].map(|it| it.is_ok()), [true; 2]);
+    assert_eq!([read(Free, "0"), read(Sound, "64")].map(|it| it.is_err()), [true; 2]);
+    assert_eq!([read(Free, "1"), read(Sound, "65")].map(|it| it.is_ok()), [true; 2]);
     for wrong in ["ftp://a/", "http://", "a b", "http://a b", "http:/a/x", "https//a", "HTTP:/a", "https"] {
         let words = "Adresa stránky sa začína http:// alebo https:// a nemá v sebe medzery.";
         assert_eq!([read(Pre, wrong), read(Post, wrong)], [Err(words.into()), Err(words.into())], "{wrong}");

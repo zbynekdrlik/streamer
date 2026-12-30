@@ -268,6 +268,30 @@ fn no_tool_ends_what_a_person_runs() {
     }
 }
 
+#[test]
+fn a_test_that_has_ended_stays_as_it_was() {
+    let mut bench = tested();
+    bench.ask(TOOL, &record(false)).unwrap();
+    bench.ask(TOOL, &broadcast(false)).unwrap();
+    let said = |bench: &Bench| (bench.state().broadcast.clone(), bench.state().recording.clone());
+    let before = said(&bench);
+    assert_eq!((before.0.by.as_deref(), before.1.by.as_deref()), (Some(TOOL), Some(TOOL)));
+    bench.wait(1_000).deck(&broadcast(false)).deck(&record(false)).deck(&cut_to(Pre));
+    assert_eq!(said(&bench), before);
+}
+
+/// Who began it is no person any more after the restart. It is a service all the same: TEST is not on the air.
+#[test]
+fn a_service_goes_on_when_the_people_change() {
+    let mut bench = Bench::new();
+    bench.deck(&broadcast(true)).deck(&record(true));
+    let people = vec![PAGE.into()];
+    let mut streamer = Streamer::new(Setup { people, ..setup() }, bench.streamer.wanted(), bench.now);
+    streamer.apply(&cut_to(Pro), PAGE, bench.now).unwrap();
+    let state = streamer.state();
+    assert_eq!((state.program, state.broadcast.on, state.recording.on), (Pro, true, true));
+}
+
 /// The other order: the test ends as it should, and only its recording was taken over.
 #[test]
 fn a_test_that_ends_itself_leaves_the_recording_of_a_person() {

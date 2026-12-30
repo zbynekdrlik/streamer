@@ -15,11 +15,11 @@ use web_sys::HtmlButtonElement;
 use wstack_look::page::{How, Message, Said};
 use wstack_state::page::{Page, Remote};
 
-use crate::state::Outage;
+use crate::state::{Health, Outage};
 use crate::{control as rules, words};
 use control::Control;
 use sound::Hearing;
-use state::State;
+use state::{Facts, State};
 
 type Streamer = Remote<StreamerApi>;
 
@@ -76,7 +76,6 @@ pub fn App() -> impl IntoView {
     window_event_listener(leptos::ev::keydown, press_once);
     // It goes on while somebody looks at another page.
     provide_context(Hearing::new());
-    provide_context(Ill::default());
     let open = RwSignal::new(Screen::asked());
     window_event_listener(leptos::ev::hashchange, move |_| {
         open.set(Screen::asked());
@@ -85,13 +84,13 @@ pub fn App() -> impl IntoView {
     });
     // It is seen here also while nobody looks at it.
     let outage = RwSignal::new(Outage::default());
-    provide_context(outage);
     Effect::new(move |_| {
         let is_away = remote.is_away.get();
         remote.state.with(|state| {
             outage.update(|outage| outage.sees(state.as_deref().filter(|_| !is_away)));
         });
     });
+    provide_context(Facts::follow(remote, clock, outage));
 
     let said = RwSignal::new(None);
     Effect::new(move |_| {
@@ -136,20 +135,20 @@ pub fn App() -> impl IntoView {
     }
 }
 
-/// Whether the page that is open shows something that is wrong. There is no alert for all of it.
-#[derive(Clone, Copy, Default)]
-struct Ill(RwSignal<bool>);
-
 /// What is wrong now, or that nothing is. Only the first one has room.
 #[component]
 fn News() -> impl IntoView {
     let remote = expect_context::<Streamer>();
-    let ill = expect_context::<Ill>().0;
+    let health = expect_context::<Facts>().health;
     let alerts = remote.show(|state| state.alerts.iter().map(|it| it.text.clone()).collect::<Vec<_>>());
     let news = Memo::new(move |_| {
         let mut all = alerts.get()?;
         if remote.is_away.get() {
             all.insert(0, words::lost(remote.is_off.get()).into());
+        }
+        // There is no alert for all that Stav knows.
+        if all.is_empty() && health.get() == Health::Bad {
+            all.push("Niečo nejde".into());
         }
         Some(all)
     });
@@ -166,7 +165,7 @@ fn News() -> impl IntoView {
                 href="#stav"
                 class=move || if is_well() { "all-well" } else { "alert" }
                 title=move || news.get().map(|all| all.join("\n"))
-                hidden=move || is_well() && (news.with(Option::is_none) || ill.get())
+                hidden=move || is_well() && (news.with(Option::is_none) || health.get() != Health::Well)
             >
                 <i class="dot" class:bad=move || !is_well()></i>
                 <span>{move || first().unwrap_or_else(|| "Všetko ide".into())}</span>

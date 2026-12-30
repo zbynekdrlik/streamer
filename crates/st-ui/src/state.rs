@@ -20,6 +20,8 @@ pub struct Fact {
     pub says: String,
     /// Small under that.
     pub more: String,
+    /// It was so. Nobody knows whether it still is.
+    pub is_old: bool,
 }
 
 impl Fact {
@@ -36,9 +38,34 @@ impl Fact {
     }
 }
 
-/// How it was when the connection was lost. Nobody knows whether it still is.
-pub fn unsure(facts: Vec<Fact>) -> Vec<Fact> {
-    facts.into_iter().map(|fact| Fact { mood: Mood::Off, ..fact }).collect()
+/// They are from before the connection was lost or the device slept.
+pub fn old(facts: Vec<Fact>) -> Vec<Fact> {
+    facts.into_iter().map(|fact| Fact { mood: Mood::Off, is_old: true, ..fact }).collect()
+}
+
+/// Whether something is wrong, seen from page to page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Health {
+    #[default]
+    Well,
+    /// Since then, by a clock that never goes back, in ms. At the beginning of a broadcast it is so for a moment too.
+    Ill(u64),
+    /// It lasts.
+    Bad,
+}
+
+/// After this it does not go away by itself.
+const LASTS_MS: u64 = 5000;
+
+impl Health {
+    pub fn sees(self, is_bad: bool, now_ms: u64) -> Self {
+        match self {
+            _ if !is_bad => Self::Well,
+            Self::Well => Self::Ill(now_ms),
+            Self::Ill(since) if now_ms.saturating_sub(since) < LASTS_MS => self,
+            Self::Ill(_) | Self::Bad => Self::Bad,
+        }
+    }
 }
 
 /// What nobody could tell.
@@ -120,9 +147,11 @@ pub fn arrives(state: &State, inputs: Option<&Inputs>, missing_ms: Option<u64>) 
     let from_strih = Fact::new(mood, "Obraz zo strihu", says).about(about).more(more);
 
     let (mood, says) = comes(sound.map_or(Signal::Unknown, |it| it.signal));
-    let lost = sound.map(|it| it.lost);
-    let says = if says == "mešká" && lost > Some(0) { "vypadáva" } else { says };
-    let more = match lost {
+    // Sound that is not there in its time is silence.
+    let is_late = sound.is_some_and(|it| it.signal == Signal::Late);
+    let says = if is_late { "vypadáva" } else { says };
+    let more = match sound.map(|it| it.lost) {
+        Some(0) if is_late => "prichádza neskoro".into(),
         Some(0) => "nič sa nestratilo".into(),
         Some(samples) => format!("chýbalo {}", words::sound(samples)),
         None => String::new(),
@@ -187,8 +216,8 @@ const FORGIVEN_MS: u64 = 60_000;
 pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact> {
     let outputs = sent.now();
     // It is the time at which somebody began it, and not that of an outage.
-    let since = |since: Option<u64>, mood| match since.map(at) {
-        Some(at) if mood == Mood::Bad => format!("zapnuté od {at}"),
+    let since = |since: Option<u64>, mood, is_on: &str| match since.map(at) {
+        Some(at) if mood == Mood::Bad => format!("{is_on} od {at}"),
         Some(at) => format!("od {at}"),
         None => String::new(),
     };
@@ -206,7 +235,7 @@ pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact>
         0 => format!("do restreamera{}", size.unwrap_or_default()),
         left_out => format!("restreameru {}", words::missed(left_out)),
     };
-    let more = since(it.since_ms.filter(|_| it.on), mood);
+    let more = since(it.since_ms.filter(|_| it.on), mood, "zapnuté");
     let broadcast = Fact::new(mood, "Vysielanie", says).about(about).more(more);
 
     let it = &state.recording;
@@ -224,7 +253,7 @@ pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact>
         0 => it.file.clone().unwrap_or_default(),
         left_out => format!("v záznamoch {}", words::missed(left_out)),
     };
-    let more = since(it.since_ms.filter(|_| it.on), mood);
+    let more = since(it.since_ms.filter(|_| it.on), mood, "zapnutý");
     let recording = Fact::new(mood, "Záznam", says).about(about).more(more);
 
     let ndi = match outputs.map(|it| it.ndi.as_ref()) {
@@ -237,11 +266,8 @@ pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact>
             };
             Fact::new(Mood::Good, "NDI", "ide").about(it.name.clone()).more(more)
         }
-        // Why is said in English, for whoever is to help.
-        Some(Some(it)) => {
-            let why = it.error.clone().unwrap_or_default();
-            Fact::new(Mood::Bad, "NDI", "nejde").about(it.name.clone()).more(why)
-        }
+        // Why is in the log, in the words of the library.
+        Some(Some(it)) => Fact::new(Mood::Bad, "NDI", "nejde").about(it.name.clone()),
     };
 
     let pictures = match outputs.map(|it| it.pictures) {
@@ -266,30 +292,57 @@ const SLOT_MS: u32 = 33;
 const BUSY: u32 = 90;
 const HOT: u32 = 90;
 
-pub fn computer(state: &State, outputs: Option<&Outputs>, computer: Option<&Computer>) -> Vec<Fact> {
-    let takes = outputs.and_then(|it| it.pictures.takes_ms).map(|takes| {
-        let mood = if takes <= SLOT_MS { Mood::Good } else { Mood::Bad };
-        let about = format!("najviac môže {SLOT_MS} ms");
-        Fact::new(mood, "Obraz je hotový za", format!("{takes} ms")).about(about)
-    });
-    let load = |name, Load { percent, celsius }: Load| {
-        let is_well = percent.is_none_or(|it| it < BUSY) && celsius.is_none_or(|it| it < HOT);
-        let percent = percent.map(|it| format!("{it} %"));
-        let celsius = celsius.map(|it| format!("{it} °C"));
-        let mut both = [percent, celsius].into_iter().flatten();
-        let fact = Fact::new(if is_well { Mood::Good } else { Mood::Bad }, name, both.next()?);
-        Some(fact.more(both.next().unwrap_or_default()))
+/// `state` and `outputs` are old ones when `is_old`. How busy the computer is does not come from the engine.
+pub fn computer(
+    state: Option<&State>,
+    outputs: Option<&Outputs>,
+    is_old: bool,
+    computer: Option<&Computer>,
+) -> Vec<Fact> {
+    let of_engine = |fact| if is_old { old(vec![fact]) } else { vec![fact] };
+    let first = state.map(|_| of_engine(takes(outputs)));
+    let last = state.map(|state| of_engine(disk(state, outputs)));
+    let loads = vec![
+        load("Procesor", computer.map(|it| it.processor)),
+        load("Grafická karta", computer.map(|it| it.card)),
+    ];
+    [first, Some(loads), last].into_iter().flatten().flatten().collect()
+}
+
+fn takes(outputs: Option<&Outputs>) -> Fact {
+    let (mood, says) = match outputs.and_then(|it| it.pictures.takes_ms) {
+        None => (Mood::Off, UNKNOWN.into()),
+        Some(takes) => (if takes <= SLOT_MS { Mood::Good } else { Mood::Bad }, format!("{takes} ms")),
     };
-    let free = outputs.and_then(|it| it.recording.free_bytes);
-    let disk = state.recording.fits_hours.map(|hours| {
-        let is_low = state.alerts.iter().any(|alert| alert.code == AlertCode::DiskLow);
-        let about = free.map(|free| format!("{} voľných", words::size(free))).unwrap_or_default();
-        Fact::new(if is_low { Mood::Bad } else { Mood::Good }, "Disk na záznam", words::fits(hours))
-            .about(about)
-    });
-    let processor = computer.and_then(|it| load("Procesor", it.processor));
-    let card = computer.and_then(|it| load("Grafická karta", it.card));
-    [takes, processor, card, disk].into_iter().flatten().collect()
+    Fact::new(mood, "Obraz je hotový za", says).about(format!("najviac môže {SLOT_MS} ms"))
+}
+
+fn load(name: &'static str, load: Option<Load>) -> Fact {
+    let Load { percent, celsius } = load.unwrap_or_default();
+    let is_well = percent.is_none_or(|it| it < BUSY) && celsius.is_none_or(|it| it < HOT);
+    let percent = percent.map(|it| format!("{it} %"));
+    let celsius = celsius.map(|it| format!("{it} °C"));
+    let mut both = [percent, celsius].into_iter().flatten();
+    match both.next() {
+        None => Fact::new(Mood::Off, name, UNKNOWN),
+        Some(says) => Fact::new(if is_well { Mood::Good } else { Mood::Bad }, name, says)
+            .more(both.next().unwrap_or_default()),
+    }
+}
+
+fn disk(state: &State, outputs: Option<&Outputs>) -> Fact {
+    let name = "Disk na záznam";
+    let free = outputs.map(|it| it.recording.free_bytes);
+    match state.recording.fits_hours {
+        None => Fact::new(Mood::Off, name, UNKNOWN),
+        Some(0) if free == Some(None) => Fact::new(Mood::Bad, name, "chýba"),
+        Some(hours) => {
+            let is_low = state.alerts.iter().any(|alert| alert.code == AlertCode::DiskLow);
+            let about = free.flatten().map(|free| format!("{} voľných", words::size(free)));
+            Fact::new(if is_low { Mood::Bad } else { Mood::Good }, name, words::fits(hours))
+                .about(about.unwrap_or_default())
+        }
+    }
 }
 
 pub fn programs(computer: Option<&Computer>, at: At<'_>) -> Vec<Fact> {

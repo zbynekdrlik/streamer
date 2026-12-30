@@ -65,7 +65,16 @@ for (const [how, screen] of [
   });
 }
 
-test('what came of a press lies over no key', async ({ page, press, streamer }) => {
+const SIDEWAYS = [
+  { width: 568, height: 320 },
+  { width: 734, height: 340 },
+  { width: 756, height: 308 },
+  { width: 852, height: 393 },
+];
+
+for (const size of [null, ...SIDEWAYS])
+test(`what came of a press lies over no key${size ? ` at ${size.width}x${size.height}` : ''}`, async ({ page, press, streamer }) => {
+  if (size) await page.setViewportSize(size);
   await streamer.signal('post', 'lost');
   await expect(page.getByRole('alert').first()).toHaveText('POST nemá obraz (je v náhľade)');
   await press(page.getByRole('button', { name: /^Strih$/ }));
@@ -73,7 +82,7 @@ test('what came of a press lies over no key', async ({ page, press, streamer }) 
   await expect(message).toHaveText('Do programu išlo niečo bez obrazu');
   await page.waitForTimeout(300);
   const over = (await message.boundingBox())!;
-  const keys = [page.getByRole('navigation'), ...[/^Strih$/, /^Prelínačka/].map((name) => page.getByRole('button', { name }))];
+  const keys = [page.getByRole('navigation'), ...[/^Strih$/, /^Prelínačka/, /^POST/, /^Začať/].map((name) => page.getByRole('button', { name }).first())];
   for (const key of keys) {
     const { x, y, width, height } = (await key.boundingBox())!;
     const isApart = x >= over.x + over.width || over.x >= x + width || y >= over.y + over.height || over.y >= y + height;

@@ -56,7 +56,7 @@ test('what is wrong is seen there', async ({ page, press, streamer }) => {
   await expect(line(page, 'Odchádza', 'NDI')).toHaveText('NDIneodpovedá');
   await expect(line(page, 'Odchádza', 'Obrazy načas')).toHaveText(/chýbal 1 obraznaposledy o \d+:\d\d$/);
   await expect(line(page, 'Počítač', 'Procesor')).toHaveText('Procesor97 %71 °C');
-  await expect(line(page, 'Počítač', 'Grafická karta')).toHaveCount(0);
+  await expect(line(page, 'Počítač', 'Grafická karta')).toHaveText('Grafická kartanedá sa zistiť');
   await expect(line(page, 'Počítač', 'Disk na záznam')).toHaveText(/ešte 2 hodiny$/);
   await expect(line(page, 'Programy', 'Stránky PRE a POST')).toHaveText(/padá, spúšťa sa znova3 pády$/);
   await expect(page.locator('.fact.bad')).toHaveCount(6);
@@ -69,7 +69,7 @@ test('what is wrong is seen there', async ({ page, press, streamer }) => {
   await expect(picture).toHaveText(/idechýbal[io]? \d+ obraz(y|ov)?$/);
 });
 
-test('what has no alert is not called well while one sees it', async ({ page, press, streamer }) => {
+test('what has no alert is told on every page', async ({ page, press, streamer }) => {
   const well = page.getByRole('link', { name: 'Všetko ide' });
   await well.focus();
   await press(link(page, 'Stav'));
@@ -77,10 +77,32 @@ test('what has no alert is not called well while one sees it', async ({ page, pr
   await expect(well).toBeVisible();
   const lost = { name: 'STREAM-TEST (stream)', signal: 'lost', receivers: 0, error: 'no nstack' };
   await streamer.pretends('outputs', { ndi: lost });
-  await expect(line(page, 'Odchádza', 'NDI')).toHaveText('NDISTREAM-TEST (stream)nejdeno nstack');
+  await expect(line(page, 'Odchádza', 'NDI')).toHaveText('NDISTREAM-TEST (stream)nejde');
   await expect(line(page, 'Odchádza', 'NDI').getByRole('img')).toHaveAccessibleName('Pozor');
   await expect(well).toHaveCount(0);
   await expect(page.locator('.app')).not.toContainText('Všetko ide', { useInnerText: true });
+  // At the beginning of a broadcast something is wrong for a moment too, so it is said when it lasts.
+  const ill = page.getByRole('alert').getByRole('link', { name: 'Niečo nejde' });
+  await expect(ill).toBeVisible({ timeout: 8000 });
+  await press(link(page, 'Ovládanie'));
+  await expect(ill).toBeVisible();
+  await press(ill);
+  await expect(line(page, 'Odchádza', 'NDI')).toBeVisible();
+  await press(link(page, 'Ovládanie'));
+  await streamer.pretends('outputs', { ndi: { ...lost, signal: 'ok', error: null } });
+  await expect(well).toBeVisible();
+});
+
+test('the rate begins anew after a pause', async ({ page, press, streamer }) => {
+  await streamer.command('broadcast', { on: true });
+  await press(link(page, 'Stav'));
+  const broadcast = line(page, 'Odchádza', 'Vysielanie');
+  await expect(broadcast).toHaveText(/Mbit\/s/);
+  // For a second there is only one answer after it. An assertion could look too late.
+  const isAnew = page.waitForFunction(() => /3840 × 2160ide/.test(document.body.textContent ?? ''));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+  await isAnew;
+  await expect(broadcast).toHaveText(/Mbit\/s/);
 });
 
 test('whoever is at the notice stays there when it changes', async ({ page, streamer }) => {
@@ -92,7 +114,7 @@ test('whoever is at the notice stays there when it changes', async ({ page, stre
   await expect(notice).toBeFocused();
 });
 
-test('without a connection Stav calls nothing well but the programs', async ({ page, press, streamer }) => {
+test('without a connection Stav calls nothing well but what the computer says itself', async ({ page, press, streamer }) => {
   let cutOff = () => {};
   let isCut = false;
   await page.routeWebSocket(/\/api\/v1\/ws$/, (socket) => {
@@ -112,12 +134,12 @@ test('without a connection Stav calls nothing well but the programs', async ({ p
   await expect(picture.locator('i')).toHaveClass('dot');
   cutOff();
   await expect(page.getByRole('alert').first()).toHaveText('Bez spojenia so streamerom');
-  for (const name of ['Prichádza', 'Odchádza', 'Počítač']) {
-    await expect(group(page, name)).toHaveCSS('opacity', '0.45');
-    await expect(group(page, name).locator('.fact > i:not(.none)')).toHaveCount(0);
+  for (const [name, old, sure] of [['Prichádza', 4, 0], ['Odchádza', 4, 0], ['Počítač', 2, 2], ['Programy', 0, 4]] as const) {
+    await expect(group(page, name).locator('.fact.old > i.none')).toHaveCount(old);
+    await expect(group(page, name).locator('.fact:not(.old) > i:not(.none)')).toHaveCount(sure);
   }
-  await expect(group(page, 'Programy')).toHaveCSS('opacity', '1');
-  await expect(group(page, 'Programy').locator('.fact > i:not(.none)')).toHaveCount(4);
+  await expect(picture).toHaveCSS('opacity', '0.45');
+  await expect(line(page, 'Počítač', 'Procesor')).toHaveCSS('opacity', '1');
 
   // Meanwhile the picture is lost. Nobody told the page when.
   await streamer.signal('pro', 'lost');
@@ -143,15 +165,12 @@ test('one goes on listening under Stav', async ({ page, press }) => {
   await expect(key).toHaveAttribute('aria-pressed', 'false');
 });
 
-test('the open page stands in the address, and only Stav asks for more', async ({ page, press, streamer }) => {
-  let asked = 0;
-  page.on('request', (request) => (asked += Number(request.url().endsWith('/api/v1/outputs'))));
+test('the open page stands in the address', async ({ page, press, streamer }) => {
   await expect(link(page, 'Ovládanie')).toHaveAttribute('aria-current', 'page');
   // Each begins at its top.
   await page.evaluate(() => (document.body.style.minHeight = '3000px') && scrollTo(0, 200));
   await press(link(page, 'Stav'));
   await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
-  await expect.poll(() => asked).toBeGreaterThan(1);
   await page.reload();
   await expect(group(page, 'Programy')).toBeVisible();
   await expect(page).toHaveURL(`${streamer.address}/#stav`);
@@ -159,10 +178,28 @@ test('the open page stands in the address, and only Stav asks for more', async (
   await page.goBack();
   await expect(page.getByRole('region', { name: 'Program', exact: true })).toBeVisible();
   await expect(group(page, 'Programy')).toHaveCount(0);
-  const before = asked;
-  // It would have asked twice more.
-  await page.waitForTimeout(2200);
-  expect(asked).toBeLessThanOrEqual(before + 1);
+});
+
+test('what an answer said before the device slept is not called well after it', async ({ page, press }) => {
+  await press(link(page, 'Stav'));
+  const programs = group(page, 'Programy').locator('.fact');
+  await expect(programs.locator('i:not(.none)')).toHaveCount(4);
+  // It wakes a minute later, and there is no network yet.
+  let answer = () => {};
+  const isBack = new Promise<void>((resolve) => (answer = resolve));
+  await page.route(/\/api\/v1\/computer$/, async (route) => {
+    await isBack;
+    await route.continue();
+  });
+  await page.waitForTimeout(1200);
+  await page.evaluate(() => {
+    const now = Date.now;
+    Date.now = () => now() + 60_000;
+  });
+  await expect(page.locator('.fact.old')).not.toHaveCount(0);
+  await expect(programs.locator('i:not(.none)')).toHaveCount(0);
+  answer();
+  await expect(programs.locator('i:not(.none)')).toHaveCount(4);
 });
 
 test('the end of Stav can be read whole', async ({ page }) => {

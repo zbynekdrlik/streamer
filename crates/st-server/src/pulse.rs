@@ -78,7 +78,7 @@ impl Here {
         {
             return last.clone();
         }
-        let is_stale = self.last.as_ref().is_none_or(|(at, _)| at.elapsed() > STALE);
+        let is_stale = is_stale(self.last.as_ref().map(|(at, _)| at.elapsed()));
         let (said, loads) = tokio::join!(timeout(PATIENCE, ask()), self.loads.now(is_stale));
         let programs = match said.unwrap_or_else(|_| Err(Error::other("it hangs"))) {
             Ok(said) => {
@@ -98,6 +98,11 @@ impl Here {
         self.last = Some((Instant::now(), now.clone()));
         now
     }
+}
+
+/// `ago` was the last look, if there was one.
+fn is_stale(ago: Option<Duration>) -> bool {
+    ago.is_none_or(|ago| ago > STALE)
 }
 
 impl Loads {
@@ -327,8 +332,34 @@ mod tests {
         assert!(asked.elapsed() >= BETWEEN);
     }
 
+    #[test]
+    fn a_look_is_stale_when_nobody_asked_for_a_while() {
+        let second = Duration::from_secs(1);
+        let looks = [None, Some(second), Some(STALE), Some(STALE + second)];
+        assert_eq!(looks.map(is_stale), [true, false, false, true]);
+    }
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> Result<usize> {
+            self.0.lock().unwrap().write(bytes)
+        }
+
+        fn flush(&mut self) -> Result<()> {
+            Ok(())
+        }
+    }
+
     #[tokio::test]
     async fn a_driver_that_hangs_is_asked_once_and_heard_when_it_answers() {
+        let log = Log::default();
+        let to = log.clone();
+        let subscriber = tracing_subscriber::fmt().with_writer(move || to.clone()).finish();
+        let _here = tracing::subscriber::set_default(subscriber);
+        let told =
+            |words: &str| String::from_utf8(log.0.lock().unwrap().clone()).unwrap().matches(words).count();
         let folder = Pretended::new();
         let pipe = folder.0.path().join("proc/stat");
         // Whoever reads it waits until somebody writes.
@@ -336,8 +367,9 @@ mod tests {
         let mut loads = folder.loads();
         for _ in 0..2 {
             assert_eq!(loads.now(false).await, rig_computer::Now::default());
-            assert!(loads.is_told && loads.computer.is_none());
+            assert!(loads.computer.is_none());
         }
+        assert_eq!(told("nobody says how busy the computer is"), 1);
         let (hangs, answers) = (folder.0.path().join("hangs"), pipe);
         std::fs::rename(&answers, &hangs).unwrap();
         folder.cores(100, 100);
@@ -346,6 +378,9 @@ mod tests {
         let asked = Instant::now();
         assert_eq!(loads.now(false).await.processor.celsius, Some(61));
         assert!(asked.elapsed() >= BETWEEN);
-        assert!(!loads.is_told && loads.computer.is_some());
+        assert!(loads.computer.is_some());
+        loads.now(false).await;
+        assert_eq!(told("it is known again how busy the computer is"), 1);
+        assert_eq!(told("nobody says"), 1);
     }
 }

@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import type { Page } from '@playwright/test';
 
 import { expect, test, Way } from '../streamer.ts';
@@ -6,7 +8,7 @@ const group = (page: Page, name: string) => page.getByRole('region', { name });
 /** The line that begins with this. */
 const line = (page: Page, of: string, name: string) =>
   group(page, of).getByRole('listitem').filter({ has: page.locator('b', { hasText: new RegExp(`^${name}`) }) });
-const link = (page: Page, name: string) => page.getByRole('navigation').getByRole('link', { name });
+const link = (page: Page, name: string) => page.getByRole('navigation').getByRole('link', { name, exact: true });
 
 test('Stav says what comes, what goes out and how the computer is', async ({ page, press, streamer }) => {
   await streamer.command('broadcast', { on: true });
@@ -91,6 +93,53 @@ test('what has no alert is told on every page', async ({ page, press, streamer }
   await press(link(page, 'Ovládanie'));
   await streamer.pretends('outputs', { ndi: { ...lost, signal: 'ok', error: null } });
   await expect(well).toBeVisible();
+});
+
+test('an alert for something else does not hide it', async ({ page, streamer }) => {
+  await streamer.pretends('disk/room', { hours: 5 });
+  await streamer.pretends('outputs', { ndi: null });
+  const notice = page.getByRole('alert').getByRole('link');
+  await expect(notice).toHaveText('Na záznam ostáva miesto už len na 5 h');
+  await expect(notice).toHaveText('Na záznam ostáva miesto už len na 5 h+1', { timeout: 8000 });
+  await expect(notice).toHaveAttribute('title', /\nNiečo nejde$/);
+  await streamer.pretends('disk/room', { hours: 50 });
+  await expect(notice).toHaveText('Niečo nejde');
+});
+
+test('nothing is called well while the engine does not answer', async ({ page, press }) => {
+  const well = page.getByRole('link', { name: 'Všetko ide' });
+  await expect(well).toBeVisible();
+  // As it is while the graphics card hangs: the connection is there, and the state does not change. A 503 would be an
+  // error in the console, so it is an answer that says nothing.
+  await page.route(/\/api\/v1\/(inputs|outputs)$/, (route) => route.fulfill({ json: {} }));
+  await expect(well).toBeHidden();
+  await press(link(page, 'Stav'));
+  await expect(line(page, 'Odchádza', 'NDI')).toHaveText('NDInedá sa zistiť');
+  await expect(page.locator('.app')).not.toContainText('Všetko ide', { useInnerText: true });
+  await page.unroute(/\/api\/v1\/(inputs|outputs)$/);
+  await expect(well).toBeVisible();
+});
+
+test('a login that has run out takes the keys from nobody', async ({ page, streamer }) => {
+  // Cloudflare between the page and streamer. Playwright cannot give WebKit a redirect itself.
+  let asked = 0;
+  const login = createServer((_, answer) => {
+    asked += 1;
+    answer.writeHead(302, { location: 'https://login.invalid/', 'access-control-allow-origin': '*' }).end();
+  });
+  await new Promise<void>((resolve) => login.listen(0, '127.0.0.1', resolve));
+  const at = `http://127.0.0.1:${(login.address() as AddressInfo).port}/`;
+  await page.evaluate((at) => {
+    const fetches = window.fetch;
+    window.fetch = (request) => fetches(at, { redirect: (request as Request).redirect });
+  }, at);
+  await expect.poll(() => asked).toBeGreaterThan(6);
+  // It is the same page, and it goes on.
+  expect(await page.evaluate(() => window.fetch.toString())).toContain('redirect');
+  await streamer.command('preview', { source: 'pro' });
+  await expect(page.getByRole('button', { name: /^PRO/ })).toContainText('v náhľade');
+  await expect(page.getByRole('link', { name: 'Všetko ide' })).toBeHidden();
+  login.close();
 });
 
 test('the rate begins anew after a pause', async ({ page, press, streamer }) => {
@@ -185,8 +234,8 @@ test('what an answer said before the device slept is not called well after it', 
     const now = Date.now;
     Date.now = () => now() + 60_000;
   });
-  await expect(page.locator('.fact.old')).not.toHaveCount(0);
-  await expect(programs.locator('i:not(.none)')).toHaveCount(0);
+  // As it was, and not as if the answer had come and said nothing.
+  await expect(page.getByRole('region', { name: 'Programy' }).locator('.fact.old > i.none')).toHaveCount(4, { timeout: 2000 });
   answer();
   await expect(programs.locator('i:not(.none)')).toHaveCount(4);
 });

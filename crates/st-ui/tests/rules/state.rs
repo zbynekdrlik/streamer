@@ -96,11 +96,9 @@ fn what_does_not_come_is_seen_at_once() {
 
     let all = arrives(&with_signal(2, "lost", json!({})), Some(&there), None);
     assert_eq!(lines(&all)[3], (Bad, "Stránka POST", "", "neprichádza", ""));
-    for (signal, says) in [("late", "vypadáva"), ("lost", "neprichádza"), ("off", "neprichádza")] {
-        let sound = inputs(json!({"sound": {"signal": signal, "lost": 72_000}}));
-        let all = arrives(&state(json!({})), Some(&sound), None);
-        assert_eq!(lines(&all)[1], (Bad, "Zvuk", SOUND.2, says, "chýbalo 1,5 s zvuku"));
-    }
+    let sound = inputs(json!({"sound": {"signal": "lost", "lost": 72_000}}));
+    let all = arrives(&state(json!({})), Some(&sound), None);
+    assert_eq!(lines(&all)[1], (Bad, "Zvuk", SOUND.2, "neprichádza", "chýbalo 1,5 s zvuku"));
 }
 
 #[test]
@@ -132,8 +130,17 @@ fn sound_that_comes_too_late_is_not_called_well() {
         let (mood, _, _, says, more) = lines(&all)[1];
         (mood, says.to_owned(), more.to_owned())
     };
-    assert_eq!(sound(0), (Bad, "vypadáva".into(), "prichádza neskoro".into()));
-    assert_eq!(sound(48), (Bad, "vypadáva".into(), "chýbalo 1 ms zvuku".into()));
+    // What was lost in the morning is not why it is silent now.
+    for lost in [0, 48] {
+        assert_eq!(sound(lost), (Bad, "vypadáva".into(), "prichádza neskoro".into()));
+    }
+    let more = |sound: Value| {
+        let there = inputs(json!({"sound": sound}));
+        arrives(&state(json!({})), Some(&there), None)[1].more.clone()
+    };
+    assert_eq!(more(json!({"signal": "off"})), "", "it has not come since the start");
+    assert_eq!(more(json!({"underruns": 2})), "2 výpadky", "it was late and is there again");
+    assert_eq!(more(json!({"underruns": 2, "lost": 96})), "chýbalo 2 ms zvuku");
 }
 
 #[test]
@@ -155,14 +162,79 @@ fn what_is_over_in_a_moment_is_no_trouble() {
         health = health.sees(is_bad, now_ms);
         health
     };
-    assert_eq!(seen(false, 0), Health::Well);
-    assert_eq!(seen(true, 1000), Health::Ill(1000));
-    assert_eq!(seen(true, 5999), Health::Ill(1000));
-    assert_eq!(seen(false, 6000), Health::Well);
-    assert_eq!(seen(true, 7000), Health::Ill(7000));
-    assert_eq!(seen(true, 12_000), Health::Bad);
-    assert_eq!(seen(true, 12_001), Health::Bad);
-    assert_eq!(seen(false, 12_002), Health::Well);
+    let (well, bad) = (Some(false), Some(true));
+    assert_eq!(seen(well, 0), Health::Well);
+    assert_eq!(seen(bad, 1000), Health::Ill(1000));
+    assert_eq!(seen(bad, 5999), Health::Ill(1000));
+    assert_eq!(seen(well, 6000), Health::Well);
+    assert_eq!(seen(bad, 7000), Health::Ill(7000));
+    assert_eq!(seen(bad, 12_000), Health::Bad);
+    assert_eq!(seen(bad, 12_001), Health::Bad);
+    assert_eq!(seen(well, 12_002), Health::Well);
+}
+
+/// Nothing is well by that, and what was wrong still is.
+#[test]
+fn what_nobody_knows_is_not_called_well() {
+    assert_eq!(Health::default(), Health::Unknown);
+    for (before, after) in [
+        (Health::Unknown, Health::Unknown),
+        (Health::Well, Health::Unknown),
+        (Health::Ill(1000), Health::Ill(1000)),
+        (Health::Bad, Health::Bad),
+    ] {
+        assert_eq!(before.sees(None, 9000), after);
+    }
+    assert_eq!(Health::Unknown.sees(Some(true), 9000), Health::Ill(9000));
+}
+
+/// The bar has room for one, and what it says already does not have to be said again.
+#[test]
+fn only_what_has_no_alert_is_news() {
+    let news =
+        |facts: Vec<Fact>| facts.iter().filter(|it| it.is_news()).map(|it| it.name).collect::<Vec<_>>();
+    let alert = |code: &str, source: Option<&str>| json!({"code": code, "source": source, "text": "x"});
+    let lost = |alerts: Value| {
+        let mut state = with_signal(0, "lost", json!({"alerts": alerts}));
+        state.sources[1].signal = st_api::Signal::Lost;
+        news(arrives(&state, Some(&inputs(json!({"sound": {"signal": "late"}}))), None))
+    };
+    assert_eq!(lost(json!([])), ["Obraz zo strihu", "Zvuk", "Stránka PRE"]);
+    assert_eq!(lost(json!([alert("no_picture", Some("pro"))])), ["Zvuk", "Stránka PRE"]);
+    assert_eq!(lost(json!([alert("no_picture", Some("pre"))])), ["Obraz zo strihu", "Zvuk"]);
+    // Its picture comes, and is black. No alert says that.
+    let black = inputs(json!({"picture": {"hasSignal": false}}));
+    let late = with_signal(1, "late", json!({"alerts": [alert("no_picture", Some("pro"))]}));
+    assert_eq!(news(arrives(&late, Some(&black), None)), ["Obraz zo strihu"]);
+
+    let out = |alerts: Value| {
+        let state = state(json!({
+            "broadcast": {"on": true, "state": "retrying"}, "recording": {"on": true, "state": "failed", "fitsHours": 0},
+            "alerts": alerts,
+        }));
+        let away = sent(json!({"recording": {"freeBytes": null}}));
+        let mut all = news(departs(&state, &away, NOW, &at));
+        all.extend(news(computer(Some(&state), away.now(), false, None)));
+        all
+    };
+    let all = ["Vysielanie", "Záznam", "Disk na záznam"];
+    assert_eq!(out(json!([])), all);
+    for (n, code) in ["broadcast_down", "recording_failed", "disk_low"].into_iter().enumerate() {
+        let mut others = all.to_vec();
+        others.remove(n);
+        assert_eq!(out(json!([alert(code, None)])), others, "{code}");
+    }
+}
+
+/// A single picture is over at once, and Stav has it for a minute all the same.
+#[test]
+fn pictures_that_are_missing_again_and_again_are_news() {
+    let last = |ago: u64| {
+        let left_out = json!({"pictures": {"leftOut": 1, "leftOutAtMs": NOW - ago}});
+        let line = departs(&state(json!({})), &sent(left_out), NOW, &at).remove(3);
+        (line.mood, line.is_news())
+    };
+    assert_eq!([last(0), last(2999), last(3000)], [(Bad, true), (Bad, true), (Bad, false)]);
 }
 
 #[test]

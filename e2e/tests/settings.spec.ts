@@ -4,7 +4,7 @@ import { expect, test, Way } from '../streamer.ts';
 
 const field = (page: Page, name: string) => page.getByRole('textbox', { name });
 const group = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
-const link = (page: Page, name: string) => page.getByRole('navigation').getByRole('link', { name });
+const link = (page: Page, name: string) => page.getByRole('navigation').getByRole('link', { name, exact: true });
 
 test.beforeEach(async ({ page, press }) => {
   await press(link(page, 'Nastavenia'));

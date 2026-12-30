@@ -90,6 +90,11 @@ pub fn sound(samples: u64) -> String {
     }
 }
 
+/// So many times the sound was not there when it had to be heard.
+pub fn gaps(times: u64) -> String {
+    format!("{times} {}", plural(times, ["výpadok", "výpadky", "výpadkov"]))
+}
+
 /// So many times a program ended by itself.
 pub fn falls(times: u32) -> String {
     format!("{times} {}", plural(times.into(), ["pád", "pády", "pádov"]))

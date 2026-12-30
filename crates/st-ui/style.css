@@ -185,6 +185,7 @@ html:has(.plain) { scroll-padding: 64px 0; }
 }
 /* The pages by their pictures only, so a notice has room. */
 @media (max-width: 620px), (max-height: 500px) and (orientation: landscape) {
+  .bar { gap: 10px; }
   .pages { gap: 4px; }
   .pages a { padding: 0 10px; font-size: 0; }
   .pages svg { display: block; }

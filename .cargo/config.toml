@@ -1,0 +1,4 @@
+# What cargo runs here (tests, mutants, `cargo run`) is a test run for dstack: a Dante device of it serves on the loopback only
+# and is refused on any other address, so none ever shows up in the network of a house. The programs of a release do not see it.
+[env]
+DSTACK_TEST_LOOPBACK = "1"

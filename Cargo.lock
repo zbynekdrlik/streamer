@@ -1292,8 +1292,8 @@ dependencies = [
 
 [[package]]
 name = "dlink"
-version = "1.6.0"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.6.0#abbdc2d02460151b210706b0ec1f27d4f594b128"
+version = "1.7.0"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.7.0#c6ce41e391c12f90fb4584e4265ffa99ca59b3f1"
 dependencies = [
  "dstack",
  "dstack-audio-io",
@@ -1345,8 +1345,8 @@ checksum = "669a445ee724c5c69b1b06fe0b63e70a1c84bc9bb7d9696cd4f4e3ec45050408"
 
 [[package]]
 name = "dstack"
-version = "1.6.0"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.6.0#abbdc2d02460151b210706b0ec1f27d4f594b128"
+version = "1.7.0"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.7.0#c6ce41e391c12f90fb4584e4265ffa99ca59b3f1"
 dependencies = [
  "dstack-audio-io",
  "dsync-ptp",
@@ -1369,13 +1369,13 @@ dependencies = [
 
 [[package]]
 name = "dstack-audio-io"
-version = "1.6.0"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.6.0#abbdc2d02460151b210706b0ec1f27d4f594b128"
+version = "1.7.0"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.7.0#c6ce41e391c12f90fb4584e4265ffa99ca59b3f1"
 
 [[package]]
 name = "dstack-resample"
-version = "1.6.0"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.6.0#abbdc2d02460151b210706b0ec1f27d4f594b128"
+version = "1.7.0"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.7.0#c6ce41e391c12f90fb4584e4265ffa99ca59b3f1"
 dependencies = [
  "rubato",
 ]
@@ -2880,7 +2880,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 [[package]]
 name = "mdns-sd"
 version = "0.21.6"
-source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.6.0#abbdc2d02460151b210706b0ec1f27d4f594b128"
+source = "git+https://github.com/zbynekdrlik/dstack?tag=v1.7.0#c6ce41e391c12f90fb4584e4265ffa99ca59b3f1"
 dependencies = [
  "fastrand",
  "flume",
@@ -4684,7 +4684,7 @@ dependencies = [
 
 [[package]]
 name = "st-api"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "schemars",
  "serde",
@@ -4694,7 +4694,7 @@ dependencies = [
 
 [[package]]
 name = "st-beside"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "sd-notify",
  "st-send",
@@ -4706,7 +4706,7 @@ dependencies = [
 
 [[package]]
 name = "st-card"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "card-compute",
  "card-encode 2.12.0",
@@ -4720,7 +4720,7 @@ dependencies = [
 
 [[package]]
 name = "st-core"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4730,7 +4730,7 @@ dependencies = [
 
 [[package]]
 name = "st-desk"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4745,7 +4745,7 @@ dependencies = [
 
 [[package]]
 name = "st-engine"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "burn-geom",
@@ -4780,7 +4780,7 @@ dependencies = [
 
 [[package]]
 name = "st-ndi"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "av-ndi",
@@ -4797,7 +4797,7 @@ dependencies = [
 
 [[package]]
 name = "st-out"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4818,7 +4818,7 @@ dependencies = [
 
 [[package]]
 name = "st-pages"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4835,14 +4835,14 @@ dependencies = [
 
 [[package]]
 name = "st-picture"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "thiserror 2.0.27",
 ]
 
 [[package]]
 name = "st-send"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "rml_rtmp",
  "tokio",
@@ -4851,7 +4851,7 @@ dependencies = [
 
 [[package]]
 name = "st-server"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "aide",
  "anyhow",
@@ -4887,7 +4887,7 @@ dependencies = [
 
 [[package]]
 name = "st-sim"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4912,7 +4912,7 @@ dependencies = [
 
 [[package]]
 name = "st-sound"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "oxideav-aac",
  "symphonia-codec-aac",
@@ -4922,7 +4922,7 @@ dependencies = [
 
 [[package]]
 name = "st-tray"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4940,7 +4940,7 @@ dependencies = [
 
 [[package]]
 name = "st-ui"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "console_error_panic_hook",
  "futures-util",
@@ -4961,7 +4961,7 @@ dependencies = [
 
 [[package]]
 name = "st-view"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "clap",

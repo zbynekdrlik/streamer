@@ -5,7 +5,7 @@ members = ["crates/*"]
 exclude = ["crates/st-intake"]
 
 [workspace.package]
-version = "0.14.0"
+version = "0.15.0"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
@@ -27,7 +27,7 @@ camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0
 card-compute = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0" }
 card-encode = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0", features = ["vulkan"] }
 card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0", features = ["vulkan"] }
-dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.6.0" }
+dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.7.0" }
 av-ndi = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0" }
 grid-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0" }
 recording-file = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.12.0" }
@@ -78,6 +78,10 @@ all = { level = "deny", priority = -1 }
 [profile.dev.package.oxideav-aac]
 opt-level = 3
 [profile.dev.package.astack-core]
+opt-level = 3
+[profile.dev.package.dstack-resample]
+opt-level = 3
+[profile.dev.package.rubato]
 opt-level = 3
 
 # cargo-mutants builds with this profile.

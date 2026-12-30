@@ -2,8 +2,8 @@
 
 use jiff::tz::TimeZone;
 use st_api::{
-    AlertCode, Command, NdiOutput, OnAir, OnArgs, Outputs, PictureInput, PicturesMade, PreviewArgs, Resends,
-    Settings, Signal, SoundInput, SourceId, State, Switch, Writing,
+    AlertCode, Command, DanteOutput, NdiOutput, OnAir, OnArgs, Outputs, PictureInput, PicturesMade,
+    PreviewArgs, Resends, Settings, Signal, SoundInput, SourceId, State, Switch, Writing,
 };
 use st_core::{News, Now, Setup, Streamer, Wanted};
 use st_desk::Counts;
@@ -281,7 +281,9 @@ fn what_goes_out_is_counted() {
         (None, Some(40 * 3600 * SECOND + 5_000_000_000))
     );
     let ndi = NdiOutput { name: "STREAM-SNV (stream)".into(), signal: Signal::Ok, receivers: 2, error: None };
-    assert_eq!(new.ndi, Some(ndi.clone()));
+    let channels = ["PGM L", "PGM R"].map(String::from);
+    let dante = DanteOutput { channels, signal: Signal::Ok, is_taken: true, silent: 0 };
+    assert_eq!((&new.ndi, &new.dante), (&Some(ndi.clone()), &Some(dante.clone())));
 
     bench.wait(1_000);
     let well = PicturesMade { made: 30, takes_ms: Some(21), ..PicturesMade::default() };
@@ -303,15 +305,18 @@ fn what_goes_out_is_counted() {
 
     let before = outputs(&bench).pictures;
     let lost = NdiOutput { signal: Signal::Lost, error: Some("no nstack".into()), ..ndi };
-    let trouble = Trouble { late: 4, left_out: 3, ndi: Some(Some(lost.clone())) };
+    let alone = DanteOutput { is_taken: false, silent: 480, ..dante };
+    let trouble =
+        Trouble { late: 4, left_out: 3, ndi: Some(Some(lost.clone())), dante: Some(Some(alone.clone())) };
     bench.pretend(Pretended::Trouble(trouble)).wait(1_000);
     let now = outputs(&bench);
     let (made, wall_ms) = (before.made + 27, bench.now.wall_ms);
     let pictures = PicturesMade { made, late: 4, left_out: 3, left_out_at_ms: Some(wall_ms - 900), ..before };
-    assert_eq!((now.pictures, now.ndi), (pictures, Some(lost.clone())));
+    assert_eq!((now.pictures, now.ndi, &now.dante), (pictures, Some(lost.clone()), &Some(alone.clone())));
     bench.pretend(Pretended::Trouble(Trouble::default())).pretend(Pretended::Room(2)).wait(1_000);
     let now = outputs(&bench);
-    assert_eq!((now.ndi, now.recording.free_bytes), (Some(lost), Some(2 * 3600 * SECOND + 5_000_000_000)));
-    bench.pretend(Pretended::Trouble(Trouble { ndi: Some(None), ..Trouble::default() }));
-    assert_eq!(outputs(&bench).ndi, None);
+    assert_eq!((now.ndi, now.dante), (Some(lost), Some(alone)));
+    assert_eq!(now.recording.free_bytes, Some(2 * 3600 * SECOND + 5_000_000_000));
+    bench.pretend(Pretended::Trouble(Trouble { ndi: Some(None), dante: Some(None), ..Trouble::default() }));
+    assert_eq!((outputs(&bench).ndi, outputs(&bench).dante), (None, None));
 }

@@ -1,8 +1,8 @@
 //! What would have gone out by now, and how the computer would be.
 
 use st_api::{
-    BroadcastSent, Computer, Load, NdiOutput, Outputs, PicturesMade, Program, ProgramId, RecordingWritten,
-    Runs, Signal,
+    BroadcastSent, Computer, DanteOutput, Load, NdiOutput, Outputs, PicturesMade, Program, ProgramId,
+    RecordingWritten, Runs, Signal,
 };
 use st_core::Now;
 
@@ -22,6 +22,8 @@ pub struct Trouble {
     pub left_out: u64,
     /// From now on. Inside, none is a `streamer-ndi` that says nothing.
     pub ndi: Option<Option<NdiOutput>>,
+    /// Inside, none is a computer that does not send it.
+    pub dante: Option<Option<DanteOutput>>,
 }
 
 #[derive(Clone, Debug)]
@@ -36,11 +38,13 @@ pub(crate) struct Departures {
     /// The file that is written, and how long it is.
     file: Option<(String, u64)>,
     ndi: Option<NdiOutput>,
+    dante: Option<DanteOutput>,
 }
 
 impl Departures {
     pub fn new(box_name: &str, now: Now) -> Self {
         let name = format!("{} (stream)", box_name.to_uppercase());
+        let channels = ["PGM L", "PGM R"].map(Into::into);
         Self {
             since_ms: now.wall_ms,
             counted: place(now),
@@ -50,6 +54,7 @@ impl Departures {
             sent: 0,
             file: None,
             ndi: Some(NdiOutput { name, signal: Signal::Ok, receivers: 2, error: None }),
+            dante: Some(DanteOutput { channels, signal: Signal::Ok, is_taken: true, silent: 0 }),
         }
     }
 
@@ -57,6 +62,7 @@ impl Departures {
         self.late = self.late.saturating_add(trouble.late);
         self.left_out = self.left_out.saturating_add(trouble.left_out);
         self.ndi = trouble.ndi.unwrap_or(self.ndi.take());
+        self.dante = trouble.dante.unwrap_or(self.dante.take());
     }
 
     /// `is_connected` says whether restreamer takes the broadcast, and `file` which one is written. Says whether a
@@ -97,6 +103,7 @@ impl Departures {
                 left_out: 0,
             },
             ndi: self.ndi.clone(),
+            dante: self.dante.clone(),
         }
     }
 }

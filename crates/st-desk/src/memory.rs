@@ -67,6 +67,17 @@ struct OnDisk {
     is_failing: AtomicBool,
 }
 
+impl OnDisk {
+    /// Hears whether the file took something, and logs only the first failure and the end of it.
+    fn hear(&self, done: &io::Result<()>, path: &Path) {
+        match (self.is_failing.swap(done.is_err(), Ordering::Relaxed), done) {
+            (false, Err(e)) => error!("cannot write {}, it is tried again and again: {e}", path.display()),
+            (true, Ok(())) => info!("{} is written again", path.display()),
+            _ => {}
+        }
+    }
+}
+
 impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Send + 'static> Memory<T> {
     /// Reads the file and starts to keep it.
     pub fn open(path: PathBuf) -> io::Result<(Self, Remembered<T>)> {
@@ -212,14 +223,7 @@ fn keep<T: Serialize>(path: &Path, jobs: &Receiver<Job<T>>, disk: &OnDisk, sign:
         let mut job = match jobs.recv_timeout(sign) {
             Ok(job) => job,
             Err(RecvTimeoutError::Timeout) => {
-                let sign = give_sign(path);
-                match (disk.is_failing.swap(sign.is_err(), Ordering::Relaxed), sign) {
-                    (false, Err(e)) => {
-                        error!("{} takes no time, it is tried again and again: {e}", path.display())
-                    }
-                    (true, Ok(())) => info!("{} takes the time again", path.display()),
-                    _ => {}
-                }
+                disk.hear(&give_sign(path), path);
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => return,
@@ -227,20 +231,12 @@ fn keep<T: Serialize>(path: &Path, jobs: &Receiver<Job<T>>, disk: &OnDisk, sign:
         let mut is_end = false;
         loop {
             job = jobs.try_iter().last().unwrap_or(job);
-            match write(path, &job.value) {
-                Ok(()) => {
-                    if disk.is_failing.swap(false, Ordering::Relaxed) {
-                        info!("{} is written again", path.display());
-                    }
-                    disk.number.store(job.number, Ordering::Relaxed);
-                    break;
-                }
+            let done = write(path, &job.value);
+            disk.hear(&done, path);
+            match done {
+                Ok(()) => break disk.number.store(job.number, Ordering::Relaxed),
                 Err(e) if is_end => return error!("the last change is lost: {e}"),
-                Err(e) => {
-                    if !disk.is_failing.swap(true, Ordering::Relaxed) {
-                        error!("cannot write {}, it is tried again and again: {e}", path.display());
-                    }
-                }
+                Err(_) => {}
             }
             match jobs.recv_timeout(AGAIN) {
                 Ok(newer) => job = newer,

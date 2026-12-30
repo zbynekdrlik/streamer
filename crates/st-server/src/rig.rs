@@ -340,7 +340,13 @@ async fn change(
     }
 }
 
-async fn schema() -> Json<Value> {
+/// As dcontroller calls itself when it passes on what a person has confirmed on its page.
+const PRESSED: &str = "dcontroller-page";
+
+/// The sound may be put right during a broadcast. dcontroller has a button for it only when this says so, and then it
+/// must not be refused. Nobody can press it when the engine does not answer.
+async fn schema(Shared(rig): Shared<App>) -> Json<Value> {
+    let is_live = rig.counts.link.ask(Ask::IsPerson { client: PRESSED.into() }).await.unwrap_or(false);
     let number = |title: &str, unit: &str, all: RangeInclusive<u32>| {
         let (least, most) = all.into_inner();
         json!({"type": "integer", "title": title, "unit": unit, "minimum": least, "maximum": most})
@@ -349,6 +355,10 @@ async fn schema() -> Json<Value> {
         let about = "Prázdna, keď taká stránka nie je";
         json!({"type": "string", "title": title, "description": about, "maxLength": Settings::LONGEST_ADDRESS})
     };
+    let mut sound = number("Ako dlho čaká zvuk na obraz", "ms", Settings::SOUND_MS);
+    if is_live {
+        sound["x-live"] = true.into();
+    }
     Json(json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "streamer",
@@ -360,7 +370,7 @@ async fn schema() -> Json<Value> {
             "post": address("Adresa stránky POST"),
             "tailMs": number("Koľko sa nahráva ešte po strihu na POST", "ms", Settings::TAIL_MS),
             "keepFreeGb": number("Koľko miesta na disku ostane voľného", "GB", Settings::KEEP_FREE_GB),
-            "soundMs": number("Ako dlho čaká zvuk na obraz", "ms", Settings::SOUND_MS),
+            "soundMs": sound,
         },
         "required": ["version", "fadeMs", "pre", "post", "tailMs", "keepFreeGb", "soundMs"],
         "additionalProperties": false,

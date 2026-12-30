@@ -26,6 +26,10 @@ const API: &str = include_str!("../../../docs/API.md");
 const COMPUTER: &str = "stream-test";
 
 async fn simulator(folder: Option<PathBuf>) -> SocketAddr {
+    simulator_of(&["companion"], folder).await
+}
+
+async fn simulator_of(people: &[&str], folder: Option<PathBuf>) -> SocketAddr {
     let setup = Setup {
         version: "1.2.3".into(),
         box_name: COMPUTER.into(),
@@ -35,7 +39,7 @@ async fn simulator(folder: Option<PathBuf>) -> SocketAddr {
             post: "http://a/post".into(),
             ..Settings::default()
         },
-        people: vec!["companion".into()],
+        people: people.iter().map(|&name| name.into()).collect(),
     };
     let simulator = st_sim::start(setup, folder).unwrap();
     let beside = st_sim::control(simulator.pretend, simulator.pages);
@@ -220,7 +224,9 @@ async fn whoever_was_too_late_hears_it() {
                         assert_eq!(client.as_deref(), Some("dcontroller"));
                         reply.send(&changed);
                     }
-                    Ask::Inputs | Ask::Outputs => unreachable!("the settings do not need them"),
+                    Ask::Inputs | Ask::Outputs | Ask::IsPerson { .. } => {
+                        unreachable!("the settings do not need them")
+                    }
                 }
             }
         });
@@ -351,6 +357,32 @@ async fn wrong_settings_are_refused_with_the_field() {
     let (code, body) = fetch(address, "PUT", "/api/config", headers, good).await;
     assert_eq!(code, 403, "a page from elsewhere: {body}");
     assert_eq!(settings(address).await, before);
+}
+
+/// dcontroller has a button for a late sound only where the schema says that it is taken during a broadcast.
+#[tokio::test]
+async fn the_schema_says_whether_a_late_sound_may_be_put_right_live() {
+    let live = |schema: &Value| schema["properties"]["soundMs"].get("x-live").cloned();
+    let address = simulator(None).await;
+    assert_eq!(live(&get(address, "/api/schema").await), None, "nobody named dcontroller's page here");
+
+    let address = simulator_of(&["companion", "dcontroller-page"], None).await;
+    post(address, "/program", json!({"source": "pro", "kind": "cut"})).await;
+    post(address, "/broadcast", json!({"on": true})).await;
+    let schema = get(address, "/api/schema").await;
+    assert_eq!(live(&schema), Some(json!(true)));
+    assert_eq!(schema.to_string().matches("x-live").count(), 1, "it is the sound only");
+    for (client, status) in [("dcontroller", 403), ("dcontroller-page", 200)] {
+        let headers = format!("if-match: *\r\nx-client: {client}\r\n");
+        let new = Some(other("soundMs", 90));
+        assert_eq!(fetch(address, "PUT", "/api/config", &headers, new).await.0, status, "{client}");
+    }
+    assert_eq!(get(address, "/api/v1/state").await["broadcast"]["on"], true);
+
+    // The form is made from it also when the engine does not answer. Nothing is taken then.
+    let (link, _) = Link::new();
+    let address = serve(Identity::named(COMPUTER), link, Router::new()).await;
+    assert_eq!(live(&get(address, "/api/schema").await), None);
 }
 
 /// dcontroller makes its form from it.

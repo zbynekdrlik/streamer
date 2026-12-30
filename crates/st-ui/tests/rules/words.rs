@@ -1,7 +1,7 @@
 use st_api::{ErrorCode, Warning};
 use st_ui::words::{
-    Moment, lasts, length, lost, lufs, missed, moment, no_picture, notice, plural, rate, seconds,
-    since_start, size, sound, unheard, waiting,
+    Moment, falls, fits, lasts, length, lost, lufs, missed, moment, no_picture, notice, plural, rate,
+    seconds, since_start, size, sound, unheard, waiting,
 };
 use wstack_listen::rules::Phase;
 use wstack_state::ErrorInfo;
@@ -103,6 +103,12 @@ fn an_amount_is_written_with_its_word() {
     assert_eq!([0, 1, 2, 4, 5, 22].map(hours), ["hodín", "hodina", "hodiny", "hodiny", "hodín", "hodín"]);
     let right = ["chýbal 1 obraz", "chýbali 4 obrazy", "chýbalo 5 obrazov"];
     assert_eq!([1, 4, 5].map(missed), right);
+    assert_eq!([1, 4, 5].map(falls), ["1 pád", "4 pády", "5 pádov"]);
+    assert_eq!(
+        [0, 1, 3, 26].map(fits),
+        ["menej než hodina", "ešte 1 hodina", "ešte 3 hodiny", "ešte 26 hodín"]
+    );
+    assert_eq!([1, 47].map(sound), ["menej než 1 ms zvuku"; 2]);
     let samples = [48, 47_999, 48_000, 2_879_999, 2_880_000];
     assert_eq!(samples.map(sound), ["1 ms zvuku", "999 ms zvuku", "1 s zvuku", "60 s zvuku", "1 min zvuku"]);
     assert_eq!([0, 19_049, 19_050].map(rate), ["0,0 Mbit/s", "19,0 Mbit/s", "19,1 Mbit/s"]);

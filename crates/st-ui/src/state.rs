@@ -3,11 +3,11 @@
 use std::cmp::Ordering;
 
 use st_api::{
-    AlertCode, Computer, Inputs, Load, OnAir, Outputs, Program, ProgramId, Runs, Signal, SourceId, State,
-    Writing,
+    AlertCode, Computer, Inputs, Load, OnAir, Outputs, PictureInput, Program, ProgramId, Runs, Signal,
+    SourceId, State, Writing,
 };
 
-use crate::control::Mood;
+use crate::control::{Mood, signal};
 use crate::words;
 
 /// One line. What is empty is not shown.
@@ -20,8 +20,6 @@ pub struct Fact {
     pub says: String,
     /// Small under that.
     pub more: String,
-    /// For whoever looks closer, in English.
-    pub why: Option<String>,
 }
 
 impl Fact {
@@ -38,6 +36,11 @@ impl Fact {
     }
 }
 
+/// How it was when the connection was lost. Nobody knows whether it still is.
+pub fn unsure(facts: Vec<Fact>) -> Vec<Fact> {
+    facts.into_iter().map(|fact| Fact { mood: Mood::Off, ..fact }).collect()
+}
+
 /// What nobody could tell.
 const UNKNOWN: &str = "nedá sa zistiť";
 
@@ -52,8 +55,10 @@ pub struct Outage {
 }
 
 impl Outage {
-    /// The page has this state from now on. One that came during an outage does not know when that began.
-    pub fn sees(&mut self, state: &State) {
+    /// The page has this state from now on, or none while it has no connection. One that comes during an outage does not
+    /// know when that began.
+    pub fn sees(&mut self, state: Option<&State>) {
+        let Some(state) = state else { return *self = Self::default() };
         let comes = !is_missing(signal(state, SourceId::Pro));
         let was = self.comes.replace(comes);
         if comes {
@@ -73,10 +78,6 @@ fn is_missing(signal: Signal) -> bool {
     matches!(signal, Signal::Lost | Signal::Off)
 }
 
-fn signal(state: &State, source: SourceId) -> Signal {
-    state.sources.iter().find(|it| it.id == source).map_or(Signal::Unknown, |it| it.signal)
-}
-
 fn comes(signal: Signal) -> (Mood, &'static str) {
     match signal {
         Signal::Ok => (Mood::Good, "ide"),
@@ -91,18 +92,26 @@ pub fn arrives(state: &State, inputs: Option<&Inputs>, missing_ms: Option<u64>) 
     let picture = inputs.and_then(|it| it.picture.as_ref());
     let sound = inputs.and_then(|it| it.sound.as_ref());
     let pro = signal(state, SourceId::Pro);
-    let (mood, says) = comes(pro);
+    // The strih works, but has nothing to send.
+    let is_black = !is_missing(pro) && picture.is_some_and(|it| it.has_signal == Some(false));
+    let (mood, says) = if is_black { (Mood::Bad, "je čierny") } else { comes(pro) };
     let about = match picture {
         _ if is_missing(pro) && state.program == SourceId::Pro => {
-            "v programe stojí posledný obraz, zvuk ide ďalej".into()
+            let picture = if pro == Signal::Lost { "stojí posledný obraz" } else { "je čierny obraz" };
+            let is_heard = sound.is_some_and(|it| it.signal == Signal::Ok);
+            format!("v programe {picture}{}", if is_heard { ", zvuk ide ďalej" } else { "" })
         }
+        Some(it) if is_black => format!("{} nemá obraz", it.from),
         Some(it) => {
             let late = it.latency_ms.map(|late| format!("oneskorenie {}", words::seconds(late)));
             [Some(it.from.clone()), late].into_iter().flatten().collect::<Vec<_>>().join(", ")
         }
         None => String::new(),
     };
-    let more = match picture.and_then(|it| it.lost) {
+    // For whoever watches it is the same whether a picture never came or came too late.
+    let unseen =
+        |it: &PictureInput| Some(it.lost? + it.surplus.map_or(0, |much| it.dropped.saturating_sub(much)));
+    let more = match picture.and_then(unseen) {
         _ if is_missing(pro) => missing_ms.map(|ms| format!("už {}", words::lasts(ms))).unwrap_or_default(),
         Some(0) => "nič sa nestratilo".into(),
         Some(lost) => words::missed(lost),
@@ -111,8 +120,9 @@ pub fn arrives(state: &State, inputs: Option<&Inputs>, missing_ms: Option<u64>) 
     let from_strih = Fact::new(mood, "Obraz zo strihu", says).about(about).more(more);
 
     let (mood, says) = comes(sound.map_or(Signal::Unknown, |it| it.signal));
-    let says = if says == "mešká" { "vypadáva" } else { says };
-    let more = match sound.map(|it| it.lost) {
+    let lost = sound.map(|it| it.lost);
+    let says = if says == "mešká" && lost > Some(0) { "vypadáva" } else { says };
+    let more = match lost {
         Some(0) => "nič sa nestratilo".into(),
         Some(samples) => format!("chýbalo {}", words::sound(samples)),
         None => String::new(),
@@ -132,18 +142,29 @@ pub fn arrives(state: &State, inputs: Option<&Inputs>, missing_ms: Option<u64>) 
 pub struct Sent {
     /// When each came, by a clock that never goes back, in ms.
     answers: Vec<(u64, Outputs)>,
+    has_paused: bool,
 }
 
 /// A key picture has the bits of many others, and one comes at least every two seconds. So a rate is over a few of them.
 const RATE_MS: u64 = 6000;
 
 impl Sent {
+    /// Nobody looks at the page. While its device sleeps, that clock can stand still.
+    pub fn pauses(&mut self) {
+        self.has_paused = true;
+    }
+
     /// None is an answer that did not come.
     pub fn hears(&mut self, outputs: Option<Outputs>, now_ms: u64) {
+        let has_paused = std::mem::take(&mut self.has_paused);
         let Some(outputs) = outputs else { return self.answers.clear() };
-        // Another count, after a new start of the engine.
-        self.answers
-            .retain(|(at, it)| it.since_ms == outputs.since_ms && now_ms.saturating_sub(*at) <= RATE_MS);
+        // Nothing went out since the last one. The time before a broadcast or in an outage does not belong to its rate.
+        let has_stood = self.now().is_some_and(|it| it.broadcast.bytes == outputs.broadcast.bytes);
+        // With another time the engine was started anew and counts from 0.
+        self.answers.retain(|(at, it)| {
+            let is_same = it.since_ms == outputs.since_ms && !has_paused && !has_stood;
+            is_same && now_ms.saturating_sub(*at) <= RATE_MS
+        });
         self.answers.push((now_ms, outputs));
     }
 
@@ -165,7 +186,12 @@ const FORGIVEN_MS: u64 = 60_000;
 /// `now_ms` is by the clock of the server.
 pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact> {
     let outputs = sent.now();
-    let since = |since: Option<u64>| since.map(|ms| format!("od {}", at(ms))).unwrap_or_default();
+    // It is the time at which somebody began it, and not that of an outage.
+    let since = |since: Option<u64>, mood| match since.map(at) {
+        Some(at) if mood == Mood::Bad => format!("zapnuté od {at}"),
+        Some(at) => format!("od {at}"),
+        None => String::new(),
+    };
 
     let it = &state.broadcast;
     let (mood, says) = match it.state {
@@ -178,9 +204,9 @@ pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact>
     let left_out = outputs.map_or(0, |it| it.broadcast.left_out);
     let about = match left_out {
         0 => format!("do restreamera{}", size.unwrap_or_default()),
-        left_out => format!("do restreamera {}", words::missed(left_out)),
+        left_out => format!("restreameru {}", words::missed(left_out)),
     };
-    let more = since(it.since_ms.filter(|_| it.on));
+    let more = since(it.since_ms.filter(|_| it.on), mood);
     let broadcast = Fact::new(mood, "Vysielanie", says).about(about).more(more);
 
     let it = &state.recording;
@@ -198,7 +224,7 @@ pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact>
         0 => it.file.clone().unwrap_or_default(),
         left_out => format!("v záznamoch {}", words::missed(left_out)),
     };
-    let more = since(it.since_ms.filter(|_| it.on));
+    let more = since(it.since_ms.filter(|_| it.on), mood);
     let recording = Fact::new(mood, "Záznam", says).about(about).more(more);
 
     let ndi = match outputs.map(|it| it.ndi.as_ref()) {
@@ -211,9 +237,10 @@ pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact>
             };
             Fact::new(Mood::Good, "NDI", "ide").about(it.name.clone()).more(more)
         }
+        // Why is said in English, for whoever is to help.
         Some(Some(it)) => {
-            let fact = Fact::new(Mood::Bad, "NDI", "nejde").about(it.name.clone());
-            Fact { why: it.error.clone(), ..fact }
+            let why = it.error.clone().unwrap_or_default();
+            Fact::new(Mood::Bad, "NDI", "nejde").about(it.name.clone()).more(why)
         }
     };
 
@@ -256,9 +283,9 @@ pub fn computer(state: &State, outputs: Option<&Outputs>, computer: Option<&Comp
     let free = outputs.and_then(|it| it.recording.free_bytes);
     let disk = state.recording.fits_hours.map(|hours| {
         let is_low = state.alerts.iter().any(|alert| alert.code == AlertCode::DiskLow);
-        let hours = format!("ešte {hours} {}", words::plural(hours.into(), ["hodina", "hodiny", "hodín"]));
         let about = free.map(|free| format!("{} voľných", words::size(free))).unwrap_or_default();
-        Fact::new(if is_low { Mood::Bad } else { Mood::Good }, "Disk na záznam", hours).about(about)
+        Fact::new(if is_low { Mood::Bad } else { Mood::Good }, "Disk na záznam", words::fits(hours))
+            .about(about)
     });
     let processor = computer.and_then(|it| load("Procesor", it.processor));
     let card = computer.and_then(|it| load("Grafická karta", it.card));
@@ -310,7 +337,7 @@ fn program(name: &'static str, it: &Program, at: At<'_>) -> Fact {
         Runs::Unknown => (Mood::Off, UNKNOWN),
     };
     let since = it.since_ms.map(|since| format!("od {}", at(since)));
-    let fell = (it.restarts > 0).then(|| format!("spadol {}×", it.restarts));
+    let fell = (it.restarts > 0).then(|| words::falls(it.restarts));
     let more: Vec<_> = [since, fell].into_iter().flatten().collect();
     Fact::new(mood, name, says).more(more.join(", "))
 }

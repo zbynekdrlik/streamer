@@ -83,9 +83,23 @@ pub fn missed(pictures: u64) -> String {
 /// How long so many samples of the sound last.
 pub fn sound(samples: u64) -> String {
     match samples / 48 {
-        ms @ 0..1000 => format!("{ms} ms zvuku"),
+        0 => "menej než 1 ms zvuku".into(),
+        ms @ 1..1000 => format!("{ms} ms zvuku"),
         ms @ 1000..60_000 => format!("{} zvuku", seconds(ms as u32)),
         ms => format!("{} zvuku", lasts(ms)),
+    }
+}
+
+/// So many times a program ended by itself.
+pub fn falls(times: u32) -> String {
+    format!("{times} {}", plural(times.into(), ["pád", "pády", "pádov"]))
+}
+
+/// So many hours of a recording fit on the disk.
+pub fn fits(hours: u32) -> String {
+    match hours {
+        0 => "menej než hodina".into(),
+        _ => format!("ešte {hours} {}", plural(hours.into(), ["hodina", "hodiny", "hodín"])),
     }
 }
 

@@ -5,7 +5,7 @@ use st_api::{
     Command, NdiOutput, OnAir, OnArgs, Outputs, PictureInput, PicturesMade, Resends, Signal, SoundInput,
     SourceId, State, Switch, Writing,
 };
-use st_core::{Now, Setup, Streamer, Wanted};
+use st_core::{News, Now, Setup, Streamer, Wanted};
 use st_desk::Counts;
 use st_sim::{Missing, Pretended, Trouble, World};
 
@@ -212,6 +212,21 @@ fn the_sound_of_the_strih_is_counted() {
     bench.pretend(Pretended::Missing(off)).wait(1_000);
     assert_eq!(counts(&bench), (Signal::Off, 8_940, 48_960));
     assert_eq!(bench.picture().lost, Some(0));
+}
+
+#[test]
+fn how_much_fits_is_news_once() {
+    let now = Now { wall_ms: 1_798_560_000_000, run_ms: 50 };
+    let mut world = World::new("stream-snv", TimeZone::UTC, now);
+    let mut said = || {
+        let news = world.follow(&Wanted::default(), now);
+        let hours = news.into_iter().filter_map(|it| if let News::Room(hours) = it { hours } else { None });
+        hours.collect::<Vec<_>>()
+    };
+    assert_eq!([said(), said(), said()], [vec![40], vec![], vec![]]);
+    world.pretend(Pretended::Room(3));
+    let said = |world: &mut World| world.follow(&Wanted::default(), now).len();
+    assert_eq!([said(&mut world), said(&mut world)], [1, 0]);
 }
 
 #[test]

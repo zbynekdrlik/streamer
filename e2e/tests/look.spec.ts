@@ -65,6 +65,40 @@ for (const [how, screen] of [
   });
 }
 
+test('what came of a press lies over no key', async ({ page, press, streamer }) => {
+  await streamer.signal('post', 'lost');
+  await expect(page.getByRole('alert').first()).toHaveText('POST nemá obraz (je v náhľade)');
+  await press(page.getByRole('button', { name: /^Strih$/ }));
+  const message = page.locator('.ws-message.ws-seen');
+  await expect(message).toHaveText('Do programu išlo niečo bez obrazu');
+  await page.waitForTimeout(300);
+  const over = (await message.boundingBox())!;
+  const keys = [page.getByRole('navigation'), ...[/^Strih$/, /^Prelínačka/].map((name) => page.getByRole('button', { name }))];
+  for (const key of keys) {
+    const { x, y, width, height } = (await key.boundingBox())!;
+    const isApart = x >= over.x + over.width || over.x >= x + width || y >= over.y + over.height || over.y >= y + height;
+    expect(isApart, JSON.stringify({ over, key: { x, y, width, height } })).toBe(true);
+  }
+});
+
+test('the longest notice hides nothing of Stav', async ({ page, streamer }) => {
+  await page.goto(`${streamer.address}/#stav`);
+  const since = page.getByRole('region', { name: 'Prichádza' }).getByRole('heading').locator('small');
+  await expect(since).not.toBeEmpty();
+  await streamer.signal('post', 'lost');
+  const notice = page.getByRole('alert').first().locator('span').first();
+  await expect(notice).toHaveText('POST nemá obraz (je v náhľade)');
+  await notice.evaluate((it, words) => (it.textContent = words), LONGEST);
+  const isFree = await since.evaluate((it) => {
+    const { left, right, top } = it.getBoundingClientRect();
+    return it === document.elementFromPoint((left + right) / 2, top + 1);
+  });
+  expect(isFree).toBe(true);
+  // The bar stays when somebody reads on, so the way back is always there.
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  await expect(page.getByRole('navigation')).toBeInViewport({ ratio: 1 });
+});
+
 test('a long notice does not move the keys of a tablet', async ({ page, streamer }) => {
   await page.setViewportSize({ width: 1024, height: 698 });
   await fits(page);

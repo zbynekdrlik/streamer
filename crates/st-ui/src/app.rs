@@ -18,6 +18,7 @@ use wstack_state::page::{Page, Remote};
 use crate::state::Outage;
 use crate::{control as rules, words};
 use control::Control;
+use sound::Hearing;
 use state::State;
 
 type Streamer = Remote<StreamerApi>;
@@ -73,13 +74,23 @@ pub fn App() -> impl IntoView {
     let clock = Clock::start(remote);
     provide_context(clock);
     window_event_listener(leptos::ev::keydown, press_once);
+    // It goes on while somebody looks at another page.
+    provide_context(Hearing::new());
+    provide_context(Ill::default());
     let open = RwSignal::new(Screen::asked());
-    window_event_listener(leptos::ev::hashchange, move |_| open.set(Screen::asked()));
+    window_event_listener(leptos::ev::hashchange, move |_| {
+        open.set(Screen::asked());
+        // Each begins at its top.
+        window().scroll_to_with_x_and_y(0.0, 0.0);
+    });
     // It is seen here also while nobody looks at it.
     let outage = RwSignal::new(Outage::default());
     provide_context(outage);
     Effect::new(move |_| {
-        remote.state.with(|state| state.as_deref().map(|state| outage.update(|outage| outage.sees(state))));
+        let is_away = remote.is_away.get();
+        remote.state.with(|state| {
+            outage.update(|outage| outage.sees(state.as_deref().filter(|_| !is_away)));
+        });
     });
 
     let said = RwSignal::new(None);
@@ -125,10 +136,15 @@ pub fn App() -> impl IntoView {
     }
 }
 
+/// Whether the page that is open shows something that is wrong. There is no alert for all of it.
+#[derive(Clone, Copy, Default)]
+struct Ill(RwSignal<bool>);
+
 /// What is wrong now, or that nothing is. Only the first one has room.
 #[component]
 fn News() -> impl IntoView {
     let remote = expect_context::<Streamer>();
+    let ill = expect_context::<Ill>().0;
     let alerts = remote.show(|state| state.alerts.iter().map(|it| it.text.clone()).collect::<Vec<_>>());
     let news = Memo::new(move |_| {
         let mut all = alerts.get()?;
@@ -137,20 +153,27 @@ fn News() -> impl IntoView {
         }
         Some(all)
     });
-    let first = move || {
-        let all = news.get()?;
-        let Some(first) = all.first() else {
-            return Some(
-                view! { <a class="all-well" href="#stav"><i class="dot"></i>"Všetko ide"</a> }.into_any(),
-            );
-        };
-        let more = (all.len() > 1).then(|| view! { <b>{format!("+{}", all.len() - 1)}</b> });
-        let whole = all.join("\n");
-        Some(view! {
-            <a class="alert" href="#stav" title=whole><i class="dot bad"></i><span>{first.clone()}</span>{more}</a>
-        }.into_any())
+    let is_well = move || news.with(|all| all.as_ref().is_none_or(Vec::is_empty));
+    let first = move || news.get()?.into_iter().next();
+    let more = move || {
+        let count = news.with(|all| all.as_ref().map_or(0, Vec::len));
+        (count > 1).then(|| view! { <b>{format!("+{}", count - 1)}</b> })
     };
-    view! { <div class="news" role="alert">{first}</div> }
+    // It stays the same link, so whoever is at it with the keyboard stays there.
+    view! {
+        <div class="news" role="alert">
+            <a
+                href="#stav"
+                class=move || if is_well() { "all-well" } else { "alert" }
+                title=move || news.get().map(|all| all.join("\n"))
+                hidden=move || is_well() && (news.with(Option::is_none) || ill.get())
+            >
+                <i class="dot" class:bad=move || !is_well()></i>
+                <span>{move || first().unwrap_or_else(|| "Všetko ide".into())}</span>
+                {more}
+            </a>
+        </div>
+    }
 }
 
 /// Now, in ms since 1970 by the clock of the server: that of a phone can be wrong. How wrong it is, is known a moment

@@ -8,7 +8,7 @@ use leptos::task::spawn_local;
 use st_api::{Computer, Inputs};
 use wstack_state::page::get;
 
-use super::{Clock, Streamer, steady_ms};
+use super::{Clock, Ill, Streamer, steady_ms};
 use crate::control::Mood;
 use crate::state::{self as rules, Fact, Outage, Sent};
 use crate::words::{self, Moment};
@@ -37,7 +37,12 @@ impl Asked {
         };
         let (follow, end) = abortable(asked.follow());
         spawn_local(follow.map(|_aborted| ()));
-        on_cleanup(move || end.abort());
+        let pauses = move |_| asked.sent.update_untracked(Sent::pauses);
+        let pauses = window_event_listener_untyped("visibilitychange", pauses);
+        on_cleanup(move || {
+            end.abort();
+            pauses.remove();
+        });
         asked
     }
 
@@ -66,7 +71,9 @@ pub fn State() -> impl IntoView {
     // The programs are said also while the one that has the state does not run.
     let of_state = move |facts: &dyn Fn(&st_api::State) -> Vec<Fact>| {
         let is_known = asked.is_known.get();
-        remote.state.with(|state| state.as_deref().filter(|_| is_known).map(facts)).unwrap_or_default()
+        let facts = remote.state.with(|state| state.as_deref().filter(|_| is_known).map(facts));
+        let facts = facts.unwrap_or_default();
+        if remote.is_away.get() { rules::unsure(facts) } else { facts }
     };
     let arrives = Memo::new(move |_| {
         let missing_ms = outage.get().lasts_ms(clock.ms());
@@ -85,6 +92,10 @@ pub fn State() -> impl IntoView {
         let programs = || asked.computer.with(|it| rules::programs(it.as_ref(), &at));
         asked.is_known.get().then(programs).unwrap_or_default()
     });
+    let ill = expect_context::<Ill>().0;
+    let is_bad = |facts: Memo<Vec<Fact>>| facts.with(|all| all.iter().any(|it| it.mood == Mood::Bad));
+    Effect::new(move |_| ill.set([arrives, departs, computer, programs].into_iter().any(is_bad)));
+    on_cleanup(move || ill.set(false));
     let since = Signal::derive(move || {
         let since = asked.inputs.with(|it| it.as_ref().map(|it| it.since_ms));
         since.map(|since| words::since_start(&at(since))).unwrap_or_default()
@@ -97,7 +108,7 @@ pub fn State() -> impl IntoView {
             <Group name="Prichádza" about=since facts=arrives/>
             <Group name="Odchádza" facts=departs/>
             <Group name="Počítač" about=box_name facts=computer/>
-            <Group name="Programy" about=Signal::derive(version) facts=programs/>
+            <Group name="Programy" about=Signal::derive(version) facts=programs own=true/>
         </main>
     }
 }
@@ -114,21 +125,26 @@ fn Group(
     name: &'static str,
     #[prop(optional)] about: Signal<String>,
     facts: Memo<Vec<Fact>>,
+    /// It is known also without the state of streamer.
+    #[prop(optional)]
+    own: bool,
 ) -> impl IntoView {
     let names = Memo::new(move |_| facts.with(|all| all.iter().map(|it| it.name).collect::<Vec<_>>()));
     let line = move |name: &'static str| {
         let of = move |all: &Vec<Fact>| all.iter().find(|it| it.name == name).cloned();
         let fact = Memo::new(move |_| facts.with(of).unwrap_or_default());
+        let is_bad = move || fact.with(|it| it.mood == Mood::Bad);
+        let marks = move || if is_bad() { "Pozor" } else { "" };
         view! {
-            <li class="fact" class:bad=move || fact.with(|it| it.mood == Mood::Bad) title=move || fact.get().why>
-                <i class=move || fact.with(|it| it.mood.class())></i>
+            <li class="fact" class:bad=is_bad>
+                <i class=move || fact.with(|it| it.mood.class()) role="img" aria-label=marks></i>
                 <b>{name}<small>{move || fact.get().about}</small></b>
                 <span>{move || fact.get().says}<small>{move || fact.get().more}</small></span>
             </li>
         }
     };
     view! {
-        <section class="group" aria-label=name hidden=move || names.with(Vec::is_empty)>
+        <section class="group" class:own=own aria-label=name hidden=move || names.with(Vec::is_empty)>
             <h2>{name}<small>{about}</small></h2>
             <ul><For each=move || names.get() key=|name| *name children=line/></ul>
         </section>

@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use st_api::{Computer, Inputs, Outputs, State};
 use st_ui::control::Mood::{self, Bad, Good, Off};
-use st_ui::state::{Fact, Outage, Sent, arrives, computer, departs, programs};
+use st_ui::state::{Fact, Outage, Sent, arrives, computer, departs, programs, unsure};
 
 use crate::control::{NOW, state, with_signal};
 
@@ -70,11 +70,29 @@ fn what_does_not_come_is_seen_at_once() {
     let lost = with_signal(1, "lost", json!({}));
     assert_eq!(picture(&lost, Some(4200)), line(on_air, "neprichádza", "už 4 s"));
     assert_eq!(picture(&lost, None), line(on_air, "neprichádza", ""), "nobody knows since when");
+    // The strih itself is away, or it was not there since the start.
+    let about = |state: &State, inputs: Option<&Inputs>| arrives(state, inputs, None)[0].about.clone();
+    let silent = inputs(json!({"sound": {"signal": "lost"}}));
+    let off = with_signal(1, "off", json!({}));
+    for inputs in [Some(&silent), None] {
+        assert_eq!(about(&lost, inputs), "v programe stojí posledný obraz");
+        assert_eq!(about(&off, inputs), "v programe je čierny obraz");
+    }
+    assert_eq!(about(&off, Some(&there)), "v programe je čierny obraz, zvuk ide ďalej");
     let from = "strih-snv, oneskorenie 0,9 s";
     let elsewhere = with_signal(1, "off", json!({"program": "pre"}));
     assert_eq!(picture(&elsewhere, Some(65_000)), line(from, "neprichádza", "už 1 min"));
     let late = with_signal(1, "late", json!({}));
     assert_eq!(picture(&late, None), line(from, "mešká", "chýbali 3 obrazy"));
+
+    // It works and has nothing to send, so it sends black.
+    let black = inputs(json!({"picture": {"hasSignal": false}}));
+    for signal in ["ok", "late"] {
+        let all = arrives(&with_signal(1, signal, json!({})), Some(&black), None);
+        let right = (Bad, "Obraz zo strihu", "strih-snv nemá obraz", "je čierny", "nič sa nestratilo");
+        assert_eq!(lines(&all)[0], right);
+    }
+    assert_eq!(arrives(&lost, Some(&black), None)[0].says, "neprichádza");
 
     let all = arrives(&with_signal(2, "lost", json!({})), Some(&there), None);
     assert_eq!(lines(&all)[3], (Bad, "Stránka POST", "", "neprichádza", ""));
@@ -85,26 +103,67 @@ fn what_does_not_come_is_seen_at_once() {
     }
 }
 
+/// Whoever watches has not seen them either.
+#[test]
+fn a_picture_that_came_too_late_is_missing_too() {
+    let more = |picture: Value| {
+        let there = inputs(json!({"picture": picture}));
+        arrives(&state(json!({})), Some(&there), None)[0].more.clone()
+    };
+    assert_eq!(more(json!({"lost": 1, "dropped": 7, "surplus": 4})), "chýbali 4 obrazy");
+    assert_eq!(more(json!({"dropped": 7, "surplus": 7, "hasSignal": true})), "nič sa nestratilo");
+    assert_eq!(more(json!({"dropped": 7})), "nič sa nestratilo", "nobody knows whether they were needed");
+    assert_eq!(more(json!({"lost": null, "dropped": 7, "surplus": 0})), "");
+}
+
+#[test]
+fn sound_that_only_waits_is_not_lost() {
+    let sound = |lost: u64| {
+        let there = inputs(json!({"sound": {"signal": "late", "lost": lost}}));
+        lines(&arrives(&state(json!({})), Some(&there), None))[1].3.to_owned()
+    };
+    assert_eq!([sound(0), sound(1)], ["mešká", "vypadáva"]);
+}
+
+#[test]
+fn without_a_connection_nobody_knows_how_it_goes() {
+    let live = state(json!({"broadcast": {"on": true, "state": "live"}}));
+    let before = departs(&live, &sent(json!({"ndi": null})), NOW, &at);
+    assert_eq!([before[0].mood, before[2].mood], [Good, Bad]);
+    let after = unsure(before.clone());
+    assert_eq!(after.iter().map(|it| it.mood).collect::<Vec<_>>(), [Off; 4]);
+    let words = |all: &[Fact]| all.iter().map(|it| it.says.clone()).collect::<Vec<_>>();
+    assert_eq!(words(&after), words(&before));
+}
+
 #[test]
 fn an_outage_lasts_since_the_page_saw_it() {
     let at = |signal, at_ms| with_signal(1, signal, json!({"atMs": at_ms}));
     let mut outage = Outage::default();
     assert_eq!(outage.lasts_ms(NOW), None);
-    outage.sees(&at("ok", NOW));
+    outage.sees(Some(&at("ok", NOW)));
     assert_eq!(outage.lasts_ms(NOW), None);
-    outage.sees(&at("lost", NOW + 1000));
+    outage.sees(Some(&at("lost", NOW + 1000)));
     // Something else changes, and it goes on.
-    outage.sees(&at("off", NOW + 3000));
+    outage.sees(Some(&at("off", NOW + 3000)));
     assert_eq!(outage.lasts_ms(NOW + 5000), Some(4000));
     assert_eq!(outage.lasts_ms(NOW), Some(0), "the clock was set");
-    outage.sees(&at("late", NOW + 6000));
+    outage.sees(Some(&at("late", NOW + 6000)));
     assert_eq!(outage.lasts_ms(NOW + 7000), None, "it comes, but late");
-    outage.sees(&at("lost", NOW + 8000));
+    outage.sees(Some(&at("lost", NOW + 8000)));
     assert_eq!(outage.lasts_ms(NOW + 9000), Some(1000));
     let mut later = Outage::default();
-    later.sees(&at("lost", NOW));
-    later.sees(&at("lost", NOW + 1000));
+    later.sees(Some(&at("lost", NOW)));
+    later.sees(Some(&at("lost", NOW + 1000)));
     assert_eq!(later.lasts_ms(NOW + 2000), None, "it began before the page came");
+    // Without a connection nobody sees what happens, and what comes after it does not say when it began.
+    outage.sees(None);
+    assert_eq!(outage.lasts_ms(NOW + 9000), None);
+    outage.sees(Some(&at("lost", NOW + 8500)));
+    assert_eq!(outage.lasts_ms(NOW + 9000), None);
+    outage.sees(Some(&at("ok", NOW + 9000)));
+    outage.sees(Some(&at("lost", NOW + 9500)));
+    assert_eq!(outage.lasts_ms(NOW + 9600), Some(100));
 }
 
 fn outputs(other: Value) -> Outputs {
@@ -135,7 +194,10 @@ const PICTURES: Line = (Good, "Obrazy načas", "každú sekundu ich má byť 30"
 
 #[test]
 fn what_goes_out_is_said_with_its_rate_and_its_size() {
-    let nothing = departs(&state(json!({})), &sent(json!({})), NOW, &at);
+    // It has ended, and since when it was on is said until the next one.
+    let ended = json!({"on": false, "state": "off", "sinceMs": NOW - 60_000});
+    let ended = state(json!({"broadcast": ended, "recording": ended}));
+    let nothing = departs(&ended, &sent(json!({})), NOW, &at);
     let quiet = [
         (Off, "Vysielanie", "do restreamera, 3840 × 2160", "nevysiela sa", ""),
         (Off, "Záznam", "", "nenahráva sa", ""),
@@ -177,8 +239,8 @@ fn the_rate_is_that_of_the_last_seconds() {
         sent.hears(bytes(1_000_000 * (second + second.saturating_sub(4))), 1000 * second);
     }
     assert_eq!(rate(&sent), "16,0 Mbit/s");
-    sent.hears(bytes(16_000_000), 13_000);
-    assert_eq!(rate(&sent), "8,0 Mbit/s", "from the seventh second on, with 10 MB");
+    sent.hears(bytes(19_000_000), 13_000);
+    assert_eq!(rate(&sent), "12,0 Mbit/s", "from the seventh second on, with 10 MB");
     // The engine began anew, and then it does not answer.
     let new = |bytes: u64| Some(outputs(json!({"sinceMs": NOW + 1, "broadcast": {"bytes": bytes}})));
     sent.hears(new(5), 14_000);
@@ -189,34 +251,55 @@ fn the_rate_is_that_of_the_last_seconds() {
     assert_eq!((rate(&sent), sent.now()), ("ide".into(), None));
 }
 
+/// Before a broadcast and in an outage nothing goes out, and that time does not belong to it.
+#[test]
+fn the_rate_is_that_of_the_time_in_which_something_goes_out() {
+    let live = state(json!({"broadcast": {"on": true, "state": "live"}}));
+    let rate = |sent: &Sent| lines(&departs(&live, sent, NOW, &at))[0].3.to_owned();
+    let bytes = |bytes: u64| Some(outputs(json!({"broadcast": {"bytes": bytes}})));
+    let mut sent = Sent::default();
+    for (second, all) in [(0, 7), (1, 7), (2, 7), (3, 1_000_007), (4, 2_000_007)] {
+        sent.hears(bytes(all), 1000 * second);
+    }
+    assert_eq!(rate(&sent), "8,0 Mbit/s");
+    sent.hears(bytes(2_000_007), 5000);
+    assert_eq!(rate(&sent), "ide", "nothing went out");
+    // The phone slept for minutes, and its clock did not.
+    sent.pauses();
+    sent.hears(bytes(400_000_000), 5500);
+    assert_eq!(rate(&sent), "ide");
+    sent.hears(bytes(401_000_000), 6500);
+    assert_eq!(rate(&sent), "8,0 Mbit/s");
+}
+
 #[test]
 fn what_does_not_go_out_is_seen_at_once() {
     let well = sent(json!({}));
     let broadcast = |state: &str| {
         let wanted = json!({"broadcast": {"on": true, "state": state, "sinceMs": NOW}});
         let all = departs(&self::state(wanted), &well, NOW, &at);
-        (lines(&all)[0].0, lines(&all)[0].3.to_owned())
+        (lines(&all)[0].0, lines(&all)[0].3.to_owned(), lines(&all)[0].4.to_owned())
     };
-    assert_eq!(broadcast("connecting"), (Bad, "spája sa".into()));
-    assert_eq!(broadcast("retrying"), (Bad, "výpadok, spája sa znova".into()));
+    let since = "zapnuté od @0".to_owned();
+    assert_eq!(broadcast("connecting"), (Bad, "spája sa".into(), since.clone()));
+    assert_eq!(broadcast("retrying"), (Bad, "výpadok, spája sa znova".into(), since));
     let recording = |state: &str| {
-        let wanted = json!({"recording": {"on": true, "state": state}});
+        let wanted = json!({"recording": {"on": true, "state": state, "sinceMs": NOW}});
         let all = departs(&self::state(wanted), &well, NOW, &at);
-        (lines(&all)[1].0, lines(&all)[1].3.to_owned())
+        (lines(&all)[1].0, lines(&all)[1].3.to_owned(), lines(&all)[1].4.to_owned())
     };
-    assert_eq!(recording("failed"), (Bad, "nedá sa zapísať".into()));
-    assert_eq!(recording("starting"), (Good, "začína sa".into()));
+    assert_eq!(recording("failed"), (Bad, "nedá sa zapísať".into(), "zapnuté od @0".into()));
+    assert_eq!(recording("starting"), (Good, "začína sa".into(), "od @0".into()));
 
     let nothing = state(json!({}));
     let slow = sent(json!({"broadcast": {"leftOut": 2}, "recording": {"leftOut": 1}}));
     let all = departs(&nothing, &slow, NOW, &at);
-    assert_eq!(lines(&all)[0].2, "do restreamera chýbali 2 obrazy");
+    assert_eq!(lines(&all)[0].2, "restreameru chýbali 2 obrazy");
     assert_eq!(lines(&all)[1].2, "v záznamoch chýbal 1 obraz");
 
     let ndi = |ndi: Value| departs(&nothing, &sent(json!({"ndi": ndi})), NOW, &at)[2].clone();
     let lost = ndi(json!({"signal": "lost", "error": "no nstack"}));
-    assert_eq!(lines(std::slice::from_ref(&lost)), [(Bad, "NDI", "STREAM-SNV (stream)", "nejde", "")]);
-    assert_eq!(lost.why.as_deref(), Some("no nstack"));
+    assert_eq!(lines(&[lost]), [(Bad, "NDI", "STREAM-SNV (stream)", "nejde", "no nstack")]);
     assert_eq!(lines(&[ndi(Value::Null)]), [(Bad, "NDI", "", "neodpovedá", "")]);
     assert_eq!(ndi(json!({"receivers": 0})).more, "nikto si ho neberie");
 
@@ -290,7 +373,7 @@ fn the_programs_run_or_not() {
     ]);
     let right = [
         (Good, "Obraz a vysielanie", "", "beží", "od @90"),
-        (Good, "Záznam a NDI", "", "beží", "od @70, spadol 3×"),
+        (Good, "Záznam a NDI", "", "beží", "od @70, 3 pády"),
         (Good, "Stránky PRE a POST", "", "beží", "od @60"),
         (Good, "Živý obraz na tejto stránke", "", "beží", "od @50"),
     ];
@@ -305,7 +388,7 @@ fn the_programs_run_or_not() {
     ]);
     let right = [
         (Bad, "Obraz a vysielanie", "", "spúšťa sa", ""),
-        (Bad, "Záznam a NDI", "len NDI", "padá, spúšťa sa znova", "spadol 4×"),
+        (Bad, "Záznam a NDI", "len NDI", "padá, spúšťa sa znova", "4 pády"),
         (Bad, "Stránky PRE a POST", "", "nebeží", ""),
         (Off, "Živý obraz na tejto stránke", "", "nedá sa zistiť", ""),
     ];

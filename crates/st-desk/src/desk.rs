@@ -16,11 +16,9 @@ use crate::memory::{Memory, Remembered};
 /// So many changes may wait for a client that is slow. After that it gets the whole state anew.
 const CHANGES: usize = 256;
 
-/// How long after the end a start still goes on with what was on. A power cut or a repair in the middle of a service is
-/// shorter, and what was on the air at the last service must not come back by itself.
-const SAME_SERVICE_MS: u64 = 60 * MINUTE_MS;
-/// How often the disk gets a sign of life.
-const MINUTE_MS: u64 = 60_000;
+/// How long after the end a start still goes on with what was on, in ms. A power cut or a repair in the middle of a
+/// service is shorter, and what was on the air at the last service must not come back by itself.
+const SAME_SERVICE_MS: u64 = 3_600_000;
 
 /// Whoever counts what comes and what goes out. It is asked only when somebody wants to know it.
 pub trait Counts {
@@ -42,37 +40,10 @@ pub struct Desk {
 
 /// Two files, because a damaged one of the two must not take the other with it.
 struct Kept {
-    wanted: Memory<LastWanted>,
+    wanted: Memory<Wanted>,
     /// Gets only what somebody has changed. So the computer can say something else for all that nobody has.
     /// None stands there when they were damaged and nobody has saved any since.
     settings: Memory<Option<Usable>>,
-}
-
-/// What is wanted, and when that was so.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-struct LastWanted {
-    /// The minute, in ms since 1970. Until 0.15.1 it was not said.
-    #[serde(default)]
-    alive_ms: u64,
-    #[serde(flatten)]
-    wanted: Wanted,
-}
-
-impl LastWanted {
-    fn new(wanted: Wanted, now: Now) -> Self {
-        Self { alive_ms: now.wall_ms - now.wall_ms % MINUTE_MS, wanted }
-    }
-
-    /// What a start goes on with. When the clock was put back nobody knows how long ago it was, and then a service
-    /// goes on.
-    fn after_a_start(self, now: Now) -> Wanted {
-        let ago_ms = now.wall_ms.saturating_sub(self.alive_ms);
-        if ago_ms <= SAME_SERVICE_MS {
-            return self.wanted;
-        }
-        info!(program = ?self.wanted.program, broadcast = self.wanted.broadcast.on, "what was on is too long ago, it begins anew");
-        Wanted::default()
-    }
 }
 
 /// Settings that streamer would take from a client. A file with others is a damaged one.
@@ -103,8 +74,15 @@ impl Desk {
             (wanted, settings) = (files.0.1, files.1.1);
             kept = Some(Kept { wanted: files.0.0, settings: files.1.0 });
         }
+        // Nobody knows how long ago it was when the clock was put back. Then a service goes on.
+        let is_same_service = |ended_ms: u64| now.wall_ms.saturating_sub(ended_ms) <= SAME_SERVICE_MS;
+        let ended_ms = kept.as_ref().and_then(|kept| kept.wanted.ended_ms());
         let wanted = match wanted {
-            Remembered::Kept(last) => last.after_a_start(now),
+            Remembered::Kept(wanted) if ended_ms.is_none_or(is_same_service) => wanted,
+            Remembered::Kept(old) => {
+                info!(program = ?old.program, broadcast = old.broadcast.on, "what was on is too long ago, it begins anew");
+                Wanted::default()
+            }
             Remembered::Nothing => Wanted::default(),
             Remembered::Lost => Wanted { is_forgotten: true, ..Wanted::default() },
         };
@@ -147,7 +125,7 @@ impl Desk {
         self.streamer.step(now);
         self.tell();
         if let Some(kept) = &mut self.kept {
-            kept.wanted.keep(LastWanted::new(self.streamer.wanted(), now), now);
+            kept.wanted.keep(self.streamer.wanted(), now);
             // Both are asked, because each also counts its time.
             let is_behind = kept.wanted.is_behind(now) | kept.settings.is_behind(now);
             self.hear(News::Kept(!is_behind), now);

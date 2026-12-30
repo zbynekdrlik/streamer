@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -19,6 +19,8 @@ const AGAIN: Duration = Duration::from_secs(1);
 /// How long the end of the program waits for what is not on the disk yet, for each file: there is no broadcast for so
 /// long.
 const LAST: Duration = Duration::from_secs(2);
+/// How often the file gets a sign of life.
+const SIGN: Duration = Duration::from_secs(60);
 
 /// What was on the disk at the start.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +34,9 @@ pub enum Remembered<T> {
 
 /// Keeps a value on the disk over a restart, such as what is wanted: then in the middle of a service all goes on. It
 /// writes on a thread of its own, because a slow disk must not hold up the picture. Only the newest counts.
+///
+/// The time of the file is its sign of life: while nothing changes it is set anew again and again, so that a start knows
+/// when this one ended. That needs no room on the disk.
 #[derive(Debug)]
 pub struct Memory<T> {
     /// None only at the end.
@@ -43,6 +48,8 @@ pub struct Memory<T> {
     newest: (u64, Option<T>),
     /// Since when the disk has something to do, by the time that never goes back, and the number that was there then.
     waits: Option<(u64, u64)>,
+    /// The last sign of life before this start.
+    ended_ms: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -62,16 +69,26 @@ struct OnDisk {
 impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Send + 'static> Memory<T> {
     /// Reads the file and starts to keep it.
     pub fn open(path: PathBuf) -> io::Result<(Self, Remembered<T>)> {
+        Self::open_with(path, SIGN)
+    }
+
+    fn open_with(path: PathBuf, sign: Duration) -> io::Result<(Self, Remembered<T>)> {
+        let ended_ms = last_sign(&path);
         let remembered = read(&path);
         let (to, jobs) = channel();
         let (ends, ended) = channel();
         let disk = Arc::<OnDisk>::default();
         let there = Arc::clone(&disk);
         thread::Builder::new().name("memory".into()).spawn(move || {
-            keep(&path, &jobs, &there);
+            keep(&path, &jobs, &there, sign);
             drop::<Sender<()>>(ends);
         })?;
-        Ok((Self { to: Some(to), ended, disk, newest: (0, None), waits: None }, remembered))
+        Ok((Self { to: Some(to), ended, disk, newest: (0, None), waits: None, ended_ms }, remembered))
+    }
+
+    /// When the one before this one ended, in ms since 1970, a minute more or less. None when nobody knows it.
+    pub fn ended_ms(&self) -> Option<u64> {
+        self.ended_ms
     }
 
     /// Takes the newest value. The same again does not go to the disk.
@@ -159,8 +176,30 @@ fn write(path: &Path, value: &impl Serialize) -> io::Result<()> {
     File::open(folder)?.sync_all()
 }
 
-fn keep<T: Serialize>(path: &Path, jobs: &Receiver<Job<T>>, disk: &OnDisk) {
-    while let Ok(mut job) = jobs.recv() {
+/// The time of the file in ms since 1970. None when there is none, or when it takes no time: then nobody has set the one
+/// that it has, however long streamer ran. It keeps its time, because a start that fails must not look like life.
+fn last_sign(path: &Path) -> Option<u64> {
+    let file = File::open(path).ok()?;
+    let time = file.metadata().and_then(|it| it.modified()).ok()?;
+    file.set_modified(time).ok()?;
+    u64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()
+}
+
+/// Where this fails the next start sees it too, and goes by it.
+fn give_sign(path: &Path) {
+    let _ = File::open(path).and_then(|file| file.set_modified(SystemTime::now()));
+}
+
+fn keep<T: Serialize>(path: &Path, jobs: &Receiver<Job<T>>, disk: &OnDisk, sign: Duration) {
+    loop {
+        let mut job = match jobs.recv_timeout(sign) {
+            Ok(job) => job,
+            Err(RecvTimeoutError::Timeout) => {
+                give_sign(path);
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
         let mut is_end = false;
         loop {
             job = jobs.try_iter().last().unwrap_or(job);
@@ -181,7 +220,7 @@ fn keep<T: Serialize>(path: &Path, jobs: &Receiver<Job<T>>, disk: &OnDisk) {
             }
             match jobs.recv_timeout(AGAIN) {
                 Ok(newer) => job = newer,
-                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Timeout) => give_sign(path),
                 Err(RecvTimeoutError::Disconnected) => is_end = true,
             }
         }
@@ -219,5 +258,49 @@ mod tests {
         assert!(!memory.is_behind(at(5_000)), "the second waits for one second");
         assert!(!memory.is_behind(at(9_999)));
         assert!(memory.is_behind(at(10_000)));
+    }
+
+    /// While nobody changes anything, and while a change does not get there.
+    #[test]
+    fn the_file_says_when_it_ended() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("wanted.json");
+        let open = || Memory::open_with(path.clone(), Duration::from_millis(20)).unwrap().0;
+        let long_ago = UNIX_EPOCH + Duration::from_secs(1_000);
+        let time = || fs::metadata(&path).unwrap().modified().unwrap();
+        let lives = |what| {
+            File::open(&path).unwrap().set_modified(long_ago).unwrap();
+            let began = Instant::now();
+            while time() == long_ago {
+                assert!(began.elapsed() < Duration::from_secs(10), "no sign of life {what}");
+                thread::sleep(Duration::from_millis(5));
+            }
+            assert!(time().elapsed().unwrap() < Duration::from_secs(10), "{what}");
+        };
+        let at = Now { wall_ms: 0, run_ms: 0 };
+        let mut memory = open();
+        assert_eq!(memory.ended_ms(), None, "there was none before");
+        memory.keep(Wanted::default(), at);
+        while !path.exists() {
+            thread::sleep(Duration::from_millis(1));
+        }
+        lives("while nothing changes");
+        fs::create_dir(path.with_extension("new")).unwrap();
+        memory.keep(Wanted { is_forgotten: true, ..Wanted::default() }, at);
+        lives("while the disk takes nothing");
+        drop(memory);
+
+        File::open(&path).unwrap().set_modified(long_ago).unwrap();
+        for _ in 0..2 {
+            // A start alone is no sign of life.
+            let memory: Memory<Wanted> = Memory::open(path.clone()).unwrap().0;
+            assert_eq!(memory.ended_ms(), Some(1_000_000));
+        }
+    }
+
+    /// On a disk that can only be read each file would seem to be from long ago. Here it is one of another user.
+    #[test]
+    fn a_time_that_nobody_can_set_says_nothing() {
+        assert_eq!(last_sign(Path::new("/etc/passwd")), None);
     }
 }

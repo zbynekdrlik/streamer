@@ -188,6 +188,27 @@ mod tests {
     }
 
     #[test]
+    fn its_end_lets_go_of_what_it_holds() {
+        let sights = sights();
+        let painter = Painter::start(sights.clone()).unwrap();
+        let _takes = sights.subscribe();
+        let it = grey(100, 2);
+        let lock = Arc::clone(&it.lock);
+        let closed = lock.lock().unwrap();
+        let end = Instant::now() + LIMIT;
+        while Arc::strong_count(&lock) < 3 {
+            assert!(Instant::now() < end, "it takes none");
+            painter.show(Slot(1), &it, None);
+        }
+        let ends = thread::spawn(move || drop(painter));
+        thread::sleep(Duration::from_millis(50));
+        assert!(!ends.is_finished(), "it still draws");
+        drop(closed);
+        ends.join().unwrap();
+        assert_eq!(Arc::strong_count(&lock), 2);
+    }
+
+    #[test]
     fn a_picture_that_cannot_be_drawn_ends_only_this() {
         let sights = sights();
         let painter = Painter::start(sights.clone()).unwrap();

@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use st_api::{Computer, Inputs, Outputs, State};
+use st_api::{Computer, Inputs, Outputs, Settings, State};
 use st_ui::control::Mood::{self, Bad, Good, Off};
 use st_ui::state::{Fact, Health, Outage, Sent, arrives, computer, departs, old, programs};
 
@@ -101,6 +101,13 @@ fn what_does_not_come_is_seen_at_once() {
         let all = arrives(&state(json!({})), Some(&sound), None);
         assert_eq!(lines(&all)[1], (Bad, "Zvuk", SOUND.2, says, "chýbalo 1,5 s zvuku"));
     }
+}
+
+#[test]
+fn a_page_is_said_with_its_address() {
+    let settings = Settings { pre: "http://a/pre".into(), ..Settings::default() };
+    let all = arrives(&State { settings: Some(settings), ..state(json!({})) }, None, None);
+    assert_eq!(lines(&all)[2..], [(Good, "Stránka PRE", "a/pre", "ide", ""), POST]);
 }
 
 /// Whoever watches has not seen them either.
@@ -390,6 +397,15 @@ fn the_computer_says_when_it_is_too_much() {
     assert_eq!(disk(Some(&away)), "chýba");
     assert_eq!([disk(Some(&full)), disk(None)], ["menej než hodina"; 2]);
     assert_eq!(computer(Some(&hours(json!(0))), Some(&away), false, None)[3].mood, Bad);
+    // What has to stay free is not room for a recording.
+    let kept = |free: u64, keeps: u32| {
+        let there = outputs(json!({"recording": {"freeBytes": free}}));
+        let settings = Some(Settings { keep_free_gb: keeps, ..Settings::default() });
+        let state = State { settings, ..hours(json!(0)) };
+        lines(&computer(Some(&state), Some(&there), false, None))[3].3.to_owned()
+    };
+    assert_eq!(kept(5_000_000_000, 5), "plný");
+    assert_eq!([kept(5_000_000_001, 5), kept(5_000_000_000, 4)], ["menej než hodina"; 2]);
 }
 
 #[test]

@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use leptos::html::Canvas;
 use leptos::prelude::*;
-use leptos::web_sys::HtmlCanvasElement;
 use st_api::{Level, Part, SourceId, VIEW};
 use wstack_look::Scale;
 use wstack_look::page::Level as Bar;
@@ -19,26 +18,40 @@ const PICTURE: &str = "/api/v1/view";
 /// The picture usually comes sooner. After this it is said that it does not.
 const LONG: Duration = Duration::from_secs(6);
 
-/// Where the pictures are drawn, and how it goes with them.
+/// The live pictures of a page, and how it goes with them.
 #[derive(Clone, Copy)]
-struct Screens {
-    preview: NodeRef<Canvas>,
-    program: NodeRef<Canvas>,
-    sources: [NodeRef<Canvas>; SourceId::ALL.len()],
+pub struct Live {
+    canvases: StoredValue<Vec<(Part, NodeRef<Canvas>)>>,
     shown: RwSignal<Shown>,
 }
 
-impl Screens {
-    fn new() -> Self {
-        let sources = SourceId::ALL.map(|_| NodeRef::new());
-        Self { preview: NodeRef::new(), program: NodeRef::new(), sources, shown: RwSignal::default() }
+impl Live {
+    pub fn new() -> Self {
+        Self { canvases: StoredValue::default(), shown: RwSignal::default() }
     }
 
-    /// All of them with what they show, as soon as they are on the page.
-    fn all(self) -> Option<Vec<(HtmlCanvasElement, Area)>> {
-        let small = SourceId::ALL.into_iter().filter_map(Part::of).zip(self.sources);
-        let both = [(Part::PREVIEW, self.preview), (Part::PROGRAM, self.program)];
-        both.into_iter().chain(small).map(|(part, canvas)| Some((canvas.get()?, area(part)))).collect()
+    fn part(self, part: Part) -> NodeRef<Canvas> {
+        let canvas = NodeRef::new();
+        self.canvases.update_value(|all| all.push((part, canvas)));
+        canvas
+    }
+
+    /// The small picture of a source goes there.
+    pub fn canvas(self, source: SourceId) -> NodeRef<Canvas> {
+        Part::of(source).map(|part| self.part(part)).unwrap_or_default()
+    }
+
+    /// It begins when all of them are on the page, and ends with the page.
+    pub fn start(self) {
+        let player = StoredValue::new_local(None);
+        Effect::new(move |_| {
+            let canvas = |(part, canvas): &(Part, NodeRef<Canvas>)| Some((canvas.get()?, area(*part)));
+            let all = self.canvases.with_value(|all| all.iter().map(canvas).collect::<Option<Vec<_>>>());
+            if let Some(all) = all {
+                let tell = move |now: &Shown| self.shown.set(now.clone());
+                player.set_value(Some(Player::of(all, PICTURE, tell)));
+            }
+        });
     }
 
     fn is_live(self) -> bool {
@@ -56,16 +69,13 @@ fn area(part: Part) -> Area {
 /// The preview and the program, and what is under them.
 #[component]
 pub fn Films(children: Children) -> impl IntoView {
-    let screens = Screens::new();
-    provide_context(screens);
+    let live = Live::new();
+    let [preview, program] = [Part::PREVIEW, Part::PROGRAM].map(|part| live.part(part));
+    provide_context(live);
     provide_context(Levels::start());
-    let player = StoredValue::new_local(None);
-    Effect::new(move |_| {
-        if let Some(all) = screens.all() {
-            let tell = move |now: &Shown| screens.shown.set(now.clone());
-            player.set_value(Some(Player::of(all, PICTURE, tell)));
-        }
-    });
+    // Those who are inside have theirs by then.
+    let children = children();
+    live.start();
     // It has to be a good while without one: the picture takes a moment.
     let is_long = RwSignal::new(false);
     let is_seen = move || !document().hidden();
@@ -73,7 +83,7 @@ pub fn Films(children: Children) -> impl IntoView {
     let turns = window_event_listener_untyped("visibilitychange", move |_| seen.set(is_seen()));
     on_cleanup(move || turns.remove());
     // A page that nobody sees lets go of it.
-    let comes = Memo::new(move |_| seen.get() && !screens.is_live());
+    let comes = Memo::new(move |_| seen.get() && !live.is_live());
     Effect::new(move |before: Option<Option<TimeoutHandle>>| {
         if let Some(before) = before.flatten() {
             before.clear();
@@ -86,13 +96,13 @@ pub fn Films(children: Children) -> impl IntoView {
         comes.get().then(|| set_timeout_with_handle(late, LONG)).and_then(Result::ok)
     });
     let why = Memo::new(move |_| {
-        screens.shown.with(|shown| words::no_picture(shown.why?, &shown.detail, is_long.get()))
+        live.shown.with(|shown| words::no_picture(shown.why?, &shown.detail, is_long.get()))
     });
     view! {
         <main class="cut">
-            <Film side=Side::Preview canvas=screens.preview why/>
-            <Film side=Side::Program canvas=screens.program why/>
-            {children()}
+            <Film side=Side::Preview canvas=preview why/>
+            <Film side=Side::Program canvas=program why/>
+            {children}
         </main>
     }
 }
@@ -101,7 +111,7 @@ pub fn Films(children: Children) -> impl IntoView {
 #[component]
 fn Film(side: Side, canvas: NodeRef<Canvas>, why: Memo<Option<String>>) -> impl IntoView {
     let remote = expect_context::<Streamer>();
-    let screens = expect_context::<Screens>();
+    let live = expect_context::<Live>();
     let film = remote.show(move |state| rules::film(state, side));
     let name = move || film.get().map(|film| film.name);
     // What is wrong with the broadcast comes before what is wrong with this page.
@@ -111,7 +121,7 @@ fn Film(side: Side, canvas: NodeRef<Canvas>, why: Memo<Option<String>>) -> impl 
         Side::Program => "film of-program",
     };
     view! {
-        <section class=class class:live=move || screens.is_live() aria-label=side.name()>
+        <section class=class class:live=move || live.is_live() aria-label=side.name()>
             <canvas node_ref=canvas aria-hidden="true"></canvas>
             <h2 class="tag">{side.name().to_uppercase()}<b>{name}</b></h2>
             <p class="stands-for" aria-hidden="true">{name}</p>
@@ -122,16 +132,14 @@ fn Film(side: Side, canvas: NodeRef<Canvas>, why: Memo<Option<String>>) -> impl 
     }
 }
 
-/// The small picture of a source.
+/// A small picture, for which `live` has a part.
 #[component]
-pub fn Picture(source: SourceId) -> impl IntoView {
-    let screens = expect_context::<Screens>();
-    let place = SourceId::ALL.iter().position(|it| *it == source)?;
-    Some(view! {
-        <span class="small" class:live=move || screens.is_live() aria-hidden="true">
-            <canvas node_ref=screens.sources[place]></canvas>
+pub fn Small(canvas: NodeRef<Canvas>, live: Live) -> impl IntoView {
+    view! {
+        <span class="small" class:live=move || live.is_live() aria-hidden="true">
+            <canvas node_ref=canvas></canvas>
         </span>
-    })
+    }
 }
 
 const WHOLE: Scale = Scale::even(Level::BOTTOM_DB, 0.0);

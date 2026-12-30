@@ -25,12 +25,10 @@ fn within(field: &'static str, value: Option<u32>, all: RangeInclusive<u32>) -> 
 
 /// An empty one is no page.
 fn address(field: &'static str, address: Option<&str>) -> Result<(), Refused> {
-    let Some(address) = address.filter(|it| !it.is_empty()) else { return Ok(()) };
-    let rest = address.strip_prefix("http://").or_else(|| address.strip_prefix("https://"));
-    let is_whole = rest.is_some_and(|rest| rest.starts_with(|c: char| c.is_alphanumeric() || c == '['));
-    let is_one = !address.contains(|c: char| c.is_whitespace() || c.is_control());
-    match is_whole && is_one && address.len() <= Settings::LONGEST_ADDRESS {
-        true => Ok(()),
-        false => Err(Refused::NoAddress(field)),
+    match address {
+        Some(address) if !address.is_empty() && !Settings::is_address(address) => {
+            Err(Refused::NoAddress(field))
+        }
+        _ => Ok(()),
     }
 }

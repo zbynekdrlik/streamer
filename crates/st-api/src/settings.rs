@@ -42,6 +42,14 @@ impl Settings {
     /// How many bytes an address has at most.
     pub const LONGEST_ADDRESS: usize = 2000;
 
+    /// Whether a page can be there.
+    pub fn is_address(text: &str) -> bool {
+        let rest = text.strip_prefix("http://").or_else(|| text.strip_prefix("https://"));
+        let is_whole = rest.is_some_and(|rest| rest.starts_with(|c: char| c.is_alphanumeric() || c == '['));
+        let is_one = !text.contains(|c: char| c.is_whitespace() || c.is_control());
+        is_whole && is_one && text.len() <= Self::LONGEST_ADDRESS
+    }
+
     /// These with some of them changed.
     pub fn with(self, args: &SettingsArgs) -> Self {
         let text = |new: &Option<String>, now| new.clone().unwrap_or(now);
@@ -161,6 +169,17 @@ mod tests {
         let tail = Settings { tail_ms: 7, ..usual.clone() };
         assert_eq!(tail.unlike(&usual), SettingsArgs { tail_ms: Some(7), ..SettingsArgs::default() });
         assert_eq!(serde_json::to_string(&tail.unlike(&usual)).unwrap(), r#"{"tailMs":7}"#);
+    }
+
+    #[test]
+    fn an_address_says_how_the_page_is_got() {
+        let long = |more: usize| format!("http://{}", "a".repeat(Settings::LONGEST_ADDRESS - 7 + more));
+        for right in ["http://a", "https://a.b/c?d=e#f", "http://[::1]:80/", "http://žiar/", &long(0)] {
+            assert!(Settings::is_address(right), "{right}");
+        }
+        for wrong in ["", "a", "http://", "http:///a", "ftp://a", "http://a b", "http://a\n", &long(1)] {
+            assert!(!Settings::is_address(wrong), "{wrong}");
+        }
     }
 
     /// As one kept it that knew only the fade.

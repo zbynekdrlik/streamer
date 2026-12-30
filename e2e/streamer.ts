@@ -10,15 +10,22 @@ export { expect };
 
 type Source = 'pre' | 'pro' | 'post' | 'test';
 
-/** What the page hears of the server, which can be held back for a moment, as on a slow way. */
+/** What the page hears of the server, which can be held back for a moment, as on a slow way, or cut off. */
 export class Way {
   private readonly held: (() => void)[] = [];
   private isHeld = false;
+  private isCut = false;
+  private end = () => {};
 
   static async of(page: Page): Promise<Way> {
     const way = new Way();
     await page.routeWebSocket(/\/api\/v1\/ws$/, (socket) => {
+      if (way.isCut) return void socket.close();
       const server = socket.connectToServer();
+      way.end = () => {
+        void socket.close();
+        void server.close();
+      };
       server.onMessage((message) => {
         const pass = () => socket.send(message);
         // Without a sign of life the page gives the connection up after a few seconds.
@@ -37,6 +44,15 @@ export class Way {
   release(): void {
     this.isHeld = false;
     for (const pass of this.held.splice(0)) pass();
+  }
+
+  cut(): void {
+    this.isCut = true;
+    this.end();
+  }
+
+  mend(): void {
+    this.isCut = false;
   }
 }
 

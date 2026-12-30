@@ -50,6 +50,15 @@ test('each part is in its place, and only while somebody watches', async ({ page
   again.close();
 });
 
+test('Nastavenia show what PRE and POST look like', async ({ page, streamer }) => {
+  const card = await streamer.card();
+  await page.getByRole('navigation').getByRole('link', { name: 'Nastavenia' }).click();
+  for (const name of ['PRE', 'POST'] as const) {
+    await shows(page.getByRole('group', { name, exact: true }).locator('canvas'), COLOURS[name]);
+  }
+  card.close();
+});
+
 test('nothing is encoded for a page on which Stav is open', async ({ page, streamer }) => {
   const card = await streamer.card();
   const canvas = page.getByRole('region', { name: 'Program', exact: true }).locator('canvas');

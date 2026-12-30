@@ -2,6 +2,7 @@
 
 mod control;
 mod film;
+mod settings;
 mod sound;
 mod state;
 
@@ -18,6 +19,7 @@ use wstack_state::page::{Page, Remote};
 use crate::state::{Health, Outage};
 use crate::{control as rules, words};
 use control::Control;
+use settings::{Settings, leave};
 use sound::Hearing;
 use state::{Facts, State};
 
@@ -35,13 +37,20 @@ const PAGE: Page<StreamerApi> = Page {
 enum Screen {
     Control,
     State,
+    Settings,
 }
 
 impl Screen {
     /// With the end of its address, its name and its picture.
-    const ALL: [(Self, &str, &str, &str); 2] = [
+    const ALL: [(Self, &str, &str, &str); 3] = [
         (Self::Control, "#", "Ovládanie", "M4 5h6v14H4zM14 5h6v14h-6z"),
         (Self::State, "#stav", "Stav", "M3 12h4l3-7 4 14 3-7h4"),
+        (
+            Self::Settings,
+            "#nastavenia",
+            "Nastavenia",
+            "M4 7h10m0 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M18 7h2M4 17h2m0 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M10 17h10",
+        ),
     ];
 
     /// The one in the address.
@@ -78,6 +87,8 @@ pub fn App() -> impl IntoView {
     provide_context(Hearing::new());
     let open = RwSignal::new(Screen::asked());
     window_event_listener(leptos::ev::hashchange, move |_| {
+        // What somebody typed is saved before its field goes away. Safari leaves it there when a link is pressed.
+        leave(document().active_element());
         open.set(Screen::asked());
         // Each begins at its top.
         window().scroll_to_with_x_and_y(0.0, 0.0);
@@ -93,6 +104,7 @@ pub fn App() -> impl IntoView {
     provide_context(Facts::follow(remote, clock, outage));
 
     let said = RwSignal::new(None);
+    provide_context(said);
     Effect::new(move |_| {
         if let Some(words) = remote.notice.get() {
             said.set(Some(Said::new(How::Bad, words)));
@@ -125,6 +137,9 @@ pub fn App() -> impl IntoView {
             >
                 <Show when=move || open.get() == Screen::Control>
                     <Control/>
+                </Show>
+                <Show when=move || open.get() == Screen::Settings>
+                    <Settings/>
                 </Show>
             </Show>
             <Show when=move || open.get() == Screen::State>

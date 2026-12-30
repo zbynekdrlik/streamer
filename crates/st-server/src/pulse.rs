@@ -405,6 +405,8 @@ mod tests {
             assert_eq!(look(33, Runs::Runs, restarts).await, fails);
             assert_eq!(look(0, Runs::Runs, restarts).await, fails);
         }
+        assert_eq!(look(30, Runs::Runs, 4).await, fails);
+        assert_eq!(look(30, Runs::Runs, 5).await, runs, "a minute after the last one");
     }
 
     /// A computer in a folder: how long its cores were busy and how long idle, and a hot sensor of the processor.

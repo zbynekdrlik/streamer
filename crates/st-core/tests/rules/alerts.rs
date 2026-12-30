@@ -44,6 +44,27 @@ fn sound_that_does_not_come_is_told_where_somebody_would_miss_it() {
     assert_eq!(alerts(&bench), []);
 }
 
+/// The bar of the page, the icon and dcontroller have room for one.
+#[test]
+fn what_the_viewers_do_not_get_is_told_first() {
+    let mut bench = Bench::with(Wanted { preview: Pro, is_forgotten: true, ..Wanted::default() });
+    bench.hear(News::Signal(Pre, Signal::Lost)).hear(News::Signal(Pro, Signal::Lost));
+    bench.hear(News::Sound(Signal::Lost)).hear(News::Room(Some(0))).hear(News::LeftOut);
+    bench.wait(1_000).hear(News::LeftOut);
+    let before = [
+        (AlertCode::Forgotten, None),
+        (AlertCode::NoPicture, Some(Pre)),
+        (AlertCode::PicturesMissing, None),
+        (AlertCode::NoPicture, Some(Pro)),
+        (AlertCode::NoSound, Some(Pro)),
+        (AlertCode::DiskLow, None),
+    ];
+    assert_eq!(alerts(&bench), before);
+    bench.deck(&broadcast(true)).deck(&record(true)).connected(true).connected(false).recorded(None);
+    let down = [(AlertCode::BroadcastDown, None), (AlertCode::RecordingFailed, None)];
+    assert_eq!(alerts(&bench), [&down[..], &before[1..]].concat());
+}
+
 #[test]
 fn pictures_that_are_missing_again_and_again_are_told_for_a_minute() {
     let missing = [(AlertCode::PicturesMissing, None)];

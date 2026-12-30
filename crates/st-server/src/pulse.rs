@@ -19,8 +19,12 @@ const FRESH: Duration = Duration::from_millis(900);
 const STALE: Duration = Duration::from_secs(5);
 /// The time between these two.
 const BETWEEN: Duration = Duration::from_millis(200);
-/// systemd and the driver of the graphics card answer at once. After this they hang.
+/// systemd answers at once. After this it hangs. dcontroller and the icon wait two seconds for a status with it.
+const SYSTEMD: Duration = Duration::from_secs(1);
+/// The same for the driver of the graphics card, for which only the page asks.
 const PATIENCE: Duration = Duration::from_secs(2);
+/// One that ended by itself twice within this time ends again and again.
+const MINUTE: Duration = Duration::from_secs(60);
 
 /// Looks how the computer is, when somebody asks. A copy is the same one.
 #[derive(Clone)]
@@ -43,6 +47,8 @@ struct Here {
 #[derive(Default)]
 struct Programs {
     last: Option<(Instant, Vec<Program>)>,
+    /// Who ended by itself within the last minute, once for each time.
+    falls: Vec<(ProgramId, Instant)>,
     /// Nobody knows how the programs run, and that is in the log.
     is_told: bool,
 }
@@ -73,6 +79,14 @@ impl Pulse {
     /// Of one that is not there.
     pub fn pretended(computer: watch::Receiver<Computer>) -> Self {
         Self(Source::Pretended(computer))
+    }
+
+    /// One whose graphics card never answers.
+    #[cfg(test)]
+    pub(crate) async fn stuck() -> Self {
+        let here = Here::default();
+        std::mem::forget(here.computer.lock().await);
+        Self(Source::Here(Arc::new(here)))
     }
 
     pub(crate) async fn now(&self) -> Computer {
@@ -122,8 +136,8 @@ impl Programs {
         {
             return last.clone();
         }
-        let said = timeout(PATIENCE, ask()).await;
-        let now = match said.unwrap_or_else(|_| Err(Error::other("it hangs"))) {
+        let said = timeout(SYSTEMD, ask()).await;
+        let mut now = match said.unwrap_or_else(|_| Err(Error::other("it hangs"))) {
             Ok(said) => {
                 if std::mem::take(&mut self.is_told) {
                     info!("systemd says again how the programs run");
@@ -137,8 +151,27 @@ impl Programs {
                 Vec::new()
             }
         };
+        self.remember(&mut now);
         self.last = Some((Instant::now(), now.clone()));
         now
+    }
+
+    /// One that ends again and again runs between two of its ends, and is not well for that.
+    fn remember(&mut self, now: &mut [Program]) {
+        let at = Instant::now();
+        self.falls.retain(|(_, fell)| at - *fell < MINUTE);
+        // After a longer time nobody knows when it was.
+        let last = self.last.as_ref().filter(|(before, _)| at - *before < MINUTE);
+        let last = last.map(|(_, programs)| &programs[..]).unwrap_or_default();
+        for program in now {
+            let was = last.iter().find(|it| it.id == program.id).map_or(program.restarts, |it| it.restarts);
+            let new = program.restarts.saturating_sub(was).min(2);
+            self.falls.extend((0..new).map(|_| (program.id, at)));
+            let falls = self.falls.iter().filter(|(id, _)| *id == program.id).count();
+            if falls >= 2 && matches!(program.state, Runs::Runs | Runs::Starts) {
+                (program.state, program.since_ms) = (Runs::Fails, None);
+            }
+        }
     }
 }
 
@@ -310,6 +343,7 @@ mod tests {
             programs: Mutex::new(Programs {
                 last: Some((Instant::now(), known.programs.clone())),
                 is_told: true,
+                ..Programs::default()
             }),
             computer: Mutex::new(Busy {
                 last: Some((Instant::now(), [known.processor, known.card])),
@@ -319,11 +353,38 @@ mod tests {
         tokio::time::advance(Duration::from_millis(899)).await;
         assert_eq!(here.now().await, known);
         tokio::time::advance(Duration::from_millis(1)).await;
+        let asked = Instant::now();
         let now = here.now().await;
         assert_ne!((&now.programs, now.processor), (&known.programs, known.processor));
         // Whatever systemd and the computer said, that is the newest now.
-        let last = here.programs.lock().await.last.as_ref().map(|(at, _)| *at);
-        assert_eq!((last, here.computer.lock().await.last.map(|(at, _)| at)), (Some(Instant::now()), last));
+        assert!(here.programs.lock().await.last.as_ref().is_some_and(|(at, _)| *at >= asked));
+        assert!(here.computer.lock().await.last.is_some_and(|(at, _)| at >= asked));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_that_ends_again_and_again_fails_also_while_it_runs() {
+        let mut programs = Programs::default();
+        let mut look = async |after_s: u64, state: Runs, restarts: u32| {
+            tokio::time::advance(Duration::from_secs(after_s)).await;
+            let other = Program { id: ProgramId::Out, state: Runs::Runs, since_ms: Some(1), restarts: 0 };
+            let mut now = [Program { id: ProgramId::Pages, state, since_ms: Some(7), restarts }, other];
+            programs.remember(&mut now);
+            programs.last = Some((Instant::now(), now.into()));
+            assert_eq!(now[1], other);
+            (now[0].state, now[0].since_ms)
+        };
+        let (runs, fails) = ((Runs::Runs, Some(7)), (Runs::Fails, None));
+        assert_eq!(look(0, Runs::Runs, 5).await, runs, "nobody knows when that was");
+        assert_eq!(look(59, Runs::Runs, 6).await, runs, "once is over");
+        assert_eq!(look(59, Runs::Runs, 7).await, fails);
+        assert_eq!(look(0, Runs::Starts, 7).await, fails);
+        assert_eq!(look(0, Runs::Off, 7).await, (Runs::Off, Some(7)), "somebody stopped it");
+        assert_eq!(look(1, Runs::Runs, 7).await, runs, "the first one was a minute ago");
+        assert_eq!(look(58, Runs::Runs, 7).await, runs);
+        assert_eq!(look(60, Runs::Runs, 9).await, runs, "nobody knows when that was either");
+        assert_eq!(look(1, Runs::Runs, 11).await, fails, "twice between two looks");
+        assert_eq!(look(1, Runs::Runs, 0).await, fails, "it was started by hand");
+        assert_eq!(look(59, Runs::Runs, 0).await, runs);
     }
 
     /// A computer in a folder: how long its cores were busy and how long idle, and a hot sensor of the processor.

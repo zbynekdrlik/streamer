@@ -608,6 +608,10 @@ fn silence_and_a_computer_that_is_too_slow_are_told() {
     assert_eq!(told(bench.beats(1)), [AlertCode::NoSound]);
     bench.rig.0.lock().unwrap().is_silent = false;
     assert_eq!(told(bench.beats(1)), []);
+    for _ in 0..2 {
+        bench.beat(2);
+        assert_eq!((told(bench.beats(40)), bench.left_out), (vec![], 0), "they were made afterwards");
+    }
     bench.beat(9);
     assert_eq!((told(bench.beats(40)), bench.left_out), (vec![], 3), "one stall is over");
     bench.beat(9);

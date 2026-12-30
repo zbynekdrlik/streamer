@@ -9,7 +9,9 @@ use std::time::Duration;
 use axum::Router;
 use common::{Client, fetch, fetch_whole, get, post, pretend};
 use serde_json::{Value, json};
-use st_api::{Ask, Changed, Computer, ErrorCode, OnAir, Settings, Signal, StreamerApi};
+use st_api::{
+    Ask, Changed, Computer, ErrorCode, OnAir, Program, ProgramId, Runs, Settings, Signal, StreamerApi,
+};
 use st_beside::sound::sounds;
 use st_core::Setup;
 use st_server::{Ears, Engine, Eyes, Identity, Pulse};
@@ -43,9 +45,10 @@ async fn simulator(folder: Option<PathBuf>) -> SocketAddr {
     address
 }
 
-/// On a computer of which nobody knows how it is.
 async fn serve(identity: Identity, link: Link<StreamerApi>, beside: Router) -> SocketAddr {
-    serve_on(watch::channel(Computer::default()).1, identity, link, beside).await
+    let engine = Program { id: ProgramId::Engine, state: Runs::Runs, since_ms: None, restarts: 0 };
+    let computer = Computer { programs: vec![engine], ..Computer::default() };
+    serve_on(watch::channel(computer).1, identity, link, beside).await
 }
 
 async fn serve_on(
@@ -148,7 +151,7 @@ async fn the_status_says_what_is_wrong_beside_the_engine() {
         {"id": "engine", "state": "runs", "restarts": 7},
         {"id": "out", "state": "fails", "restarts": 3},
         {"id": "ndi", "state": "off", "restarts": 0},
-        {"id": "pages", "state": "starts", "restarts": 1},
+        {"id": "pages", "state": "starts", "restarts": 0},
         {"id": "view", "state": "off", "restarts": 0},
     ]);
     let computer = |programs: Value| json!({"processor": {}, "card": {}, "programs": programs});

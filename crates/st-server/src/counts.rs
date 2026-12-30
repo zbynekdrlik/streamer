@@ -5,7 +5,7 @@ use aide::axum::routing::get_with;
 use aide::transform::TransformOperation;
 use axum::Json;
 use axum::extract::State as Shared;
-use st_api::{Ask, Computer, Failed, Inputs, Outputs, StreamerApi};
+use st_api::{Ask, Computer, Failed, Inputs, NdiOutput, Outputs, StreamerApi};
 use wstack_state::Link;
 
 use crate::{Ndi, Pulse};
@@ -35,6 +35,14 @@ impl Counts {
             outputs.ndi = ndi.now();
         }
         Ok(outputs)
+    }
+
+    /// How NDI goes, and none in it when it is gone. None while nobody knows it.
+    pub(crate) async fn ndi(&self) -> Option<Option<NdiOutput>> {
+        match &self.ndi {
+            Some(ndi) => ndi.now().map(Some).or_else(|| ndi.is_gone().then_some(None)),
+            None => self.outputs().await.ok().map(|it| it.ndi),
+        }
     }
 }
 

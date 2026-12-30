@@ -484,27 +484,9 @@ struct Faults {
 /// The longest service, that of the last evening of the year, takes seven hours.
 const FEW_HOURS: u32 = 8;
 
+/// Who has room for one shows the first, so what the viewers and the archive do not get comes before everything else.
 fn alerts(state: &State, faults: Faults) -> Vec<Alert> {
     let mut alerts = Vec::new();
-    if faults.is_forgotten {
-        let text = "Streamer nevie, čo išlo von pred reštartom. Skontroluj, čo sa vysiela".into();
-        alerts.push(Alert { code: AlertCode::Forgotten, source: None, text });
-    }
-    for (source, place) in [(state.program, "vysiela sa"), (state.preview, "je v náhľade")] {
-        let is_missing = |s: &Source| s.id == source && s.signal != Signal::Ok;
-        if state.sources.iter().any(is_missing) {
-            let text = format!("{} nemá obraz ({place})", source.name());
-            alerts.push(Alert { code: AlertCode::NoPicture, source: Some(source), text });
-        }
-        if source == SourceId::Pro && faults.is_silent {
-            let text = format!("{} nemá zvuk ({place})", source.name());
-            alerts.push(Alert { code: AlertCode::NoSound, source: Some(source), text });
-        }
-    }
-    if faults.is_slow {
-        let text = "Počítač nestíha, opakovane chýbajú obrazy".into();
-        alerts.push(Alert { code: AlertCode::PicturesMissing, source: None, text });
-    }
     if faults.is_down {
         let text = "Vysielanie nejde von, streamer sa pripája znova".into();
         alerts.push(Alert { code: AlertCode::BroadcastDown, source: None, text });
@@ -513,6 +495,16 @@ fn alerts(state: &State, faults: Faults) -> Vec<Alert> {
         let text = "Nahrávanie nejde, streamer to skúša znova".into();
         alerts.push(Alert { code: AlertCode::RecordingFailed, source: None, text });
     }
+    if faults.is_forgotten {
+        let text = "Streamer nevie, čo išlo von pred reštartom. Skontroluj, čo sa vysiela".into();
+        alerts.push(Alert { code: AlertCode::Forgotten, source: None, text });
+    }
+    alerts.extend(missing(state, faults, state.program, "vysiela sa"));
+    if faults.is_slow {
+        let text = "Počítač nestíha, opakovane chýbajú obrazy".into();
+        alerts.push(Alert { code: AlertCode::PicturesMissing, source: None, text });
+    }
+    alerts.extend(missing(state, faults, state.preview, "je v náhľade"));
     if let Some(hours) = state.recording.fits_hours.filter(|hours| *hours < FEW_HOURS) {
         let text = match hours {
             0 => "Na záznam ostáva menej než hodina, disk je skoro plný alebo chýba".into(),
@@ -530,4 +522,17 @@ fn alerts(state: &State, faults: Faults) -> Vec<Alert> {
         alerts.push(Alert { code: AlertCode::SettingsLost, source: None, text });
     }
     alerts
+}
+
+/// What a source that somebody sees or is about to see does not have.
+fn missing(state: &State, faults: Faults, source: SourceId, place: &str) -> Vec<Alert> {
+    let is_dark = state.sources.iter().any(|it| it.id == source && it.signal != Signal::Ok);
+    let is_silent = source == SourceId::Pro && faults.is_silent;
+    let picture = is_dark.then_some((AlertCode::NoPicture, "obraz"));
+    let sound = is_silent.then_some((AlertCode::NoSound, "zvuk"));
+    let alert = |(code, what): (AlertCode, &str)| {
+        let text = format!("{} nemá {what} ({place})", source.name());
+        Alert { code, source: Some(source), text }
+    };
+    [picture, sound].into_iter().flatten().map(alert).collect()
 }

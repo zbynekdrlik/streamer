@@ -120,12 +120,14 @@ impl Health {
 }
 
 async fn status(Shared(rig): Shared<App>, secure: Option<Extension<Secure>>) -> Json<Status> {
-    let (mut health, mut problems) = match rig.counts.link.watch().await {
+    // Each says within a second that it knows nothing, and whoever asks for this waits for two.
+    let counts = &rig.counts;
+    let (engine, programs, ndi) = tokio::join!(counts.link.watch(), counts.pulse.programs(), counts.ndi());
+    let (mut health, mut problems) = match engine {
         Ok(watch) => look(&watch.state),
         Err(failed) => (Health::Bad, vec![format!("Streamer neodpovedá: {}", failed.error.message)]),
     };
-    let (programs, outputs) = tokio::join!(rig.counts.pulse.programs(), rig.counts.outputs());
-    let beside = beside(&programs, outputs.ok().map(|it| it.ndi).as_ref().map(Option::as_ref));
+    let beside = beside(&programs, ndi.as_ref().map(Option::as_ref));
     if !beside.is_empty() {
         health = health.max(Health::Warn);
         problems.extend(beside);
@@ -164,11 +166,12 @@ fn look(state: &State) -> (Health, Vec<String>) {
     (worst.unwrap_or(Health::Ok), state.alerts.iter().map(|alert| alert.text.clone()).collect())
 }
 
-/// What is wrong beside the engine, which hears nothing of it. `ndi` is none when the engine says nothing, and none in it
-/// when NDI does not.
+/// What is wrong beside the engine, which hears nothing of it. `ndi` is as in [`Counts::ndi`].
 fn beside(programs: &[Program], ndi: Option<Option<&NdiOutput>>) -> Vec<String> {
     let how = |it: &Program| match it.state {
         Runs::Fails => Some("padá a spúšťa sa znova"),
+        // It is not the first start, and perhaps none succeeds.
+        Runs::Starts if it.restarts > 0 => Some("padá a spúšťa sa znova"),
         Runs::Off => Some("nebeží"),
         Runs::Runs | Runs::Starts | Runs::Unknown => None,
     };
@@ -184,6 +187,9 @@ fn beside(programs: &[Program], ndi: Option<Option<&NdiOutput>>) -> Vec<String> 
         Some(format!("Program pre {what} ({}) {}", unit(it.id), how(it)?))
     };
     let mut problems: Vec<_> = programs.iter().filter_map(of).collect();
+    if programs.is_empty() {
+        problems.push("Nedá sa zistiť, ako bežia programy streamera".into());
+    }
     // It is said once why NDI does not go.
     if programs.iter().any(|it| it.id == ProgramId::Ndi && how(it).is_some()) {
         return problems;
@@ -364,4 +370,40 @@ async fn schema() -> Json<Value> {
 /// Nothing in the settings is chosen from a list.
 async fn sources() -> Json<Value> {
     Json(json!({"errors": []}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Pulse;
+
+    /// Whoever asks for it gives up after two seconds, and then says that streamer is gone.
+    #[tokio::test]
+    async fn a_status_comes_while_the_graphics_card_and_the_engine_hang() {
+        let (link, _requests) = Link::new();
+        let counts = Counts { link, ndi: None, pulse: Pulse::stuck().await };
+        let rig = Rig { version: "1".into(), run_id: "1".into(), identity: Identity::named("x"), counts };
+        let status = status(Shared(Arc::new(rig)), None);
+        let Json(status) =
+            timeout(Duration::from_millis(1_800), status).await.expect("nobody waits any more");
+        assert!(status.health == Health::Bad);
+        assert!(status.problems[0].starts_with("Streamer neodpovedá"), "{:?}", status.problems);
+    }
+
+    #[test]
+    fn a_program_is_named_when_it_does_not_run() {
+        let with = |state, restarts| vec![Program { id: ProgramId::Pages, state, since_ms: None, restarts }];
+        let of = |programs: Vec<Program>| beside(&programs, None);
+        let falls = ["Program pre stránky PRE a POST (streamer-pages.service) padá a spúšťa sa znova"];
+        assert_eq!(of(with(Runs::Fails, 1)), falls);
+        assert_eq!(of(with(Runs::Starts, 1)), falls, "no start may succeed");
+        assert_eq!(
+            of(with(Runs::Off, 0)),
+            ["Program pre stránky PRE a POST (streamer-pages.service) nebeží"]
+        );
+        for (state, restarts) in [(Runs::Starts, 0), (Runs::Runs, 7), (Runs::Unknown, 7)] {
+            assert_eq!(of(with(state, restarts)), Vec::<String>::new());
+        }
+        assert_eq!(of(vec![]), ["Nedá sa zistiť, ako bežia programy streamera"]);
+    }
 }

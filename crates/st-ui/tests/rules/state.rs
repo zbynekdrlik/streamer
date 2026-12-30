@@ -217,6 +217,7 @@ fn only_what_has_no_alert_is_news() {
     assert_eq!(lost(json!([])), ["Obraz zo strihu", "Zvuk", "Stránka PRE"]);
     assert_eq!(lost(json!([alert("no_picture", Some("pro"))])), ["Zvuk", "Stránka PRE"]);
     assert_eq!(lost(json!([alert("no_picture", Some("pre"))])), ["Obraz zo strihu", "Zvuk"]);
+    assert_eq!(lost(json!([alert("no_sound", Some("pro"))])), ["Obraz zo strihu", "Stránka PRE"]);
     // Its picture comes, and is black. No alert says that.
     let black = inputs(json!({"picture": {"hasSignal": false}}));
     let late = with_signal(1, "late", json!({"alerts": [alert("no_picture", Some("pro"))]}));
@@ -241,34 +242,16 @@ fn only_what_has_no_alert_is_news() {
     }
 }
 
-/// Once it is over before anybody reads it, and Stav has it for a minute all the same.
+/// Once it is over before anybody reads it, and for again and again there is an alert. Stav has it for a minute.
 #[test]
-fn pictures_that_are_missing_again_and_again_are_news() {
+fn pictures_that_are_missing_are_no_news() {
     let mut sent = Sent::default();
-    let mut hears = |second: u64, last: u64| {
-        let left_out = json!({"pictures": {"leftOut": 1, "leftOutAtMs": NOW + 1000 * last}});
-        sent.hears(Some(outputs(left_out)), 1000 * second);
+    let mut hears = |second: u64| {
+        sent.hears(Some(outputs(json!({"pictures": {"leftOut": 1, "leftOutAtMs": NOW}}))), 1000 * second);
         let line = departs(&state(json!({})), &sent, NOW + 1000 * second, &at).remove(3);
         (line.mood, line.is_news())
     };
-    assert_eq!([hears(0, 0), hears(1, 0), hears(59, 0)], [(Bad, false); 3]);
-    assert_eq!(hears(60, 0), (Good, false));
-    assert_eq!(hears(100, 100), (Bad, false), "the one before is long over");
-    assert_eq!([hears(130, 130), hears(159, 130)], [(Bad, true); 2]);
-    assert_eq!(hears(160, 130), (Bad, false));
-    assert_eq!(hears(190, 130), (Good, false));
-}
-
-/// It goes on without an end where each picture is left out, and that is no single stall any more.
-#[test]
-fn one_stall_is_one_trouble() {
-    let mut sent = Sent::default();
-    let mut is_news = |at_ms: u64| {
-        sent.hears(Some(outputs(json!({"pictures": {"leftOut": 1, "leftOutAtMs": NOW + at_ms}}))), at_ms);
-        departs(&state(json!({})), &sent, NOW + at_ms, &at).remove(3).is_news()
-    };
-    assert_eq!([0, 333, 666, 999].map(&mut is_news), [false; 4]);
-    assert_eq!([1000, 1333].map(&mut is_news), [true; 2]);
+    assert_eq!([hears(0), hears(59), hears(60)], [(Bad, false), (Bad, false), (Good, false)]);
 }
 
 #[test]

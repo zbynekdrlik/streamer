@@ -27,7 +27,7 @@ pub(crate) struct Arrivals {
     /// The place on the grid up to which all is counted.
     counted: u64,
     pub picture: Signal,
-    sound: Signal,
+    pub sound: Signal,
     /// So many of the next pictures and samples are not to come.
     pictures_to_miss: u64,
     samples_to_miss: u64,

@@ -2,6 +2,8 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -173,6 +175,70 @@ fn the_engine_comes_goes_and_comes_again() {
 
     let _second = engine(folder.path());
     server.until("/api/v1/state", |status, state| status == 200 && state["program"] == "test");
+}
+
+/// Has `systemctl` do this in place of the real one.
+fn with_systemctl(folder: &Path, does: &str) -> Server {
+    let (here, file) = (folder.join("bin"), folder.join("bin/systemctl"));
+    std::fs::create_dir(&here).unwrap();
+    std::fs::write(&file, format!("#!/bin/sh\n{does}\n")).unwrap();
+    std::fs::set_permissions(&file, PermissionsExt::from_mode(0o755)).unwrap();
+    let mut command = Server::command(folder);
+    command.env("PATH", format!("{}:{}", here.display(), std::env::var("PATH").unwrap()));
+    Server::of(&mut command)
+}
+
+/// dcontroller and the icon wait two seconds, and then they say that streamer is gone.
+#[test]
+fn a_status_comes_in_time_while_systemd_and_the_engine_hang() {
+    let folder = tempfile::tempdir().unwrap();
+    // Whoever connects is never taken.
+    let _engine = UnixListener::bind(folder.path().join("engine.sock")).unwrap();
+    let server = with_systemctl(folder.path(), "exec sleep 9");
+    for _ in 0..2 {
+        let began = Instant::now();
+        let status = server.fetch("GET", "/api/status", "").1;
+        assert!(began.elapsed() < Duration::from_millis(1_800), "{:?}", began.elapsed());
+        let problems = status["problems"].as_array().unwrap();
+        assert!(problems[0].as_str().unwrap().starts_with("Streamer neodpovedá"), "{status}");
+        assert_eq!(problems[1], "Nedá sa zistiť, ako bežia programy streamera");
+        sleep(Duration::from_secs(1));
+    }
+}
+
+#[test]
+fn the_status_says_when_a_program_ends_again_and_again_and_when_ndi_is_gone() {
+    let folder = tempfile::tempdir().unwrap();
+    let said = |restarts: u32| {
+        let unit = |name: &str| {
+            let state = "ActiveState=active\nSubState=running\nActiveEnterTimestamp=@7";
+            format!("Id=streamer-{name}.service\nNRestarts={restarts}\n{state}\n")
+        };
+        let new = folder.path().join("new");
+        std::fs::write(&new, ["engine", "out", "ndi", "pages", "view"].map(unit).join("\n")).unwrap();
+        std::fs::rename(new, folder.path().join("said")).unwrap();
+    };
+    said(3);
+    std::fs::write(folder.path().join("machine.json"), r#"{"name": "x", "addresses": []}"#).unwrap();
+    let _engine = engine(folder.path());
+    // It is stuck: whoever connects hears nothing.
+    let _ndi = UnixListener::bind(folder.path().join("ndi.sock")).unwrap();
+    let began = Instant::now();
+    let server = with_systemctl(folder.path(), "exec cat said");
+    server.until("/api/v1/state", |_, state| {
+        state["sources"].as_array().is_some_and(|all| all.iter().all(|it| it["signal"] == "ok"))
+    });
+    let first = server.fetch("GET", "/api/status", "").1;
+    assert_eq!((&first["health"], &first["problems"]), (&json!("ok"), &json!([])), "NDI may only be late");
+    let gone = server.until("/api/status", |_, status| status["health"] == "warn");
+    assert_eq!(gone["problems"], json!(["NDI neodpovedá"]));
+    assert!(began.elapsed() >= Duration::from_secs(5), "{:?}", began.elapsed());
+
+    said(5);
+    let falls = server.until("/api/status", |_, status| status["problems"] != gone["problems"]);
+    let problems: Vec<_> = falls["problems"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert_eq!(problems.len(), 5, "why NDI does not go is said once: {problems:?}");
+    assert!(problems.iter().all(|it| it.ends_with("padá a spúšťa sa znova")), "{problems:?}");
 }
 
 /// The simulator behind it says that all is well, but here somebody else knows it.

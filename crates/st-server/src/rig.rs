@@ -17,13 +17,18 @@ use axum::{Extension, Json, Router};
 use rig_service::{CONTRACT, Machine, PowerState, etag, if_match_allows, machine_from_json};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use st_api::{AlertCode, Ask, Changed, Failed, Settings, State, StreamerApi};
+use st_api::{
+    AlertCode, Ask, Changed, Failed, NdiOutput, Program, ProgramId, Runs, Settings, Signal, State,
+    StreamerApi,
+};
 use tokio::time::timeout;
 use tracing::{info, warn};
 use wstack_https::Https;
 use wstack_state::{Code, Link, OneLine, Who};
 
+use crate::counts::Counts;
 use crate::https::{Secure, trouble};
+use crate::pulse::unit;
 
 /// The version of what the settings mean. dcontroller keeps them with a scene, and puts them back only in the same one.
 const SHAPE: u32 = 2;
@@ -61,12 +66,12 @@ struct Rig {
     /// Another one with every start of the server.
     run_id: String,
     identity: Identity,
-    link: Link<StreamerApi>,
+    counts: Counts,
 }
 
 type App = Arc<Rig>;
 
-pub(crate) fn routes(version: &str, identity: Identity, link: Link<StreamerApi>) -> Router {
+pub(crate) fn routes(version: &str, identity: Identity, counts: Counts) -> Router {
     let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     let run_id = format!("{:x}", since.as_nanos());
     Router::new()
@@ -74,7 +79,7 @@ pub(crate) fn routes(version: &str, identity: Identity, link: Link<StreamerApi>)
         .route("/api/config", get(read).put(write))
         .route("/api/schema", get(schema))
         .route("/api/sources", get(sources))
-        .with_state(Arc::new(Rig { version: version.into(), run_id, identity, link }))
+        .with_state(Arc::new(Rig { version: version.into(), run_id, identity, counts }))
 }
 
 #[derive(Serialize)]
@@ -115,10 +120,18 @@ impl Health {
 }
 
 async fn status(Shared(rig): Shared<App>, secure: Option<Extension<Secure>>) -> Json<Status> {
-    let (mut health, mut problems) = match rig.link.watch().await {
+    // Each says within a second that it knows nothing, and whoever asks for this waits for two.
+    let counts = &rig.counts;
+    let (engine, programs, ndi) = tokio::join!(counts.link.watch(), counts.pulse.programs(), counts.ndi());
+    let (mut health, mut problems) = match engine {
         Ok(watch) => look(&watch.state),
         Err(failed) => (Health::Bad, vec![format!("Streamer neodpovedá: {}", failed.error.message)]),
     };
+    let beside = beside(&programs, ndi.as_ref().map(Option::as_ref));
+    if !beside.is_empty() {
+        health = health.max(Health::Warn);
+        problems.extend(beside);
+    }
     let machine = match rig.identity.machine() {
         Ok(machine) => Some(machine),
         Err(e) => {
@@ -151,6 +164,44 @@ async fn status(Shared(rig): Shared<App>, secure: Option<Extension<Secure>>) -> 
 fn look(state: &State) -> (Health, Vec<String>) {
     let worst = state.alerts.iter().map(|alert| Health::of(alert.code)).max();
     (worst.unwrap_or(Health::Ok), state.alerts.iter().map(|alert| alert.text.clone()).collect())
+}
+
+/// What is wrong beside the engine, which hears nothing of it. `ndi` is as in [`Counts::ndi`].
+fn beside(programs: &[Program], ndi: Option<Option<&NdiOutput>>) -> Vec<String> {
+    let how = |it: &Program| match it.state {
+        Runs::Fails => Some("padá a spúšťa sa znova"),
+        // It is not the first start, and perhaps none succeeds.
+        Runs::Starts if it.restarts > 0 => Some("padá a spúšťa sa znova"),
+        Runs::Off => Some("nebeží"),
+        Runs::Runs | Runs::Starts | Runs::Unknown => None,
+    };
+    let of = |it: &Program| {
+        let what = match it.id {
+            ProgramId::Engine => "obraz a vysielanie",
+            ProgramId::Out => "záznam",
+            ProgramId::Ndi => "NDI",
+            ProgramId::Pages => "stránky PRE a POST",
+            ProgramId::View => "živý obraz na stránke",
+            ProgramId::Unknown => return None,
+        };
+        Some(format!("Program pre {what} ({}) {}", unit(it.id), how(it)?))
+    };
+    let mut problems: Vec<_> = programs.iter().filter_map(of).collect();
+    if programs.is_empty() {
+        problems.push("Nedá sa zistiť, ako bežia programy streamera".into());
+    }
+    // It is said once why NDI does not go.
+    if programs.iter().any(|it| it.id == ProgramId::Ndi && how(it).is_some()) {
+        return problems;
+    }
+    problems.extend(match ndi {
+        Some(None) => Some("NDI neodpovedá".into()),
+        Some(Some(it)) if it.signal != Signal::Ok => {
+            Some(format!("NDI nejde: {}", it.error.as_deref().unwrap_or("nevedno prečo")))
+        }
+        _ => None,
+    });
+    problems
 }
 
 /// The settings as dcontroller has them.
@@ -224,7 +275,7 @@ impl IntoResponse for Refused {
 }
 
 async fn read(Shared(rig): Shared<App>) -> Result<Config, Refused> {
-    Ok(rig.link.ask::<Settings>(Ask::Settings).await?.into())
+    Ok(rig.counts.link.ask::<Settings>(Ask::Settings).await?.into())
 }
 
 async fn write(
@@ -235,7 +286,7 @@ async fn write(
 ) -> Result<Config, Refused> {
     // It goes on when the client leaves, so that every change is in the log.
     let work = tokio::spawn(async move {
-        let written = change(&rig.link, who.name(), &headers, body).await;
+        let written = change(&rig.counts.link, who.name(), &headers, body).await;
         match &written {
             Ok((before, new)) => info!(client = %who, "the settings are {new}, before {before}"),
             Err(Refused(_, why)) => warn!(client = %who, "refused settings: {}", OneLine(why)),
@@ -319,4 +370,40 @@ async fn schema() -> Json<Value> {
 /// Nothing in the settings is chosen from a list.
 async fn sources() -> Json<Value> {
     Json(json!({"errors": []}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Pulse;
+
+    /// Whoever asks for it gives up after two seconds, and then says that streamer is gone.
+    #[tokio::test]
+    async fn a_status_comes_while_the_graphics_card_and_the_engine_hang() {
+        let (link, _requests) = Link::new();
+        let counts = Counts { link, ndi: None, pulse: Pulse::stuck().await };
+        let rig = Rig { version: "1".into(), run_id: "1".into(), identity: Identity::named("x"), counts };
+        let status = status(Shared(Arc::new(rig)), None);
+        let Json(status) =
+            timeout(Duration::from_millis(1_800), status).await.expect("nobody waits any more");
+        assert!(status.health == Health::Bad);
+        assert!(status.problems[0].starts_with("Streamer neodpovedá"), "{:?}", status.problems);
+    }
+
+    #[test]
+    fn a_program_is_named_when_it_does_not_run() {
+        let with = |state, restarts| vec![Program { id: ProgramId::Pages, state, since_ms: None, restarts }];
+        let of = |programs: Vec<Program>| beside(&programs, None);
+        let falls = ["Program pre stránky PRE a POST (streamer-pages.service) padá a spúšťa sa znova"];
+        assert_eq!(of(with(Runs::Fails, 1)), falls);
+        assert_eq!(of(with(Runs::Starts, 1)), falls, "no start may succeed");
+        assert_eq!(
+            of(with(Runs::Off, 0)),
+            ["Program pre stránky PRE a POST (streamer-pages.service) nebeží"]
+        );
+        for (state, restarts) in [(Runs::Starts, 0), (Runs::Runs, 7), (Runs::Unknown, 7)] {
+            assert_eq!(of(with(state, restarts)), Vec::<String>::new());
+        }
+        assert_eq!(of(vec![]), ["Nedá sa zistiť, ako bežia programy streamera"]);
+    }
 }

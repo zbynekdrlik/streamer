@@ -59,8 +59,9 @@ impl Departures {
         self.ndi = trouble.ndi.unwrap_or(self.ndi.take());
     }
 
-    /// `is_connected` says whether restreamer takes the broadcast, and `file` which one is written.
-    pub fn follow(&mut self, now: Now, is_connected: bool, file: Option<&str>) {
+    /// `is_connected` says whether restreamer takes the broadcast, and `file` which one is written. Says whether a
+    /// picture was left out.
+    pub fn follow(&mut self, now: Now, is_connected: bool, file: Option<&str>) -> bool {
         let new = place(now).saturating_sub(self.counted);
         self.counted += new;
         let left_out = new.min(self.left_out);
@@ -81,6 +82,7 @@ impl Departures {
             let before = self.file.take().filter(|(name, _)| name == file).map_or(0, |(_, length)| length);
             (file.into(), before + made * BYTES)
         });
+        left_out > 0
     }
 
     /// While so many hours of a recording still fit on the disk.

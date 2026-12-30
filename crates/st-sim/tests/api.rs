@@ -8,7 +8,7 @@ use std::time::Duration;
 use axum::Router;
 use common::{Client, fetch, get, post, pretend};
 use serde_json::{Value, json};
-use st_api::{AlertCode, OnAir, Settings, Signal, SourceId, Writing};
+use st_api::{AlertCode, OnAir, Settings, Signal, SourceId, State, Writing};
 use st_core::Setup;
 use st_server::{Ears, Engine, Eyes, Identity, Pulse};
 use tokio::net::TcpListener;
@@ -206,6 +206,9 @@ async fn a_setting_holds_at_once() {
     page.hello("page").await;
     assert_eq!(get(address, "/sim/pages").await["pre"], json!({"address": "http://a/pre", "reloads": 0}));
     assert_eq!(page.run("settings", json!({"post": ""})).await["ok"], true);
+    let is_off =
+        |state: &State| state.sources.iter().any(|it| it.id == SourceId::Post && it.signal == Signal::Off);
+    page.until("no page, no picture", is_off).await;
     let refused = page.run("reload", json!({"source": "post"})).await;
     assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
     let done = page.run("settings", json!({"pre": "http://a/", "tailMs": 7000})).await;

@@ -38,12 +38,11 @@ pub enum Pretended {
 /// What is around streamer: the pictures, restreamer and the disk. All is well until a test says something else.
 #[derive(Clone, Debug)]
 pub struct World {
-    /// What streamer has not heard yet.
     /// As a test has them.
     signals: BTreeMap<SourceId, Signal>,
     /// PRE and POST without an address.
     absent: Vec<SourceId>,
-    /// Those of which something is to be told.
+    /// Those of which streamer has not heard yet how they are.
     news: Vec<SourceId>,
     arrivals: Arrivals,
     departures: Departures,

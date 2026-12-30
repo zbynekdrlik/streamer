@@ -9,6 +9,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use st_api::Settings;
 use st_beside::ndi::{Goes, news};
 use st_core::Setup;
 use tokio::runtime::Runtime;
@@ -121,7 +122,7 @@ fn engine(folder: &Path) -> Runtime {
     let setup = Setup {
         version: "1.2.3".into(),
         box_name: "stream-test".into(),
-        fade_ms: 200,
+        settings: Settings { fade_ms: 200, ..Settings::default() },
         people: vec!["companion".into()],
     };
     let inside = runtime.enter();

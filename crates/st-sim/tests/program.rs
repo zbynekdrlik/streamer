@@ -104,7 +104,9 @@ async fn it_goes_on_when_nobody_takes_its_log() {
     drop(program.process.stderr.take());
     // Each change of the settings is logged.
     for fade_ms in [700, 900] {
-        let body = Some(json!({"version": 1, "fadeMs": fade_ms}));
+        let mut config = get(program.address, "/api/config").await;
+        config["fadeMs"] = fade_ms.into();
+        let body = Some(config);
         assert_eq!(fetch(program.address, "PUT", "/api/config", "if-match: *\r\n", body).await.0, 200);
     }
     assert_eq!(get(program.address, "/api/v1/state").await["fadeMs"], 900);

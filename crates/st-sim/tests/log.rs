@@ -5,8 +5,9 @@ mod common;
 use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 
-use common::fetch;
-use serde_json::json;
+use common::{fetch, get};
+
+use st_api::Settings;
 use st_core::Setup;
 use st_server::{Ears, Engine, Eyes, Identity, Pulse};
 use tokio::net::TcpListener;
@@ -30,7 +31,12 @@ async fn a_change_of_the_settings_is_logged_with_who_and_what() {
     let log = Log::default();
     let to = log.clone();
     tracing_subscriber::fmt().with_ansi(false).with_writer(move || to.clone()).init();
-    let setup = Setup { version: "1".into(), box_name: "x".into(), fade_ms: 200, people: Vec::new() };
+    let setup = Setup {
+        version: "1".into(),
+        box_name: "x".into(),
+        settings: Settings { fade_ms: 200, ..Settings::default() },
+        people: Vec::new(),
+    };
     let simulator = st_sim::start(setup, None).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -46,7 +52,9 @@ async fn a_change_of_the_settings_is_logged_with_who_and_what() {
 
     let headers = "if-match: *\r\nx-client: dcontroller\r\n";
     for (fade_ms, status) in [(700, 200), (70_000, 400)] {
-        let body = Some(json!({"version": 1, "fadeMs": fade_ms}));
+        let mut config = get(address, "/api/config").await;
+        config["fadeMs"] = fade_ms.into();
+        let body = Some(config);
         assert_eq!(fetch(address, "PUT", "/api/config", headers, body).await.0, status);
     }
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();

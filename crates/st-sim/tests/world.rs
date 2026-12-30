@@ -2,8 +2,8 @@
 
 use jiff::tz::TimeZone;
 use st_api::{
-    Command, NdiOutput, OnAir, OnArgs, Outputs, PictureInput, PicturesMade, Resends, Signal, SoundInput,
-    SourceId, State, Switch, Writing,
+    Command, NdiOutput, OnAir, OnArgs, Outputs, PictureInput, PicturesMade, Resends, Settings, Signal,
+    SoundInput, SourceId, State, Switch, Writing,
 };
 use st_core::{News, Now, Setup, Streamer, Wanted};
 use st_desk::Counts;
@@ -19,8 +19,12 @@ impl Bench {
     fn new() -> Self {
         // 29.12.2026 17:00:00 in Bratislava
         let now = Now { wall_ms: 1_798_560_000_000, run_ms: 50 };
-        let setup =
-            Setup { version: "0".into(), box_name: "sim".into(), fade_ms: 0, people: vec!["deck".into()] };
+        let setup = Setup {
+            version: "0".into(),
+            box_name: "sim".into(),
+            settings: Settings { fade_ms: 0, ..Settings::default() },
+            people: vec!["deck".into()],
+        };
         let world = World::new("stream-snv", TimeZone::get("Europe/Bratislava").unwrap(), now);
         let mut bench = Self { streamer: Streamer::new(setup, Wanted::default(), now), world, now };
         bench.wait(0);

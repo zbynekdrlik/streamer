@@ -2,7 +2,7 @@
 //! the air and in the preview.
 
 use st_api::SourceId::{Post, Pre, Pro, Test};
-use st_api::{Command, ErrorCode, OnAir, OnArgs, Settings, State, Switch, TransitionKind, Writing};
+use st_api::{Command, ErrorCode, OnAir, OnArgs, SettingsArgs, State, Switch, TransitionKind, Writing};
 use st_core::{Refused, Setup, Streamer, Wanted};
 
 use crate::{Bench, DECK, PAGE, TOOL, broadcast, cut_to, fade_to, preview, record, setup, take};
@@ -376,7 +376,7 @@ fn an_empty_name_in_the_settings_is_nobody() {
 /// The next press of the Stream Deck would do something else.
 #[test]
 fn a_tool_changes_no_settings_while_people_work() {
-    let new = Settings { fade_ms: 10_000 };
+    let set = |fade_ms| Command::Settings(SettingsArgs { fade_ms: Some(fade_ms), ..SettingsArgs::default() });
     let held: [fn(&mut Bench); 4] = [
         |bench| _ = bench.deck(&cut_to(Pro)),
         |bench| _ = bench.deck(&cut_to(Pro)).deck(&fade_to(Post)),
@@ -386,15 +386,14 @@ fn a_tool_changes_no_settings_while_people_work() {
     for hold in held {
         let mut bench = Bench::new();
         hold(&mut bench);
-        let same = bench.streamer.settings();
         for tool in [TOOL, ""] {
-            assert_eq!(bench.streamer.change(&new, tool, bench.now), Err(Refused::PeopleOnly));
-            assert_eq!(bench.streamer.change(&same, tool, bench.now), Ok(()), "it is so already");
+            assert_eq!(bench.ask(tool, &set(10_000)), Err(Refused::PeopleOnly));
+            assert!(bench.ask(tool, &set(2000)).is_ok(), "it is so already");
         }
         assert_eq!(bench.state().fade_ms, 2000);
-        bench.streamer.change(&new, DECK, bench.now).unwrap();
+        bench.deck(&set(10_000));
         assert_eq!(bench.state().fade_ms, 10_000);
     }
     let mut bench = Bench::new();
-    bench.streamer.change(&new, TOOL, bench.now).unwrap();
+    bench.ask(TOOL, &set(10_000)).unwrap();
 }

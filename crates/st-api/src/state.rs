@@ -1,6 +1,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::Settings;
+
 /// The whole state of streamer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -20,8 +22,11 @@ pub struct State {
     /// What goes out next. It is never the same as `program`.
     pub preview: SourceId,
     pub transition: Transition,
-    /// How long a fade takes when the command does not say it.
+    /// How long a fade takes when the command does not say it. It is the one from the settings.
     pub fade_ms: u32,
+    /// An older streamer does not say them.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub settings: Option<Settings>,
     pub sources: Vec<Source>,
     pub broadcast: Broadcast,
     pub recording: Recording,

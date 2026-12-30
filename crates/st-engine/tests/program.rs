@@ -24,7 +24,7 @@ use restreamer::Server;
 use rqrr::PreparedImage;
 use serde_json::{Value, json};
 use st_api::{Ask, Inputs, OnAir, PictureInput, Signal, SourceId, StreamerApi};
-use st_beside::pages::{self, Page};
+use st_beside::pages::{self, Page, Wants};
 use st_beside::reel::Message;
 use st_beside::sight::Seen;
 use st_beside::sound::Heard;
@@ -112,6 +112,7 @@ impl Rig {
         command.args(["--hold-ms", "60", "--latency-ms", "600", "--sound-ms", "147"]);
         command.arg("--share").arg(folder);
         command.args(["--dante", "no-such-net", "--dante-name", "streamer-test"]);
+        command.args(["--pre", "http://a/", "--keep-free-gb", "7"]);
         command
     }
 
@@ -139,9 +140,16 @@ impl Rig {
         timeout(SOON, connected).await.expect("it is not there")
     }
 
+    /// The end of `streamer-out`, which hears first how much of the disk stays free.
+    async fn out(&self) -> UnixStream {
+        let mut out = self.connected("out.sock").await;
+        assert_eq!(hear(&mut out).await.unwrap(), Some(Message::Free(7_000_000_000)));
+        out
+    }
+
     /// What a recording begins with, as soon as the engine is there.
     async fn recorded(&self) -> (Message, Picture) {
-        let mut out = self.connected("out.sock").await;
+        let mut out = self.out().await;
         let begin = timeout(SOON, hear(&mut out)).await.expect("nothing to record").unwrap().unwrap();
         (begin, next_picture(&mut out).await)
     }
@@ -315,6 +323,14 @@ async fn a_page_goes_out() {
     let rig = Rig::new();
     let _engine = Engine(rig.command().spawn().unwrap());
     let mut drawn = rig.connected("pages.sock").await;
+    let wants =
+        |post: &str, reloads| Some(Wants { addresses: ["http://a/".into(), post.to_owned()], reloads });
+    let mut next = async || timeout(SOON, hear::<Wants>(&mut drawn)).await.expect("nothing is said").unwrap();
+    assert_eq!(next().await, wants("", [0, 0]));
+    rig.done(json!({"name": "settings", "args": {"post": "http://b/", "soundMs": 300}})).await;
+    assert_eq!(next().await, wants("http://b/", [0, 0]));
+    rig.done(json!({"name": "reload", "args": {"source": "pre"}})).await;
+    assert_eq!(next().await, wants("http://b/", [1, 0]));
     for message in [grey(Page::Pre, 0, 200), pages::Message::Lives { works: [true, false] }] {
         say(&mut drawn, &message).await.unwrap();
     }
@@ -335,7 +351,7 @@ async fn a_page_goes_out() {
 
     drop(drawn);
     becomes(Signal::Lost).await;
-    let mut out = rig.connected("out.sock").await;
+    let mut out = rig.out().await;
     let begin = hear(&mut out).await.unwrap();
     assert!(matches!(begin, Some(Message::Begin { .. })), "{begin:?}");
     let mut decoder = Decoder::new().unwrap();
@@ -365,7 +381,7 @@ async fn a_page_goes_out_at_its_time() {
     }
     rig.done(json!({"name": "program", "args": {"source": "pre", "kind": "cut"}})).await;
     rig.done(json!({"name": "recording", "args": {"on": true}})).await;
-    let mut out = rig.connected("out.sock").await;
+    let mut out = rig.out().await;
     let begin = timeout(SOON, hear(&mut out)).await.unwrap().unwrap();
     let Some(Message::Begin { config, .. }) = begin else { panic!("{begin:?}") };
 
@@ -457,7 +473,7 @@ async fn test_has_a_number_in_each_picture_and_pro_has_none() {
     let rig = Rig::new();
     let log = rig.folder.path().join("log");
     let _engine = Engine(rig.command().stdout(File::create(&log).unwrap()).spawn().unwrap());
-    let mut out = rig.connected("out.sock").await;
+    let mut out = rig.out().await;
     rig.done(json!({"name": "program", "args": {"source": "pro", "kind": "cut"}})).await;
     rig.done(json!({"name": "preview", "args": {"source": "test"}})).await;
     // For the first pictures of TEST that go out with it.
@@ -498,7 +514,7 @@ async fn test_comes_and_goes_and_no_picture_is_lost() {
     let rig = Rig::new();
     let log = rig.folder.path().join("log");
     let _engine = Engine(rig.command().stdout(File::create(&log).unwrap()).spawn().unwrap());
-    let mut out = rig.connected("out.sock").await;
+    let mut out = rig.out().await;
     rig.done(json!({"name": "program", "args": {"source": "pro", "kind": "cut"}})).await;
     rig.done(json!({"name": "recording", "args": {"on": true}})).await;
     tokio::spawn(async move { while let Ok(Some(_)) = hear::<Message>(&mut out).await {} });

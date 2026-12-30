@@ -1,20 +1,25 @@
-//! The way from `streamer-pages`, which this test plays.
+//! The way to and from `streamer-pages`, which this test plays.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use st_beside::pages::{Message, Page, serve};
-use st_beside::say;
+use st_beside::pages::{Message, Page, Wants, serve};
+use st_beside::{hear, say};
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt;
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep, timeout};
 
 const SOON: Duration = Duration::from_secs(9);
 const LIVES: Message = Message::Lives { works: [true, false] };
 
+fn wants(pre: &str, reloads: [u32; 2]) -> Wants {
+    Wants { addresses: [pre.into(), "http://b/".into()], reloads }
+}
+
 struct Rig {
+    wants: watch::Sender<Wants>,
     heard: mpsc::UnboundedReceiver<Option<Message>>,
     path: PathBuf,
     _folder: TempDir,
@@ -26,8 +31,9 @@ impl Rig {
         let path = folder.path().join("pages.sock");
         let socket = UnixListener::bind(&path).unwrap();
         let (tell, heard) = mpsc::unbounded_channel();
-        tokio::spawn(serve(socket, move |message| tell.send(message).unwrap()));
-        Self { heard, path, _folder: folder }
+        let (wants, wanted) = watch::channel(wants("http://a/", [3, 0]));
+        tokio::spawn(serve(socket, wanted, move |message| tell.send(message).unwrap()));
+        Self { wants, heard, path, _folder: folder }
     }
 
     async fn pages(&self) -> UnixStream {
@@ -58,6 +64,25 @@ async fn the_pages_are_heard_and_can_come_again() {
     // One that says something wrong has to begin anew.
     pages.write_all(&[0, 0, 0, 1, 99]).await.unwrap();
     assert_eq!(rig.next().await, None);
+}
+
+#[tokio::test]
+async fn the_pages_hear_what_is_wanted_first_and_when_it_changes() {
+    let mut rig = Rig::new();
+    let mut before = wants("http://a/", [3, 0]);
+    for now in [wants("http://ž/", [3, 0]), wants("", [4, 0])] {
+        let mut pages = rig.pages().await;
+        let next = async |pages: &mut UnixStream| timeout(SOON, hear(pages)).await.unwrap().unwrap();
+        assert_eq!(next(&mut pages).await, Some(before));
+        rig.wants.send(now.clone()).unwrap();
+        assert_eq!(next(&mut pages).await, Some(now.clone()));
+        // Both ways at once.
+        say(&mut pages, &LIVES).await.unwrap();
+        assert_eq!(rig.next().await, Some(LIVES));
+        drop(pages);
+        assert_eq!(rig.next().await, None);
+        before = now;
+    }
 }
 
 #[tokio::test(start_paused = true)]

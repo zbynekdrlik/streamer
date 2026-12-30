@@ -1,3 +1,4 @@
+use std::future::pending;
 use std::io::{Error, ErrorKind, Result};
 use std::pin::pin;
 use std::time::Duration;
@@ -34,19 +35,20 @@ pub enum Told {
 
 /// Gives what comes out of the queue to `streamer-out` for as long as a recording is wanted.
 ///
-/// `wanted` has the number of the recording, or none. `config` is what the encoder of the sound says of itself. It returns
-/// when nobody can want anything any more.
+/// `wanted` has the number of the recording, or none. `config` is what the encoder of the sound says of itself, and `free`
+/// how many bytes of the disk stay free. It returns when nobody can want anything any more.
 pub async fn offer(
     socket: UnixListener,
     config: &[u8],
     queue: &Queue,
     wanted: watch::Receiver<Option<u64>>,
+    free: watch::Receiver<u64>,
     tell: impl Fn(Told),
 ) {
     let (note, news) = mpsc::channel(8);
     let file = |run, name| tell(Told::File(run, name));
     tokio::select! {
-        () = serve(socket, config, queue, wanted.clone(), note, &tell) => {}
+        () = serve(socket, config, queue, wanted.clone(), free, note, &tell) => {}
         never = judge(wanted, news, file) => match never {},
     }
 }
@@ -57,6 +59,7 @@ async fn serve(
     config: &[u8],
     queue: &Queue,
     mut wanted: watch::Receiver<Option<u64>>,
+    free: watch::Receiver<u64>,
     note: mpsc::Sender<News>,
     tell: impl Fn(Told),
 ) {
@@ -69,7 +72,7 @@ async fn serve(
         let (from, to) = connection.into_split();
         let mut hears = pin!(listen(from, &note, &tell));
         let ended = tokio::select! {
-            ended = give(to, config, queue, &mut wanted) => {
+            ended = give(to, config, queue, &mut wanted, free.clone()) => {
                 // What it said before it hung up is still there. One that takes nothing any more did not hang up.
                 if ended.as_ref().is_err_and(|e| e.kind() != ErrorKind::Other) {
                     let _ = timeout(PAUSE, &mut hears).await;
@@ -96,22 +99,36 @@ async fn give(
     config: &[u8],
     queue: &Queue,
     wanted: &mut watch::Receiver<Option<u64>>,
+    mut free: watch::Receiver<u64>,
 ) -> Result<()> {
+    free.mark_changed();
     loop {
-        let Ok(run) = wanted.wait_for(Option::is_some).await.map(|run| *run) else { return Ok(()) };
-        let Some(run) = run else { continue };
+        let is_other = tokio::select! {
+            biased;
+            bytes = other(&mut free) => Some(bytes),
+            run = wanted.wait_for(Option::is_some) => match run {
+                Ok(_) => None,
+                Err(_) => return Ok(()),
+            },
+        };
+        if let Some(bytes) = is_other {
+            put(&mut to, &Message::Free(bytes)).await?;
+            continue;
+        }
+        let Some(run) = *wanted.borrow() else { continue };
         info!("recording {run} begins");
         put(&mut to, &Message::Begin { run, config: config.into() }).await?;
         let (before, mut is_whole) = (queue.left_out(), true);
         queue.open();
         let is_wanted = loop {
             // What is said is always said whole: only the wait for the next packet is broken off.
-            let packet = tokio::select! {
+            let message = tokio::select! {
                 biased;
                 other = wanted.wait_for(|now| *now != Some(run)) => break other.is_ok(),
-                packet = queue.take() => packet,
+                bytes = other(&mut free) => Message::Free(bytes),
+                packet = queue.take() => Message::Packet(packet),
             };
-            put(&mut to, &Message::Packet(packet)).await?;
+            put(&mut to, &message).await?;
             if is_whole && queue.left_out() > before {
                 is_whole = false;
                 warn!("recording {run}: streamer-out is too slow, pictures are missing in it");
@@ -126,6 +143,15 @@ async fn give(
             return Ok(());
         }
     }
+}
+
+/// How many bytes stay free, as soon as that is another number.
+async fn other(free: &mut watch::Receiver<u64>) -> u64 {
+    if free.changed().await.is_err() {
+        // Nobody can say another one any more.
+        pending::<()>().await;
+    }
+    *free.borrow_and_update()
 }
 
 async fn put(to: &mut OwnedWriteHalf, message: &Message) -> Result<()> {

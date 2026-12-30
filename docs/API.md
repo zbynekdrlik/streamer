@@ -4,8 +4,6 @@ For everything that controls or reads streamer: the Stream Deck (companion-updat
 
 The exact description is made from the code and served by streamer itself: a page to read at `/api/v1/docs`, OpenAPI at `/api/v1/openapi.json`, and JSON Schema of the WebSocket messages at `/api/v1/messages.json`. This file explains the ideas. The tests read the examples below.
 
-**As of 0.4.0 there is the [simulator](#the-simulator), with the real server and the real rules, and no streamer with pictures yet** (zbynekdrlik/streamer#4).
-
 ## Basics
 
 - HTTP at `/api/v1/...` and a WebSocket at `/api/v1/ws`, on one port. JSON everywhere.
@@ -30,6 +28,7 @@ The exact description is made from the code and served by streamer itself: a pag
   "preview": "pro",
   "transition": { "active": true, "kind": "fade", "durationMs": 2000, "from": "pro", "beganMs": 1797932512033 },
   "fadeMs": 2000,
+  "settings": { "fadeMs": 2000, "pre": "http://presenter.lan/stream/pre", "post": "http://presenter.lan/stream/post", "tailMs": 30000, "keepFreeGb": 5, "soundMs": 147 },
   "sources": [
     { "id": "pre", "name": "PRE", "signal": "ok" },
     { "id": "pro", "name": "PRO", "signal": "ok" },
@@ -49,6 +48,7 @@ The exact description is made from the code and served by streamer itself: a pag
 - `signal` is `ok`, `late` (pictures come, but too late for their place), `lost` (they stopped), or `off` (none since the start). With `late` and `lost` the last picture stays.
 - **`broadcast`: `on` is what was asked for, `state` what is.** `on: false` is a wanted end, and `by` says who wanted it; it is missing when streamer [ended a test](#pro-is-for-people) by its own rule, and before anybody has asked for anything. `on: true` with a `state` other than `live` is no end: `connecting` was not live yet, `retrying` is an outage, and streamer connects again by itself. `to` is the address and the port of the restreamer that gets every broadcast, never its key. With `127.0.0.1` it is the one on this computer.
 - `recording.state` is `off`, `starting` (nothing is in the file yet), `writing`, with the name of the `file`, or `failed` (streamer tries again by itself). `by` is missing when streamer began or ended it by its own rule. `sinceMs` says since when it is on, `endsAtMs` when it ends by itself. `fitsHours` is how many whole hours the disk still takes, also while nothing is recorded; it is missing while nobody knows it. `finished` is the whole path of the last file that is complete, on the disk of this computer. It comes a moment after the end of the recording, stays until the next file is complete, and is missing after a new start of streamer.
+- `settings` are those that hold now, see [Settings](#settings). `fadeMs` beside them is the same number, for older clients.
 - `alerts` are for the operator, in Slovak. Their codes: `no_picture` (of what is on the air or in the preview), `broadcast_down` (an outage, or 10 s without restreamer taking it), `recording_failed`, `disk_low` (less than 8 hours of a recording fit on the disk), `forgotten` (streamer does not know what was on before its start; until a person does something, also over another start), `not_kept` (what is wanted, or a saved setting, does not get to the disk, so a restart would not go on with it), `settings_lost` (the settings on the disk are damaged; the usual ones hold until somebody saves some, also over another start).
 
 ## What comes from the strih
@@ -177,7 +177,9 @@ and streamer:
   { "name": "take", "args": { "kind": "cut" } },
   { "name": "program", "args": { "source": "pro", "kind": "fade" } },
   { "name": "broadcast", "args": { "on": true } },
-  { "name": "recording", "args": { "on": "toggle" } }
+  { "name": "recording", "args": { "on": "toggle" } },
+  { "name": "settings", "args": { "fadeMs": 1500 } },
+  { "name": "reload", "args": { "source": "pre" } }
 ]
 ```
 
@@ -194,6 +196,22 @@ curl -X POST http://<streamer>/api/v1/take -H 'x-client: companion' -H 'content-
 - The answer has the warning `no_signal` when what went on the air has no picture.
 - A fade cannot begin while one runs (`transition_active`). A cut can: `take` with a cut then only ends the fade.
 
+### Settings
+
+`settings` changes those that it names and leaves the others as they are. When one of them is wrong, none is changed. They hold at once and over every start.
+
+| Setting | Values | What it is |
+|---|---|---|
+| `fadeMs` | 0 to 10,000 | how long a fade takes when the command does not say it. One that runs stays as it is |
+| `pre`, `post` | an address with `http://` or `https://`, or empty | the web page that is PRE or POST. Until the new one is there, the old one stays |
+| `tailMs` | 0 to 600,000 | how long the [recording](#recording) goes on after POST came on the air or the broadcast ended. An end that is known already does not move |
+| `keepFreeGb` | 1 to 10,000 | so many GB of the disk stay free of recordings |
+| `soundMs` | 55 to 9000 | how long after it was heard the sound of the strih goes out. More makes it later against the picture |
+
+What nobody has changed is as the computer says it, in the options of `streamer-engine`.
+
+`reload` loads the page of `pre` or `post` anew, with the same address. Without an address there is nothing to load (`bad_request`).
+
 ### PRO is for people
 
 What starts streamer names the clients through which people work: the Stream Deck and the operator's page. Every other client is a tool, also one that does not say its name. A program that passes on what a person pressed in it does so under a name of its own that is among them.
@@ -202,7 +220,7 @@ A tool works with `test`. It gets `people_only` for everything else that would t
 
 - when it asks for PRO, and for any change of the program or the preview while PRO is on the air or fades away;
 - for any such change while anything is broadcast or recorded, its own test included;
-- for a change of the [settings](#status-and-settings-for-dcontroller) in both cases;
+- for a change of the [settings](#settings) and for `reload` in both cases;
 - when it begins or ends a broadcast or a recording and TEST is not on the air, or PRO still fades away;
 - when it ends a broadcast or a recording that people have, or asks one that is to end soon to go on.
 
@@ -229,7 +247,7 @@ TEST is refused (`in_service`) while something else than TEST is broadcast, in t
 By itself:
 
 - It begins when PRO comes on the air during a broadcast, or a broadcast begins with PRO on the air.
-- It ends 30 s after POST came on the air, or 30 s after the wanted end of the broadcast, whichever is earlier. An outage does not end it, and the end of a [test](#pro-is-for-people) ends no recording that people have.
+- It ends 30 s after POST came on the air, or 30 s after the wanted end of the broadcast, whichever is earlier. The [settings](#settings) can say another time than 30 s. An outage does not end it, and the end of a [test](#pro-is-for-people) ends no recording that people have.
 - PRO on the air again during a broadcast takes the end back.
 
 By hand it begins and ends at any time. Without a broadcast only a hand ends it, and that of a test ends when TEST leaves the air. One that was begun by hand gets its end by the rule too when POST comes on the air during a broadcast, or a broadcast ends. Off by hand during PRO stays off until PRO comes on the air anew or another broadcast begins. On by hand takes an end back, and from then on it runs until a hand or the next end of a service.
@@ -238,7 +256,7 @@ By hand it begins and ends at any time. Without a broadcast only a hand ends it,
 
 | Code | HTTP | When |
 |---|---|---|
-| `bad_request` | 400 | it cannot be read, or a value is wrong (a fade longer than 10 s). An address that is asked in another way, such as `GET /take`, has it with 405 |
+| `bad_request` | 400 | it cannot be read, or a value is wrong (a fade longer than 10 s, an address without `http://`). An address that is asked in another way, such as `GET /take`, has it with 405 |
 | `unknown_source` | 404 | there is no such source |
 | `people_only` | 403 | a tool touches PRO or a service |
 | `in_service` | 409 | TEST during a service |
@@ -253,13 +271,13 @@ By hand it begins and ends at any time. Without a broadcast only a hand ends it,
 Beside the API streamer serves the contract of the rig's services, version 2 (`docs/rig-service-contract.md` in zbynekdrlik/dcontroller). Everybody may read it; whoever controls or shows streamer takes the API.
 
 - `GET /api/status`: `health` is `bad` with the alerts `broadcast_down` and `recording_failed`, or when streamer does not answer; `warn` with every other alert, or when it is not known which computer it is. `problems` says each of them for people, in Slovak. `switchable` is `false`: one command of mediabox changes between OBS and streamer. `https` is there when the page has a public name: the name, `until` when its certificate is good (in seconds since 1970) and the `error`, which is one of the `problems` too.
-- `GET /api/config`: the settings, with an `ETag`. `PUT /api/config` takes all of them with `If-Match`: 412 when somebody has changed them since, 400 with the field when one is wrong, 403 for a tool while PRO is on the air or anything is broadcast or recorded. `GET /api/schema` describes them.
+- `GET /api/config`: the settings, with an `ETag`. `PUT /api/config` takes all of them with `If-Match`: 412 when somebody has changed them since, 400 with the field when one is wrong, 403 for a tool while PRO is on the air or anything is broadcast or recorded. `GET /api/schema` describes them. They are the same [settings](#settings) as in the API, where a client changes one of them without the others.
 
 ```json config
-{ "version": 1, "fadeMs": 2000 }
+{ "version": 2, "fadeMs": 2000, "pre": "http://presenter.lan/stream/pre", "post": "http://presenter.lan/stream/post", "tailMs": 30000, "keepFreeGb": 5, "soundMs": 147 }
 ```
 
-`fadeMs` is how long a fade takes when the command does not say it, at most 10 s; one that runs stays as it is. The clients see the change in the state. The names of the people are no setting here, because they decide who may touch PRO.
+`version` is another one than before 0.13.0, because there are more of them. The clients see a change in the state. The names of the people are no setting here, because they decide who may touch PRO.
 
 ## The simulator
 
@@ -280,3 +298,5 @@ People are `companion` and `page`; `--people` says others. `--box` is the name o
 | `/sim/restreamer` | `{"works": false}` | an outage of the broadcast |
 | `/sim/disk` | `{"works": false}` | the recording cannot be written |
 | `/sim/disk/room` | `{"hours": 5}` | so many hours of a recording still fit |
+
+`GET /sim/pages` says which pages would be drawn: the `address` of `pre` and of `post`, and as `reloads` how many times each was to be loaded anew. `--pre` and `--post` say others for the start.

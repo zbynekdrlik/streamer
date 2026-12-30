@@ -26,6 +26,7 @@ tracing-subscriber = { workspace = true, optional = true }
 wstack-tray = { workspace = true, optional = true }
 
 [dev-dependencies]
+st-api.workspace = true
 st-beside.workspace = true
 st-core.workspace = true
 st-server.workspace = true

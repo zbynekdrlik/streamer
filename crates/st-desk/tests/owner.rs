@@ -42,11 +42,20 @@ impl Counts for Counted {
     }
 }
 
+/// What the options of the program say.
+fn usual() -> Settings {
+    Settings { fade_ms: 1000, pre: "http://pre/".into(), ..Settings::default() }
+}
+
 fn open(folder: Option<PathBuf>) -> io::Result<Desk> {
+    open_with(usual(), folder)
+}
+
+fn open_with(settings: Settings, folder: Option<PathBuf>) -> io::Result<Desk> {
     let setup = Setup {
         version: "1.2.3".into(),
         box_name: "stream-test".into(),
-        fade_ms: 1000,
+        settings,
         people: vec!["companion".into()],
     };
     Desk::open(setup, folder, at(0))
@@ -224,7 +233,7 @@ async fn it_says_when_nothing_gets_to_the_disk() {
 
 /// Saves the settings as somebody who has read them.
 async fn save(desk: &mut Desk, was: u32, new: u32) -> Changed {
-    let [was, new] = [was, new].map(|fade_ms| Settings { fade_ms });
+    let [was, new] = [was, new].map(|fade_ms| Settings { fade_ms, ..usual() });
     question(desk, Ask::Change { was, new, client: DECK.map(String::from) }).await
 }
 
@@ -241,16 +250,63 @@ async fn the_settings_are_kept_and_nobody_overwrites_what_is_newer() {
     let mut desk = open(Some(path.clone())).unwrap();
     let mut watch = watch(&mut desk);
     let mut known = to_value(&watch.state).unwrap();
-    assert_eq!(question::<Settings>(&mut desk, Ask::Settings).await, Settings { fade_ms: 1000 });
+    assert_eq!(question::<Settings>(&mut desk, Ask::Settings).await, usual());
     assert_eq!(save(&mut desk, 1000, 400).await, Changed::Done);
-    assert_eq!(follow(&mut watch, &mut known), [["fadeMs"]]);
+    assert_eq!(follow(&mut watch, &mut known), [["fadeMs", "settings"]]);
     assert_eq!(save(&mut desk, 1000, 700).await, Changed::Stale);
     assert!(
         matches!(save(&mut desk, 400, 10_001).await, Changed::Refused { code: ErrorCode::BadRequest, message } if message.contains("10001"))
     );
-    assert_eq!(question::<Settings>(&mut desk, Ask::Settings).await, Settings { fade_ms: 400 });
+    let right = Settings { fade_ms: 400, ..usual() };
+    assert_eq!(question::<Settings>(&mut desk, Ask::Settings).await, right);
     drop(desk);
-    assert_eq!(open(Some(path)).unwrap().state().fade_ms, 400);
+    let desk = open(Some(path)).unwrap();
+    assert_eq!((desk.settings(), desk.state().settings.as_ref()), (&right, Some(&right)));
+}
+
+/// The computer says what holds for all that nobody has changed, also when it says something else than before.
+#[test]
+fn only_what_somebody_changed_is_kept() {
+    let (_folder, path) = folder();
+    let mut desk = open(Some(path.clone())).unwrap();
+    let set = |args| command(json!({"name": "settings", "args": args}));
+    let good = set(json!({"tailMs": 7000, "post": "http://post/", "fadeMs": 1000}));
+    assert!(matches!(ask(&mut desk, good, DECK, at(10)), Outcome::Done(_)));
+    let wrong = set(json!({"tailMs": 8000, "keepFreeGb": 0}));
+    assert!(matches!(ask(&mut desk, wrong, DECK, at(20)), Outcome::Failed(_)));
+    drop(desk);
+    let kept: Value = serde_json::from_slice(&fs::read(path.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(kept, json!({"tailMs": 7000, "post": "http://post/"}));
+    let new = Settings { fade_ms: 300, tail_ms: 1, sound_ms: 147, ..Settings::default() };
+    let mut desk = open_with(new.clone(), Some(path.clone())).unwrap();
+    assert_eq!(*desk.settings(), Settings { tail_ms: 7000, post: "http://post/".into(), ..new.clone() });
+    // So it is as the computer says again.
+    ask(&mut desk, set(json!({"tailMs": 1, "post": ""})), DECK, at(30));
+    drop(desk);
+    assert_eq!(*open(Some(path)).unwrap().settings(), usual());
+}
+
+#[test]
+fn a_page_is_loaded_anew_only_when_somebody_asks_for_it() {
+    let (_folder, path) = folder();
+    let mut desk = open(Some(path.clone())).unwrap();
+    ask(&mut desk, command(json!({"name": "reload", "args": {"source": "pre"}})), DECK, at(10));
+    assert_eq!(desk.reloads(), [1, 0]);
+    drop(desk);
+    assert_eq!(open(Some(path)).unwrap().reloads(), [0, 0]);
+}
+
+#[test]
+fn it_does_not_start_with_options_that_cannot_be() {
+    let wrong = [
+        Settings { fade_ms: 10_001, ..usual() },
+        Settings { sound_ms: 54, ..usual() },
+        Settings { pre: "presenter".into(), ..usual() },
+    ];
+    for settings in wrong {
+        let refused = open_with(settings, None).err().unwrap();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidInput, "{refused}");
+    }
 }
 
 /// Then a newer streamer can come with another length.
@@ -276,7 +332,7 @@ async fn damaged_settings_are_told_until_somebody_saves_some() {
     let damages: [fn(&Path); 4] = [
         |file| fs::write(file, "nonsense").unwrap(),
         |file| fs::write(file, r#"{"fadeMs": 60000}"#).unwrap(),
-        |file| fs::write(file, r#"{}"#).unwrap(),
+        |file| fs::write(file, r#"{"tailMs": 5000, "post": "presenter"}"#).unwrap(),
         |file| fs::create_dir(file).unwrap(),
     ];
     for damage in damages {

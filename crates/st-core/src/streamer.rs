@@ -2,14 +2,14 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use st_api::{
-    API_VERSION, Alert, AlertCode, Command, MAX_FADE_MS, Settings, Signal, Source, SourceId, State,
+    API_VERSION, Alert, AlertCode, Command, Settings, SettingsArgs, Signal, Source, SourceId, State,
     TransitionKind, Warning, Writing,
 };
 
 use crate::broadcast::{Air, WantedBroadcast};
 use crate::recording::{Tape, WantedRecording};
 use crate::switch::{Switch, length};
-use crate::{Now, Refused};
+use crate::{Now, Refused, check};
 
 /// What streamer starts with.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,8 +17,8 @@ pub struct Setup {
     pub version: String,
     /// The name of the computer on the rig.
     pub box_name: String,
-    /// How long a fade takes until the settings say something else.
-    pub fade_ms: u32,
+    /// What holds until somebody changes it.
+    pub settings: Settings,
     /// The names of the clients through which people work. Every other one is a tool, also one without a name.
     pub people: Vec<String>,
 }
@@ -97,6 +97,8 @@ pub struct Streamer {
     is_forgotten: bool,
     is_kept: bool,
     are_settings_lost: bool,
+    /// How many times PRE and POST were to be loaded anew.
+    reloads: [u32; 2],
     /// As the clients know it.
     state: State,
 }
@@ -115,7 +117,6 @@ enum Whose {
 impl Streamer {
     /// Goes on with what was wanted. What cannot be is replaced by what a new streamer begins with.
     pub fn new(mut setup: Setup, wanted: Wanted, now: Now) -> Self {
-        setup.fade_ms = setup.fade_ms.min(MAX_FADE_MS);
         // A client that does not say its name is not a person.
         setup.people.retain(|name| !name.trim().is_empty());
         let usual = Wanted::default();
@@ -128,7 +129,7 @@ impl Streamer {
         };
         let switch = Switch::new(program, preview);
         let air = Air::new(wanted.broadcast, now);
-        let mut tape = Tape::new(wanted.recording, now);
+        let mut tape = Tape::new(wanted.recording, setup.settings.tail_ms, now);
         tape.step(now);
         let signals = SourceId::ALL.map(|source| (source, Signal::Off)).into();
         let mut state = show(&setup, &switch, &air, &tape, &signals);
@@ -145,6 +146,7 @@ impl Streamer {
             is_forgotten,
             is_kept: true,
             are_settings_lost: false,
+            reloads: [0; 2],
             state,
         }
     }
@@ -187,21 +189,39 @@ impl Streamer {
         self.commit()
     }
 
-    pub fn settings(&self) -> Settings {
-        Settings { fade_ms: self.setup.fade_ms }
+    pub fn settings(&self) -> &Settings {
+        &self.setup.settings
+    }
+
+    /// How many times PRE and POST were to be loaded anew.
+    pub fn reloads(&self) -> [u32; 2] {
+        self.reloads
     }
 
     /// Takes all of them, or none. While people work, a tool changes nothing here either: the next press of the Stream
     /// Deck would do something else.
-    pub fn change(&mut self, settings: &Settings, client: &str, now: Now) -> Result<(), Refused> {
-        self.move_to(now);
-        check(settings)?;
-        if *settings != self.settings() && self.is_held() && !self.is_person(client) {
+    fn change(&mut self, args: &SettingsArgs, client: &str) -> Result<(), Refused> {
+        check(args)?;
+        let new = self.setup.settings.clone().with(args);
+        if new != self.setup.settings && self.is_held() && !self.is_person(client) {
             return Err(Refused::PeopleOnly);
         }
-        self.setup.fade_ms = settings.fade_ms;
+        self.setup.settings = new;
         self.are_settings_lost = false;
-        self.commit();
+        Ok(())
+    }
+
+    fn reload(&mut self, source: SourceId, client: &str) -> Result<(), Refused> {
+        let Settings { pre, post, .. } = &self.setup.settings;
+        let page = match source {
+            SourceId::Pre if !pre.is_empty() => 0,
+            SourceId::Post if !post.is_empty() => 1,
+            _ => return Err(Refused::NoPage),
+        };
+        if self.is_held() && !self.is_person(client) {
+            return Err(Refused::PeopleOnly);
+        }
+        self.reloads[page] += 1;
         Ok(())
     }
 
@@ -213,7 +233,9 @@ impl Streamer {
         if done.is_ok() {
             self.end_test(before.0);
             self.follow(before);
-            self.is_forgotten &= !self.is_person(client);
+            // Whoever sets something up has not looked at what is on the air.
+            let is_setup = matches!(command, Command::Settings(_) | Command::Reload(_));
+            self.is_forgotten &= is_setup || !self.is_person(client);
         }
         // Time has gone on also when the command was refused.
         self.commit();
@@ -224,6 +246,8 @@ impl Streamer {
     /// Says whether it put something without a picture on the air.
     fn work(&mut self, command: &Command, client: &str) -> Result<bool, Refused> {
         match *command {
+            Command::Settings(ref args) => self.change(args, client).map(|()| false),
+            Command::Reload(a) => self.reload(a.source, client).map(|()| false),
             Command::Preview(a) => {
                 let is_there = self.switch.program == a.source || self.switch.preview == a.source;
                 self.may_cut(a.source, !is_there, client)?;
@@ -273,7 +297,7 @@ impl Streamer {
         let is_there = source == self.switch.program;
         self.may_cut(source, !is_there || self.switch.is_fading(), client)?;
         self.may_go_out(source)?;
-        let fade_ms = length(kind, wanted_ms, self.setup.fade_ms)?;
+        let fade_ms = length(kind, wanted_ms, self.setup.settings.fade_ms)?;
         if fade_ms.is_some() && self.switch.is_fading() {
             // Asked for the same again, all is well already.
             return if is_there { Ok(false) } else { Err(Refused::TransitionActive) };
@@ -373,7 +397,7 @@ impl Streamer {
             self.tape.begin(None, self.now);
         }
         if has_ended || on && came(SourceId::Post) {
-            self.tape.end_later(self.now);
+            self.tape.end_later(self.setup.settings.tail_ms, self.now);
         }
     }
 
@@ -421,17 +445,13 @@ fn show(
         program: switch.program,
         preview: switch.preview,
         transition: switch.transition,
-        fade_ms: setup.fade_ms,
+        fade_ms: setup.settings.fade_ms,
+        settings: Some(setup.settings.clone()),
         sources: sources.collect(),
         broadcast: air.state(),
         recording: tape.state(),
         alerts: Vec::new(),
     }
-}
-
-/// Whether the settings can be used.
-pub fn check(settings: &Settings) -> Result<(), Refused> {
-    if settings.fade_ms > MAX_FADE_MS { Err(Refused::TooLong(settings.fade_ms)) } else { Ok(()) }
 }
 
 /// What is wrong and is not seen in the state itself.

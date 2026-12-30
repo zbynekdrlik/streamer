@@ -39,9 +39,13 @@ Nothing here knows OBS. That one is stopped before the other starts, and that ne
   - `--dante IFACE` and `--dante-name NAME`, the network card and the name of the Dante device;
   - `--hears LEFT RIGHT`, the two channels that it hears, each as `CHANNEL@DEVICE` and in quotes when there is a space in it: `--hears "STREAM master L@soundgrid-pp" "STREAM master R@soundgrid-pp"`. Another source that Dante Controller sets is kept and counts more, also when this option changes later; what is only taken away there comes back at the next start. Without this it hears nothing until Dante Controller says what.
 
+  - `--pre ADDRESS` and `--post ADDRESS`, the pages of Presenter. A `%` in an address is written as it is;
+  - `--keep-free-gb 20`, when something else than 5 GB of the disk with the recordings has to stay free.
+
+  People can change `--pre`, `--post`, `--keep-free-gb`, `--sound-ms`, `--fade-ms` and `--tail-ms` on the page. What they have changed counts more than what stands here, also after a new version.
+
   `streamer-engine --help` has the rest.
-- **`~/.config/streamer/out.env`**, needed. `FOLDER=` is where the recordings go. It is not made, because its disk may be away: then the recording waits for it. `OPTIONS=--keep-free-gb 20` when something else than 5 GB has to stay free.
-- **`~/.config/streamer/pages.env`**, needed. `OPTIONS=--pre ADDRESS --post ADDRESS`, the pages of Presenter. A `%` in an address is written as it is.
+- **`~/.config/streamer/out.env`**, needed. `FOLDER=` is where the recordings go. It is not made, because its disk may be away: then the recording waits for it.
 - **`~/.config/streamer/server.env`**, when others open the page: `OPTIONS=--site NAME`, its public name. A browser on another computer plays the live picture and the sound only on `https://`. It takes:
   - `~/.config/streamer/cloudflare.token`, readable only by this user, the token with which the certificate is got and renewed. Its first line is read at each attempt, so a new one needs no restart;
   - the port 443. **On stream-snv and stream-pp it is Restreamer's, so `--site` is not set there:** `https://streamersnv.newlevel.media` and `https://streamerpp.newlevel.media` lead through Cloudflare to port 8785, from the hall too, and need nothing on the computer;

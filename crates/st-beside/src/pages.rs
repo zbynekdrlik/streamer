@@ -1,14 +1,17 @@
-//! The way of PRE and POST from `streamer-pages`, which draws them.
+//! The way of PRE and POST from `streamer-pages`, which draws them. The engine says which pages they are.
 
 use std::convert::Infallible;
+use std::future::pending;
 use std::time::Duration;
 
 use tokio::net::UnixListener;
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::sync::watch;
 use tokio::time::timeout;
 use tracing::warn;
 
 use crate::wire::{accept, bytes_of, frames_of};
-use crate::{Said, hear};
+use crate::{Said, hear, say};
 
 /// It says once a second that it lives. After this it hangs.
 const LIVES: Duration = Duration::from_secs(5);
@@ -28,6 +31,35 @@ pub enum Message {
     Sound { page: Page, at_ns: i64, frames: Vec<[f32; 2]> },
     /// Which of them can be shown as they are now: PRE and POST.
     Lives { works: [bool; 2] },
+}
+
+/// What the engine wants of `streamer-pages`. It says it first of all, and again when it changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wants {
+    /// The addresses of PRE and POST. An empty one is no page.
+    pub addresses: [String; 2],
+    /// Such a number becomes another one when the page is to be loaded anew.
+    pub reloads: [u32; 2],
+}
+
+const WANTS: u8 = 1;
+
+impl Said for Wants {
+    fn to_bytes(&self) -> Vec<u8> {
+        let ([pre, post], [first, second]) = (&self.addresses, self.reloads);
+        let length = pre.len() as u32;
+        let numbers = [first, second, length].map(u32::to_be_bytes);
+        [&[WANTS], numbers.as_flattened(), pre.as_bytes(), post.as_bytes()].concat()
+    }
+
+    fn from_bytes(kind: u8, rest: &[u8]) -> Option<Self> {
+        let (numbers, addresses) = rest.split_first_chunk::<12>().filter(|_| kind == WANTS)?;
+        let ([first, second, length], []) = numbers.as_chunks::<4>() else { return None };
+        let (pre, post) = addresses.split_at_checked(u32::from_be_bytes(*length) as usize)?;
+        let text = |bytes: &[u8]| String::from_utf8(bytes.to_vec()).ok();
+        let reloads = [first, second].map(|number| u32::from_be_bytes(*number));
+        Some(Self { addresses: [text(pre)?, text(post)?], reloads })
+    }
 }
 
 const PRE: u8 = 0;
@@ -75,22 +107,47 @@ impl Said for Message {
     }
 }
 
-/// Hears what `streamer-pages` says. `hears` gets none when it is gone: a new one is let in then.
-///
-/// The addresses of the pages it knows by itself. On each connection it says first how both of them look.
-pub async fn serve(socket: UnixListener, mut hears: impl FnMut(Option<Message>)) -> Infallible {
+/// Tells `streamer-pages` what is wanted, and hears what it says. `hears` gets none when it is gone: a new one is let in
+/// then. On each connection it says first how both pages look.
+pub async fn serve(
+    socket: UnixListener,
+    wants: watch::Receiver<Wants>,
+    mut hears: impl FnMut(Option<Message>),
+) -> Infallible {
     loop {
-        let mut pages = accept(&socket, "streamer-pages").await;
-        let why = loop {
-            match timeout(LIVES, hear(&mut pages)).await {
-                Ok(Ok(Some(message))) => hears(Some(message)),
-                Ok(Ok(None)) => break "it hung up".into(),
-                Ok(Err(e)) => break e.to_string(),
-                Err(_) => break "it says nothing any more".into(),
-            }
+        let (from, to) = accept(&socket, "streamer-pages").await.into_split();
+        let why = tokio::select! {
+            why = listen(from, &mut hears) => why,
+            why = tell(to, wants.clone()) => why,
         };
         warn!("streamer-pages is gone: {why}");
         hears(None);
+    }
+}
+
+/// Until it is gone. Gives why.
+async fn listen(mut from: OwnedReadHalf, hears: &mut impl FnMut(Option<Message>)) -> String {
+    loop {
+        match timeout(LIVES, hear(&mut from)).await {
+            Ok(Ok(Some(message))) => hears(Some(message)),
+            Ok(Ok(None)) => return "it hung up".into(),
+            Ok(Err(e)) => return e.to_string(),
+            Err(_) => return "it says nothing any more".into(),
+        }
+    }
+}
+
+/// The same.
+async fn tell(mut to: OwnedWriteHalf, mut wants: watch::Receiver<Wants>) -> String {
+    loop {
+        let now = wants.borrow_and_update().clone();
+        if let Err(e) = say(&mut to, &now).await {
+            return e.to_string();
+        }
+        if wants.changed().await.is_err() {
+            // Nobody can want anything else any more.
+            pending::<()>().await;
+        }
     }
 }
 
@@ -112,6 +169,29 @@ mod tests {
             Message::Lives { works: [false, true] },
         ] {
             assert_eq!(heard(&message.to_bytes()), Some(message));
+        }
+    }
+
+    #[test]
+    fn what_the_engine_wants_is_heard_as_it_was_said() {
+        let addresses = |pre: &str, post: &str| [pre.into(), post.into()];
+        for wants in [
+            Wants { addresses: addresses("http://a/ž", "https://b/"), reloads: [1, u32::MAX] },
+            Wants { addresses: addresses("", "http://b/"), reloads: [0, 7] },
+            Wants::default(),
+        ] {
+            assert_eq!(heard(&wants.to_bytes()), Some(wants));
+        }
+        let numbers = |length: u8| [&[WANTS][..], &[0; 11], &[length]].concat();
+        let wrong = [
+            vec![WANTS; 12],
+            [numbers(3), b"ab".to_vec()].concat(),
+            [numbers(1), vec![0xff]].concat(),
+            [numbers(0), vec![0xff]].concat(),
+            [&[2][..], &[0; 12]].concat(),
+        ];
+        for bytes in wrong {
+            assert_eq!(heard::<Wants>(&bytes), None, "{bytes:?}");
         }
     }
 

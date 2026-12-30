@@ -1,8 +1,8 @@
 use st_api::SourceId::{Post, Pre, Pro, Unknown};
-use st_api::{AlertCode, MAX_FADE_MS, OnAir};
-use st_core::{Setup, Streamer, Wanted};
+use st_api::{AlertCode, OnAir};
+use st_core::Wanted;
 
-use crate::{Bench, DECK, broadcast, cut_to, fade_to, record, setup};
+use crate::{Bench, DECK, broadcast, cut_to, record};
 
 /// What a restart finds on the disk.
 fn stored(bench: &Bench) -> Wanted {
@@ -81,14 +81,4 @@ fn a_file_that_makes_no_sense_gives_the_usual_start() {
     for text in ["{}", r#"{"program":"post"}"#, r#"{"preview":"post"}"#] {
         assert!(serde_json::from_str::<Wanted>(text).is_err(), "it does not say what was on: {text}");
     }
-}
-
-/// A wrong number in the settings must not make every fade fail.
-#[test]
-fn a_fade_that_is_too_long_in_the_settings_is_as_long_as_can_be() {
-    let bench = Bench::new();
-    let mut streamer = Streamer::new(Setup { fade_ms: 20_000, ..setup() }, Wanted::default(), bench.now);
-    assert_eq!(streamer.state().fade_ms, MAX_FADE_MS);
-    streamer.apply(&fade_to(Pro), DECK, bench.now).unwrap();
-    assert_eq!(streamer.state().transition.duration_ms, MAX_FADE_MS);
 }

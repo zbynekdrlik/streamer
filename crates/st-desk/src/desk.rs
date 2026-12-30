@@ -3,7 +3,9 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use st_api::{Ask, Changed, Command, Failed, Inputs, Outcome, Outputs, Settings, State, StreamerApi};
+use st_api::{
+    Ask, Changed, Command, Failed, Inputs, Outcome, Outputs, Settings, SettingsArgs, State, StreamerApi,
+};
 use st_core::{News, Now, Refused, Setup, Streamer, Wanted, check};
 use tokio::sync::broadcast;
 use tracing::warn;
@@ -26,6 +28,8 @@ pub struct Desk {
     /// The fields of the state as the clients know them.
     told: Map<String, Value>,
     changes: broadcast::Sender<Change>,
+    /// What holds where nobody has changed it.
+    usual: Settings,
     /// None when nothing is kept.
     kept: Option<Kept>,
 }
@@ -33,27 +37,30 @@ pub struct Desk {
 /// Two files, because a damaged one of the two must not take the other with it.
 struct Kept {
     wanted: Memory<Wanted>,
-    /// Gets only what somebody has saved. So what comes with streamer can be another value in a newer one.
+    /// Gets only what somebody has changed. So the computer can say something else for all that nobody has.
     /// None stands there when they were damaged and nobody has saved any since.
     settings: Memory<Option<Usable>>,
 }
 
 /// Settings that streamer would take from a client. A file with others is a damaged one.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[serde(try_from = "Settings")]
-struct Usable(Settings);
+#[serde(try_from = "SettingsArgs")]
+struct Usable(SettingsArgs);
 
-impl TryFrom<Settings> for Usable {
+impl TryFrom<SettingsArgs> for Usable {
     type Error = Refused;
 
-    fn try_from(settings: Settings) -> Result<Self, Refused> {
+    fn try_from(settings: SettingsArgs) -> Result<Self, Refused> {
         check(&settings).map(|()| Self(settings))
     }
 }
 
 impl Desk {
-    /// Goes on with what is kept in this folder, or begins anew when there is nothing.
+    /// Goes on with what is kept in this folder, or begins anew when there is nothing. It fails when the settings of the
+    /// setup cannot be used.
     pub fn open(mut setup: Setup, folder: Option<PathBuf>, now: Now) -> io::Result<Self> {
+        let usual = setup.settings.clone();
+        check(&usual.clone().into()).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
         let (mut kept, mut wanted, mut settings) = (None, Remembered::Nothing, Remembered::Nothing);
         if let Some(folder) = folder {
             let files =
@@ -69,7 +76,7 @@ impl Desk {
         let are_lost = match settings {
             Remembered::Nothing => false,
             Remembered::Kept(Some(Usable(settings))) => {
-                setup.fade_ms = settings.fade_ms;
+                setup.settings = setup.settings.with(&settings);
                 false
             }
             Remembered::Kept(None) | Remembered::Lost => true,
@@ -80,7 +87,7 @@ impl Desk {
             kept.settings.keep(None, now);
         }
         let told = fields(streamer.state());
-        Ok(Self { streamer, told, changes: broadcast::channel(CHANGES).0, kept })
+        Ok(Self { streamer, told, changes: broadcast::channel(CHANGES).0, usual, kept })
     }
 
     pub fn state(&self) -> &State {
@@ -89,6 +96,15 @@ impl Desk {
 
     pub fn wanted(&self) -> Wanted {
         self.streamer.wanted()
+    }
+
+    pub fn settings(&self) -> &Settings {
+        self.streamer.settings()
+    }
+
+    /// How many times PRE and POST were to be loaded anew.
+    pub fn reloads(&self) -> [u32; 2] {
+        self.streamer.reloads()
     }
 
     /// Moves to this time. To be called for every picture.
@@ -123,7 +139,7 @@ impl Desk {
                 let _ = reply.send(Watch { state: self.state().clone(), changes: self.changes.subscribe() });
             }
             Request::Told { told, .. } => match told {},
-            Request::Ask { ask: Ask::Settings, reply } => reply.send(&self.streamer.settings()),
+            Request::Ask { ask: Ask::Settings, reply } => reply.send(self.streamer.settings()),
             Request::Ask { ask: Ask::Inputs, reply } => reply.send(&counts.inputs()),
             Request::Ask { ask: Ask::Outputs, reply } => reply.send(&counts.outputs()),
             Request::Ask { ask: Ask::Change { was, new, client }, reply } => {
@@ -135,6 +151,10 @@ impl Desk {
     fn work(&mut self, command: &Command, client: &str, now: Now) -> Outcome {
         let done = self.streamer.apply(command, client, now);
         self.tell();
+        if let (Command::Settings(_), Ok(_), Some(kept)) = (command, &done, &mut self.kept) {
+            let changed = self.streamer.settings().unlike(&self.usual);
+            kept.settings.keep(Some(Usable(changed)), now);
+        }
         match done {
             Ok(done) => Outcome::Done(Done { warning: done.warning, ..Done::at(done.rev) }),
             Err(refused) => Failed::new(refused.code(), refused.to_string()).into(),
@@ -142,17 +162,15 @@ impl Desk {
     }
 
     fn change(&mut self, was: &Settings, new: Settings, client: &str, now: Now) -> Changed {
-        if *was != self.streamer.settings() {
+        if was != self.streamer.settings() {
             return Changed::Stale;
         }
-        if let Err(refused) = self.streamer.change(&new, client, now) {
-            return Changed::Refused { code: refused.code(), message: refused.to_string() };
+        match self.work(&Command::Settings(new.into()), client, now) {
+            Outcome::Done(_) => Changed::Done,
+            Outcome::Failed(Failed { error, .. }) => {
+                Changed::Refused { code: error.code, message: error.message }
+            }
         }
-        self.tell();
-        if let Some(kept) = &mut self.kept {
-            kept.settings.keep(Some(Usable(new)), now);
-        }
-        Changed::Done
     }
 
     /// Tells the clients what is different since the last time. A call of the rules makes one change at most.

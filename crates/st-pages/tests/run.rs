@@ -3,16 +3,18 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use st_beside::pages::{Message, Page, serve};
+use st_beside::pages::{Message, Page, Wants, serve};
 use st_pages::{News, run};
 use st_picture::{Size, of_a_page};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 
 struct Engine {
+    wants: watch::Sender<Wants>,
     heard: UnboundedReceiver<Option<Message>>,
     serves: JoinHandle<()>,
 }
@@ -21,11 +23,11 @@ impl Engine {
     fn start(path: &PathBuf) -> Self {
         let _ = std::fs::remove_file(path);
         let socket = UnixListener::bind(path).unwrap();
-        let (tell, heard) = unbounded_channel();
+        let ((tell, heard), (wants, wanted)) = (unbounded_channel(), watch::channel(Wants::default()));
         let serves = tokio::spawn(async move {
-            serve(socket, move |message| drop(tell.send(message))).await;
+            serve(socket, wanted, move |message| drop(tell.send(message))).await;
         });
-        Self { heard, serves }
+        Self { wants, heard, serves }
     }
 
     /// The next one that is no sign of life.
@@ -65,7 +67,7 @@ async fn the_engine_hears_everything_and_a_new_one_how_both_look() {
     let path = folder.path().join("pages.sock");
     let news = News::default();
     let (at, told) = (path.clone(), news.clone());
-    tokio::spawn(async move { run(&at, &told).await });
+    tokio::spawn(async move { run(&at, &told, |_, _| {}).await });
     // The engine comes after the pages.
     let pre = draw(&news, Page::Pre, 1, 50);
     sleep(Duration::from_millis(300)).await;
@@ -91,4 +93,36 @@ async fn the_engine_hears_everything_and_a_new_one_how_both_look() {
     let mut engine = Engine::start(&path);
     assert_eq!(engine.next().await, pre);
     assert_eq!(engine.next().await, post);
+}
+
+#[tokio::test]
+async fn a_page_is_loaded_anew_only_when_it_is_asked_for() {
+    let folder = TempDir::new().unwrap();
+    let path = folder.path().join("pages.sock");
+    let (tell, mut heard) = unbounded_channel();
+    let at = path.clone();
+    let wants = move |addresses, again| tell.send((addresses, again)).unwrap();
+    tokio::spawn(async move { run(&at, &News::default(), wants).await });
+    let mut next = async || timeout(Duration::from_secs(9), heard.recv()).await.unwrap().unwrap();
+    let addresses = |pre: &str| [pre.to_owned(), "http://b/".to_owned()];
+
+    let engine = Engine::start(&path);
+    assert_eq!(next().await, (addresses("").map(|_| String::new()), [false; 2]));
+    let said = [
+        ("http://a/", [0, 0], [false, false]),
+        ("http://a/", [0, 1], [false, true]),
+        ("http://c/", [0, 1], [false, false]),
+        ("http://c/", [7, 2], [true, true]),
+    ];
+    for (pre, reloads, again) in said {
+        engine.wants.send(Wants { addresses: addresses(pre), reloads }).unwrap();
+        assert_eq!(next().await, (addresses(pre), again));
+    }
+    // One that was started again counts from the beginning.
+    engine.serves.abort();
+    let _ = engine.serves.await;
+    let engine = Engine::start(&path);
+    assert_eq!(next().await.1, [false; 2]);
+    engine.wants.send(Wants { addresses: addresses("http://c/"), reloads: [1, 0] }).unwrap();
+    assert_eq!(next().await, (addresses("http://c/"), [true, false]));
 }

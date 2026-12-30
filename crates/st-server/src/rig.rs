@@ -1,6 +1,7 @@
 //! dcontroller's contract for the services on the rig, version 2 (`docs/rig-service-contract.md` there): how streamer is,
 //! and its settings. dcontroller's Map reads every service in this one way. Whoever wants more has the API v1.
 
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -16,7 +17,7 @@ use axum::{Extension, Json, Router};
 use rig_service::{CONTRACT, Machine, PowerState, etag, if_match_allows, machine_from_json};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use st_api::{AlertCode, Ask, Changed, ErrorCode, Failed, MAX_FADE_MS, Settings, State, StreamerApi};
+use st_api::{AlertCode, Ask, Changed, Failed, Settings, State, StreamerApi};
 use tokio::time::timeout;
 use tracing::{info, warn};
 use wstack_https::Https;
@@ -25,7 +26,7 @@ use wstack_state::{Code, Link, OneLine, Who};
 use crate::https::{Secure, trouble};
 
 /// The version of what the settings mean. dcontroller keeps them with a scene, and puts them back only in the same one.
-const SHAPE: u32 = 1;
+const SHAPE: u32 = 2;
 /// How long the settings may take to come, and how many bytes they have at most.
 const PATIENCE: Duration = Duration::from_secs(3);
 const LONGEST: usize = 65_536;
@@ -158,11 +159,28 @@ fn look(state: &State) -> (Health, Vec<String>) {
 struct Config {
     version: u32,
     fade_ms: u32,
+    pre: String,
+    post: String,
+    tail_ms: u32,
+    keep_free_gb: u32,
+    sound_ms: u32,
+}
+
+/// So much every version of them has.
+#[derive(Deserialize)]
+struct Shape {
+    version: u32,
 }
 
 impl From<Settings> for Config {
-    fn from(Settings { fade_ms }: Settings) -> Self {
-        Self { version: SHAPE, fade_ms }
+    fn from(Settings { fade_ms, pre, post, tail_ms, keep_free_gb, sound_ms }: Settings) -> Self {
+        Self { version: SHAPE, fade_ms, pre, post, tail_ms, keep_free_gb, sound_ms }
+    }
+}
+
+impl From<Config> for Settings {
+    fn from(Config { version: _, fade_ms, pre, post, tail_ms, keep_free_gb, sound_ms }: Config) -> Self {
+        Self { fade_ms, pre, post, tail_ms, keep_free_gb, sound_ms }
     }
 }
 
@@ -243,27 +261,27 @@ async fn change(
     body: Body,
 ) -> Result<(Config, Config), Refused> {
     let body = whole(body).await?;
+    // Settings of another version also have other fields, and those would be said instead of it.
+    if let Ok(Shape { version }) = serde_json::from_slice(&body)
+        && version != SHAPE
+    {
+        return Err(Refused::wrong(format!("version {version} is not {SHAPE}")));
+    }
     // It says which field is wrong.
     let from = &mut serde_json::Deserializer::from_slice(&body);
     let config: Config = serde_path_to_error::deserialize(&mut *from).map_err(Refused::wrong)?;
     from.end().map_err(Refused::wrong)?;
-    if config.version != SHAPE {
-        return Err(Refused::wrong(format!("version {} is not {SHAPE}", config.version)));
-    }
     let known = headers.get(IF_MATCH).ok_or_else(|| Refused::wrong("If-Match with the ETag is missing"))?;
     let was: Settings = link.ask(Ask::Settings).await?;
     let before = Config::from(was.clone());
     if !known.to_str().is_ok_and(|known| if_match_allows(known, &etag(&before.to_string()))) {
         return Err(Refused::stale());
     }
-    let new = Settings { fade_ms: config.fade_ms };
-    match link.ask(Ask::Change { was, new, client: client.map(String::from) }).await? {
-        Changed::Done => Ok((before, config)),
+    let new = Settings::from(config);
+    match link.ask(Ask::Change { was, new: new.clone(), client: client.map(String::from) }).await? {
+        Changed::Done => Ok((before, new.into())),
         // Somebody was faster.
         Changed::Stale => Err(Refused::stale()),
-        Changed::Refused { code: ErrorCode::BadRequest, message } => {
-            Err(Refused::wrong(format!("fadeMs: {message}")))
-        }
         Changed::Refused { code, message } => {
             let status = StatusCode::from_u16(code.status()).unwrap_or(StatusCode::BAD_REQUEST);
             Err(Refused(status, message))
@@ -272,22 +290,28 @@ async fn change(
 }
 
 async fn schema() -> Json<Value> {
+    let number = |title: &str, unit: &str, all: RangeInclusive<u32>| {
+        let (least, most) = all.into_inner();
+        json!({"type": "integer", "title": title, "unit": unit, "minimum": least, "maximum": most})
+    };
+    let address = |title: &str| {
+        let about = "Prázdna, keď taká stránka nie je";
+        json!({"type": "string", "title": title, "description": about, "maxLength": Settings::LONGEST_ADDRESS})
+    };
     Json(json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "streamer",
         "type": "object",
         "properties": {
             "version": {"type": "integer", "const": SHAPE, "readOnly": true},
-            "fadeMs": {
-                "type": "integer",
-                "title": "Dĺžka prelínania",
-                "description": "Platí, keď ju nepovie sám príkaz",
-                "unit": "ms",
-                "minimum": 0,
-                "maximum": MAX_FADE_MS,
-            },
+            "fadeMs": number("Dĺžka prelínania", "ms", Settings::FADE_MS),
+            "pre": address("Adresa stránky PRE"),
+            "post": address("Adresa stránky POST"),
+            "tailMs": number("Koľko sa nahráva ešte po strihu na POST", "ms", Settings::TAIL_MS),
+            "keepFreeGb": number("Koľko miesta na disku ostane voľného", "GB", Settings::KEEP_FREE_GB),
+            "soundMs": number("Ako dlho čaká zvuk na obraz", "ms", Settings::SOUND_MS),
         },
-        "required": ["version", "fadeMs"],
+        "required": ["version", "fadeMs", "pre", "post", "tailMs", "keepFreeGb", "soundMs"],
         "additionalProperties": false,
     }))
 }

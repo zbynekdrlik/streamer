@@ -9,7 +9,7 @@ use common::{post, pretend};
 use futures_util::{SinkExt, StreamExt};
 use opus::{Channels, Decoder};
 use serde_json::json;
-use st_api::{Level, Levels};
+use st_api::{Level, Levels, Settings};
 use st_core::Setup;
 use st_server::{Ears, Engine, Eyes, Identity, Pulse};
 use tokio::net::{TcpListener, TcpStream};
@@ -25,7 +25,7 @@ async fn simulator() -> SocketAddr {
     let setup = Setup {
         version: "1".into(),
         box_name: "stream-test".into(),
-        fade_ms: 200,
+        settings: Settings { fade_ms: 200, ..Settings::default() },
         people: vec!["companion".into()],
     };
     let simulator = st_sim::start(setup, None).unwrap();
@@ -36,7 +36,7 @@ async fn simulator() -> SocketAddr {
         ndi: None,
         pulse: Pulse::pretended(simulator.computer),
     };
-    let beside = st_sim::control(simulator.pretend);
+    let beside = st_sim::control(simulator.pretend, simulator.pages);
     let router = st_server::router("1", Identity::named("stream-test"), engine, beside);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();

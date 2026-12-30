@@ -26,11 +26,11 @@ async fn simulator(folder: Option<PathBuf>) -> SocketAddr {
     let setup = Setup {
         version: "1.2.3".into(),
         box_name: COMPUTER.into(),
-        fade_ms: 200,
+        settings: Settings { fade_ms: 200, ..Settings::default() },
         people: vec!["companion".into()],
     };
     let simulator = st_sim::start(setup, folder).unwrap();
-    let beside = st_sim::control(simulator.pretend);
+    let beside = st_sim::control(simulator.pretend, simulator.pages);
     let address = serve(Identity::named(COMPUTER), simulator.link, beside).await;
     let mut client = Client::connect(address).await;
     client.until("the pictures", |s| s.sources.iter().all(|x| x.signal == Signal::Ok)).await;
@@ -53,6 +53,20 @@ async fn settings(address: SocketAddr) -> (Value, String) {
     let tag = head.lines().find_map(|line| line.strip_prefix("etag: ")).expect(&head);
     assert!(head.contains("content-type: application/json"), "{head}");
     (serde_json::from_str(&body).expect(&body), tag.into())
+}
+
+/// All of them, with a fade of this length.
+fn config(fade_ms: impl Into<Value>) -> Value {
+    json!({
+        "version": 2, "fadeMs": fade_ms.into(), "pre": "", "post": "", "tailMs": 30_000, "keepFreeGb": 5, "soundMs": 55,
+    })
+}
+
+/// They with another field.
+fn other(field: &str, value: impl Into<Value>) -> Value {
+    let mut config = config(200);
+    config[field] = value.into();
+    config
 }
 
 async fn save(address: SocketAddr, tag: &str, config: Value) -> (u16, Value) {
@@ -140,14 +154,14 @@ async fn whoever_was_too_late_hears_it() {
     for (changed, status, words) in [
         (Changed::Done, 200, "fadeMs"),
         (Changed::Stale, 412, "changed"),
-        (refused(ErrorCode::BadRequest, "so not"), 400, "fadeMs: so not"),
+        (refused(ErrorCode::BadRequest, "so not"), 400, "so not"),
         (refused(ErrorCode::PeopleOnly, "a tool"), 403, "a tool"),
     ] {
         let (link, mut requests) = Link::new();
         tokio::spawn(async move {
             while let Some(Request::Ask { ask, reply }) = requests.recv().await {
                 match ask {
-                    Ask::Settings => reply.send(&Settings { fade_ms: 200 }),
+                    Ask::Settings => reply.send(&Settings { fade_ms: 200, ..Settings::default() }),
                     Ask::Change { client, .. } => {
                         assert_eq!(client.as_deref(), Some("dcontroller"));
                         reply.send(&changed);
@@ -157,7 +171,7 @@ async fn whoever_was_too_late_hears_it() {
             }
         });
         let address = serve(Identity::named(COMPUTER), link, Router::new()).await;
-        let body = Some(json!({"version": 1, "fadeMs": 700}));
+        let body = Some(config(700));
         let headers = "if-match: *\r\nx-client: dcontroller\r\n";
         let (code, body) = fetch(address, "PUT", "/api/config", headers, body).await;
         assert_eq!(code, status, "{body}");
@@ -169,7 +183,7 @@ async fn whoever_was_too_late_hears_it() {
 async fn a_tool_does_not_change_the_fade_during_a_service() {
     let address = simulator(None).await;
     post(address, "/program", json!({"source": "pro", "kind": "cut"})).await;
-    let new = json!({"version": 1, "fadeMs": 700});
+    let new = config(700);
     let (code, body) = save(address, "*", new.clone()).await;
     assert_eq!(code, 403, "{body}");
     assert!(body["error"].as_str().unwrap().contains("tool"), "{body}");
@@ -201,7 +215,12 @@ async fn settings_that_do_not_come_or_do_not_end_are_refused() {
 async fn the_computer_is_the_one_of_the_file() {
     let folder = tempfile::tempdir().unwrap();
     let file = folder.path().join("machine.json");
-    let setup = Setup { version: "1".into(), box_name: "x".into(), fade_ms: 0, people: Vec::new() };
+    let setup = Setup {
+        version: "1".into(),
+        box_name: "x".into(),
+        settings: Settings { fade_ms: 0, ..Settings::default() },
+        people: Vec::new(),
+    };
     let simulator = st_sim::start(setup, None).unwrap();
     let address = serve(Identity::In(file.clone()), simulator.link, Router::new()).await;
     let status = until(address, |status| status["problems"].as_array().unwrap().len() == 1).await;
@@ -216,22 +235,26 @@ async fn the_computer_is_the_one_of_the_file() {
 }
 
 #[tokio::test]
-async fn the_length_of_the_fade_is_set_and_kept() {
+async fn the_settings_are_set_and_kept() {
     let folder = tempfile::tempdir().unwrap();
     let address = simulator(Some(folder.path().into())).await;
     let mut client = Client::connect(address).await;
-    let (config, tag) = settings(address).await;
-    assert_eq!(config, json!({"version": 1, "fadeMs": 200}));
+    let (before, tag) = settings(address).await;
+    assert_eq!(before, config(200));
 
     let example = API.split_once("```json config\n").unwrap().1.split_once("```").unwrap().0;
     let new: Value = serde_json::from_str(example).unwrap();
     assert_eq!(save(address, &tag, new.clone()).await, (200, new.clone()));
-    client.until("told to the clients", |state| state.fade_ms == 2000).await;
+    let told = |state: &st_api::State| state.settings.as_ref().is_some_and(|it| it.sound_ms == 147);
+    let state = client.until("told to the clients", told).await;
+    let mut all = serde_json::to_value(&state.settings).unwrap();
+    all["version"] = 2.into();
+    assert_eq!(all, new);
     let (now, tag_now) = settings(address).await;
     assert_eq!(now, new);
     assert_ne!(tag_now, tag);
 
-    let (code, body) = save(address, &tag, json!({"version": 1, "fadeMs": 700})).await;
+    let (code, body) = save(address, &tag, config(700)).await;
     assert_eq!(code, 412, "it was read before the change: {body}");
     assert!(body["error"].is_string(), "{body}");
     assert_eq!(settings(address).await, (new, tag_now));
@@ -241,20 +264,28 @@ async fn the_length_of_the_fade_is_set_and_kept() {
 async fn wrong_settings_are_refused_with_the_field() {
     let address = simulator(None).await;
     let before = settings(address).await;
+    let mut short = config(200);
+    short.as_object_mut().unwrap().remove("soundMs");
     for (config, word) in [
-        (json!({"version": 1, "fadeMs": 10_001}), "fadeMs"),
-        (json!({"version": 1, "fadeMs": "long"}), "fadeMs"),
-        (json!({"version": 1, "fadeMs": -1}), "fadeMs"),
-        (json!({"version": 1}), "fadeMs"),
-        (json!({"version": 2, "fadeMs": 1}), "version"),
-        (json!({"version": 1, "fadeMs": 1, "people": ["dcontroller"]}), "people"),
+        (config(10_001), "fadeMs"),
+        (config("long"), "fadeMs"),
+        (config(-1), "fadeMs"),
+        (other("tailMs", 600_001), "tailMs"),
+        (other("keepFreeGb", 0), "keepFreeGb"),
+        (other("soundMs", 54), "soundMs"),
+        (other("pre", "presenter"), "pre"),
+        (other("post", "ftp://a/"), "post"),
+        (short, "soundMs"),
+        // One that a scene kept before there were more of them.
+        (json!({"version": 1, "fadeMs": 1}), "version"),
+        (other("people", json!(["dcontroller"])), "people"),
         (json!([]), "invalid"),
     ] {
         let (code, body) = save(address, "*", config.clone()).await;
         assert_eq!(code, 400, "{config}: {body}");
         assert!(body["error"].as_str().unwrap().contains(word), "{config}: {body}");
     }
-    let good = Some(json!({"version": 1, "fadeMs": 1}));
+    let good = Some(config(1));
     let (code, body) = fetch(address, "PUT", "/api/config", "", good.clone()).await;
     assert_eq!((code, body.contains("If-Match")), (400, true), "{body}");
     let headers = "if-match: *\r\norigin: http://example.org\r\n";
@@ -273,7 +304,21 @@ async fn the_schema_has_every_setting() {
     assert_eq!(names(&schema["properties"]), names(&config));
     assert_eq!(schema["properties"]["version"]["const"], config["version"]);
     assert_eq!(schema["properties"]["version"]["readOnly"], true);
-    let longest = schema["properties"]["fadeMs"]["maximum"].clone();
-    assert_eq!(save(address, "*", json!({"version": 1, "fadeMs": longest})).await.0, 200);
+    assert_eq!(schema["required"].as_array().unwrap().len(), config.as_object().unwrap().len());
+    // What it allows is taken, and nothing beyond it.
+    for field in ["fadeMs", "tailMs", "keepFreeGb", "soundMs"] {
+        let edge = |name: &str| schema["properties"][field][name].as_i64().unwrap();
+        let (least, most) = (edge("minimum"), edge("maximum"));
+        for (value, status) in [(least, 200), (most, 200), (least - 1, 400), (most + 1, 400)] {
+            assert_eq!(save(address, "*", other(field, value)).await.0, status, "{field}: {value}");
+        }
+    }
+    for field in ["pre", "post"] {
+        let longest = schema["properties"][field]["maxLength"].as_u64().unwrap() as usize;
+        for (length, status) in [(longest, 200), (longest + 1, 400)] {
+            let address_of = format!("http://{}", "a".repeat(length - 7));
+            assert_eq!(save(address, "*", other(field, address_of)).await.0, status, "{field}: {length}");
+        }
+    }
     assert_eq!(get(address, "/api/sources").await, json!({"errors": []}));
 }

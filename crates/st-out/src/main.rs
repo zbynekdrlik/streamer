@@ -1,7 +1,6 @@
 use std::io::IsTerminal;
 use std::path::PathBuf;
 
-use anyhow::Context;
 use clap::Parser;
 use recording_file::Folder;
 use st_out::{Writer, run};
@@ -20,9 +19,6 @@ struct Args {
     /// The folder of the files. It is not made: its disk may be away.
     #[arg(long)]
     folder: PathBuf,
-    /// So many GB of the disk stay free.
-    #[arg(long, default_value_t = 5)]
-    keep_free_gb: u64,
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -36,8 +32,7 @@ async fn main() -> anyhow::Result<()> {
         .init();
     let args = Args::parse();
     rig_memory::keep();
-    let kept = args.keep_free_gb.checked_mul(1_000_000_000).context("no disk is so large")?;
-    let writer = Writer::new(Folder::new(args.folder), kept, SIZE);
+    let writer = Writer::new(Folder::new(args.folder), SIZE);
     let mut asked = [signal(SignalKind::terminate())?, signal(SignalKind::interrupt())?];
     let ends = async {
         let [end, interrupt] = &mut asked;

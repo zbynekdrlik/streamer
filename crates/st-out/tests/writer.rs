@@ -68,7 +68,7 @@ fn heard<'a>(packets: impl IntoIterator<Item = &'a Packet>, first: i64) -> Vec<i
 #[test]
 fn a_recording_is_one_file_with_all_of_it() {
     let folder = tempfile::tempdir().unwrap();
-    let (mut writer, now) = (Writer::new(Folder::new(folder.path()), 0, SIZE), Instant::now());
+    let (mut writer, now) = (Writer::new(Folder::new(folder.path()), SIZE), Instant::now());
     let mut finished = writer.finished();
     let mut played = Played::new();
     assert!(write(&mut writer, played.slots(3, 1), now).is_empty(), "nobody wants a recording");
@@ -111,7 +111,7 @@ fn a_recording_is_one_file_with_all_of_it() {
 #[test]
 fn sound_that_comes_first_is_in_the_file() {
     let folder = tempfile::tempdir().unwrap();
-    let (mut writer, now) = (Writer::new(Folder::new(folder.path()), 0, SIZE), Instant::now());
+    let (mut writer, now) = (Writer::new(Folder::new(folder.path()), SIZE), Instant::now());
     let mut played = Played::new();
     writer.hear(begin(&played, 1), now);
     let is_sound = |packet: &Packet| matches!(packet, Packet::Sound(_));
@@ -224,7 +224,7 @@ fn hold(what: &Arc<RwLock<()>>, ms: u64) -> (mpsc::Sender<()>, JoinHandle<()>) {
 fn nothing_is_lost_while_the_disk_begins_a_file() {
     let folder = tempfile::tempdir().unwrap();
     let disk = Mine::new(&folder);
-    let (mut writer, now) = (Writer::new(disk.clone(), 0, SIZE), Instant::now());
+    let (mut writer, now) = (Writer::new(disk.clone(), SIZE), Instant::now());
     let mut played = Played::new();
     writer.hear(begin(&played, 1), now);
     let (goes, holds) = hold(&disk.waits, 0);
@@ -256,7 +256,8 @@ fn nothing_is_lost_while_the_disk_begins_a_file() {
 fn after_an_error_it_goes_on_with_another_file() {
     let folder = tempfile::tempdir().unwrap();
     let disk = Mine::new(&folder);
-    let (mut writer, now) = (Writer::new(disk.clone(), 5 * GB, SIZE), Instant::now());
+    let (mut writer, now) = (Writer::new(disk.clone(), SIZE), Instant::now());
+    assert_eq!(writer.hear(Message::Free(5 * GB), now), None);
     let mut finished = writer.finished();
     let mut played = Played::new();
     writer.hear(begin(&played, 1), now);
@@ -293,7 +294,7 @@ fn a_folder_that_is_not_there_is_tried_again() {
     let folder = tempfile::tempdir().unwrap();
     let disk = folder.path().join("disk");
     let mine = Mine { folder: Folder::new(&disk), ..Mine::new(&folder) };
-    let (mut writer, now) = (Writer::new(mine, 0, SIZE), Instant::now());
+    let (mut writer, now) = (Writer::new(mine, SIZE), Instant::now());
     let mut played = Played::new();
     writer.hear(begin(&played, 1), now);
     assert_eq!(told(&mut writer, played.slots(1, 1), now), (1, None));
@@ -309,7 +310,7 @@ fn a_folder_that_is_not_there_is_tried_again() {
 #[test]
 fn the_length_of_the_file_is_known_while_it_is_written() {
     let folder = tempfile::tempdir().unwrap();
-    let (mut writer, now) = (Writer::new(Mine::new(&folder), 0, SIZE), Instant::now());
+    let (mut writer, now) = (Writer::new(Mine::new(&folder), SIZE), Instant::now());
     let (mut played, room) = (Played::new(), writer.room());
     let length = || match room() {
         Answer::Room(room) => room.file,
@@ -336,7 +337,8 @@ fn the_length_of_the_file_is_known_while_it_is_written() {
 fn the_disk_is_not_filled() {
     let folder = tempfile::tempdir().unwrap();
     let disk = Mine::new(&folder);
-    let (mut writer, now) = (Writer::new(disk.clone(), 5 * GB, SIZE), Instant::now());
+    let (mut writer, now) = (Writer::new(disk.clone(), SIZE), Instant::now());
+    assert_eq!(writer.hear(Message::Free(5 * GB), now), None);
     let mut played = Played::new();
     let left = |bytes| disk.left.store(bytes, Ordering::Relaxed);
     left(7 * GB);
@@ -371,7 +373,7 @@ fn the_disk_is_not_filled() {
 fn a_recording_does_not_wait_for_the_end_of_the_last_one() {
     let folder = tempfile::tempdir().unwrap();
     let disk = Mine::new(&folder);
-    let (mut writer, now) = (Writer::new(disk.clone(), 0, SIZE), Instant::now());
+    let (mut writer, now) = (Writer::new(disk.clone(), SIZE), Instant::now());
     let mut finished = writer.finished();
     let mut played = Played::new();
     let (goes, slow) = hold(&disk.stands, 300);

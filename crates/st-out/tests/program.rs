@@ -5,7 +5,7 @@ mod common;
 use std::path::Path;
 use std::process::{Child, Command};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::{Played, files, has_index, read};
 use st_beside::reel::{Room, Told, offer};
@@ -23,7 +23,7 @@ struct Out(Child);
 impl Out {
     fn start(folder: &Path, files: &Path) -> Self {
         let mut out = Command::new(env!("CARGO_BIN_EXE_streamer-out"));
-        out.arg(folder.join("out.sock")).arg("--folder").arg(files).args(["--keep-free-gb", "0"]);
+        out.arg(folder.join("out.sock")).arg("--folder").arg(files);
         Self(out.spawn().unwrap())
     }
 
@@ -48,6 +48,8 @@ struct Engine {
     /// So many bytes of picture and sound.
     made: u64,
     wanted: watch::Sender<Option<u64>>,
+    /// So many bytes of the disk stay free.
+    free: watch::Sender<u64>,
     told: mpsc::UnboundedReceiver<(u64, Option<String>)>,
     /// How much can still be recorded.
     room: mpsc::UnboundedReceiver<Option<Room>>,
@@ -63,6 +65,7 @@ impl Engine {
         let socket = UnixListener::bind(socket).unwrap();
         let (played, queue) = (Played::new(), Arc::new(Queue::default()));
         let ((wanted, wants), (tell, told)) = (watch::channel(None), mpsc::unbounded_channel());
+        let (free, stays) = watch::channel(0);
         let ((left, room), (complete, finished)) = (mpsc::unbounded_channel(), mpsc::unbounded_channel());
         let (config, theirs) = (played.config(), Arc::clone(&queue));
         let offers = tokio::spawn(async move {
@@ -71,9 +74,9 @@ impl Engine {
                 Told::Room(room) => drop(left.send(room)),
                 Told::Finished(path) => drop(complete.send(path)),
             };
-            offer(socket, &config, &theirs, wants, tell).await;
+            offer(socket, &config, &theirs, wants, stays, tell).await;
         });
-        Self { played, queue, made: 0, wanted, told, room, finished, offers }
+        Self { played, queue, made: 0, wanted, free, told, room, finished, offers }
     }
 
     /// Makes picture after picture until a file is begun, and gives its name.
@@ -193,6 +196,24 @@ async fn a_file_is_whole_when_the_engine_is_gone_and_when_the_program_ends() {
         let (pictures, has_index) = shown(&file);
         assert!(pictures >= 40 && has_index, "{pictures} pictures, {}", file.display());
     }
+}
+
+/// Whoever sets it looks at how many hours still fit.
+#[tokio::test]
+async fn the_room_is_another_one_as_soon_as_more_stays_free() {
+    let folder = folder();
+    let mut engine = Engine::start(folder.path());
+    let _out = Out::start(folder.path(), folder.path());
+    while engine.hears_room().await.left == 0 {}
+    engine.free.send(u64::MAX).unwrap();
+    let began = Instant::now();
+    while engine.hears_room().await.left != 0 {}
+    // It looks every two seconds by itself, and may have looked just before.
+    let first = began.elapsed();
+    engine.free.send(0).unwrap();
+    while engine.hears_room().await.left == 0 {}
+    let second = began.elapsed() - first;
+    assert!(first.min(second) < Duration::from_millis(1500), "{first:?} and {second:?}");
 }
 
 #[tokio::test]

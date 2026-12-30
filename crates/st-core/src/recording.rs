@@ -3,9 +3,6 @@ use st_api::{Recording, Writing};
 
 use crate::Now;
 
-/// So long after POST came on the air, or after the broadcast ended, the recording ends.
-pub(crate) const TAIL_MS: u64 = 30_000;
-
 /// What is to be recorded. This is what a restart needs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -42,8 +39,8 @@ enum Written {
 
 impl Tape {
     /// An end that was set before a restart is not further away than it was then, whatever the clock says now.
-    pub fn new(wanted: WantedRecording, now: Now) -> Self {
-        let left = |end: u64| end.saturating_sub(now.wall_ms).min(TAIL_MS);
+    pub fn new(wanted: WantedRecording, tail_ms: u32, now: Now) -> Self {
+        let left = |end: u64| end.saturating_sub(now.wall_ms).min(tail_ms.into());
         let ends_at_run_ms = wanted.ends_at_ms.filter(|_| wanted.on).map(|end| now.run_ms + left(end));
         Self { wanted, ends_at_run_ms, written: Written::NotYet, fits_hours: None, finished: None }
     }
@@ -72,10 +69,10 @@ impl Tape {
     }
 
     /// The earlier end counts.
-    pub fn end_later(&mut self, now: Now) {
+    pub fn end_later(&mut self, tail_ms: u32, now: Now) {
         if self.wanted.on && self.ends_at_run_ms.is_none() {
-            self.wanted.ends_at_ms = Some(now.wall_ms + TAIL_MS);
-            self.ends_at_run_ms = Some(now.run_ms + TAIL_MS);
+            self.wanted.ends_at_ms = Some(now.wall_ms + u64::from(tail_ms));
+            self.ends_at_run_ms = Some(now.run_ms + u64::from(tail_ms));
         }
     }
 

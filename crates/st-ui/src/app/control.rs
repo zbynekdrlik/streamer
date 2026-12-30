@@ -5,7 +5,7 @@ use leptos::task::spawn_local;
 use st_api::{Command, OnArgs, SourceId, Switch, TransitionKind};
 use wstack_look::page::Dialog;
 
-use super::film::{Films, Picture};
+use super::film::{Films, Live, Small};
 use super::{Clock, Streamer, now_ms, steady_ms};
 use crate::control::{self as rules, Hand, Mood, Row, Shown, Side};
 use crate::words;
@@ -29,6 +29,7 @@ pub fn Control() -> impl IntoView {
 fn Sources() -> impl IntoView {
     let remote = expect_context::<Streamer>();
     let hand = expect_context::<StoredValue<Hand>>();
+    let live = expect_context::<Live>();
     let keys = remote.show(rules::keys);
     let choose = move |source| {
         let Some((command, turn)) = hand.try_update_value(|hand| hand.choose(source)) else { return };
@@ -49,7 +50,7 @@ fn Sources() -> impl IntoView {
                 class:in-program=move || side() == Some(Side::Program)
                 on:click=move |_| choose(source)
             >
-                <Picture source/>
+                <Small canvas=live.canvas(source) live/>
                 <span class="foot">
                     <b>{move || key.get().map(|key| key.name)}</b>
                     <em>{move || key.get().map(|key| key.note)}</em>

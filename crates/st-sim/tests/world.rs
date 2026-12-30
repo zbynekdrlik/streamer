@@ -2,8 +2,8 @@
 
 use jiff::tz::TimeZone;
 use st_api::{
-    Command, NdiOutput, OnAir, OnArgs, Outputs, PictureInput, PicturesMade, Resends, Signal, SoundInput,
-    SourceId, State, Switch, Writing,
+    Command, NdiOutput, OnAir, OnArgs, Outputs, PictureInput, PicturesMade, Resends, Settings, Signal,
+    SoundInput, SourceId, State, Switch, Writing,
 };
 use st_core::{News, Now, Setup, Streamer, Wanted};
 use st_desk::Counts;
@@ -19,8 +19,12 @@ impl Bench {
     fn new() -> Self {
         // 29.12.2026 17:00:00 in Bratislava
         let now = Now { wall_ms: 1_798_560_000_000, run_ms: 50 };
-        let setup =
-            Setup { version: "0".into(), box_name: "sim".into(), fade_ms: 0, people: vec!["deck".into()] };
+        let setup = Setup {
+            version: "0".into(),
+            box_name: "sim".into(),
+            settings: Settings { fade_ms: 0, ..Settings::default() },
+            people: vec!["deck".into()],
+        };
         let world = World::new("stream-snv", TimeZone::get("Europe/Bratislava").unwrap(), now);
         let mut bench = Self { streamer: Streamer::new(setup, Wanted::default(), now), world, now };
         bench.wait(0);
@@ -90,6 +94,25 @@ fn all_pictures_are_there_until_one_is_lost() {
     assert_eq!(lost, [SourceId::Pro]);
     let rev = bench.wait(1_000).state().rev;
     assert_eq!(bench.pretend(Pretended::Signal(SourceId::Pro, Signal::Ok)).state().rev, rev + 1);
+}
+
+/// As with the real one: it says so by itself, and with its address it is again as a test has it.
+#[test]
+fn a_page_without_an_address_gives_no_picture() {
+    let mut bench = Bench::new();
+    let signals = |bench: &mut Bench, are| {
+        bench.world.pages(are);
+        let state = bench.wait(0).state();
+        [SourceId::Pre, SourceId::Post].map(|id| state.sources.iter().find(|s| s.id == id).unwrap().signal)
+    };
+    assert_eq!(signals(&mut bench, [true, true]), [Signal::Ok; 2]);
+    assert_eq!(signals(&mut bench, [true, false]), [Signal::Ok, Signal::Off]);
+    bench.pretend(Pretended::Signal(SourceId::Post, Signal::Lost));
+    assert_eq!(signals(&mut bench, [false, false]), [Signal::Off; 2]);
+    assert_eq!(signals(&mut bench, [true, true]), [Signal::Ok, Signal::Lost]);
+    let rev = bench.state().rev;
+    signals(&mut bench, [true, true]);
+    assert_eq!(bench.state().rev, rev);
 }
 
 #[test]

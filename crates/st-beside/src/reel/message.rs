@@ -14,6 +14,8 @@ pub enum Message {
     Packet(Packet),
     /// It ends here.
     End,
+    /// So many bytes of the disk stay free. It is said first of all, and again when it changes.
+    Free(u64),
 }
 
 /// What `streamer-out` says.
@@ -51,6 +53,7 @@ const WRITES: u8 = 6;
 const FAILS: u8 = 7;
 const ROOM: u8 = 8;
 const FINISHED: u8 = 9;
+const FREE: u8 = 10;
 
 /// A number, or that nobody knows it.
 fn maybe(number: Option<u64>) -> Vec<u8> {
@@ -80,6 +83,7 @@ impl Said for Message {
             }
             Self::Packet(Packet::Sound(Sound { at, data })) => bytes(SOUND, at.to_be_bytes(), data),
             Self::End => vec![END],
+            Self::Free(free) => bytes(FREE, free.to_be_bytes(), &[]),
         }
     }
 
@@ -96,6 +100,7 @@ impl Said for Message {
                 Self::Packet(Packet::Picture(Picture { slot, is_key, data }))
             }
             SOUND => Self::Packet(Packet::Sound(Sound { at: i64::from_be_bytes(number), data })),
+            FREE if data.is_empty() => Self::Free(u64::from_be_bytes(number)),
             _ => return None,
         })
     }
@@ -156,6 +161,7 @@ mod tests {
             picture(-1, false),
             Message::Packet(Packet::Sound(Sound { at: -1024, data: vec![7; 300] })),
             Message::End,
+            Message::Free(5_000_000_001),
         ] {
             assert_eq!(heard(&message.to_bytes()), Some(message));
         }
@@ -179,6 +185,7 @@ mod tests {
             &[99, 0, 0, 0, 0, 0, 0, 0, 1],
             &[PICTURE, 0, 0, 0, 0, 0, 0, 1],
             &[WRITES, 0, 0, 0, 0, 0, 0, 0, 1],
+            &[FREE, 0, 0, 0, 0, 0, 0, 0, 1, 0],
         ] {
             assert_eq!(heard::<Message>(wrong), None, "{wrong:?}");
         }

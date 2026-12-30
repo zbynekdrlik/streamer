@@ -60,10 +60,9 @@ struct Recording {
 }
 
 impl<D: Disk> Writer<D> {
-    /// So many bytes stay free on the disk.
-    pub fn new(disk: D, kept: u64, size: (u32, u32)) -> Self {
+    pub fn new(disk: D, size: (u32, u32)) -> Self {
         Self {
-            space: Arc::new(Space::new(disk, kept)),
+            space: Arc::new(Space::new(disk)),
             size,
             recording: None,
             ending: Vec::new(),
@@ -86,6 +85,12 @@ impl<D: Disk> Writer<D> {
         move || Answer::Room(space.look())
     }
 
+    /// Waits until more or less of the disk is to stay free.
+    pub fn room_changed(&self) -> impl AsyncFn() + 'static {
+        let space = Arc::clone(&self.space);
+        async move || space.changed.notified().await
+    }
+
     /// Does what the engine says, and gives what it has to know of the recording. It waits for the disk only when that has
     /// stood for many seconds.
     pub fn hear(&mut self, message: Message, now: Instant) -> Option<Answer> {
@@ -99,6 +104,10 @@ impl<D: Disk> Writer<D> {
             Message::Packet(packet) => self.write(packet, now),
             Message::End => {
                 self.end();
+                None
+            }
+            Message::Free(bytes) => {
+                self.space.keep(bytes);
                 None
             }
         }

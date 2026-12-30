@@ -1,6 +1,5 @@
 //! The sound of the strih over Dante.
 
-use std::ops::RangeInclusive;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -9,18 +8,14 @@ use anyhow::{Context, ensure};
 use dlink::tape::{Counts, Tape, Taped};
 use dlink::{Config, Place};
 use grid_source::Slot;
-use st_api::{Signal, SoundInput};
-use st_sound::{Frame, PICTURE};
+use st_api::{Settings, Signal, SoundInput};
+use st_sound::{Frame, PICTURE, fade};
 use tracing::{info, warn};
 
 use crate::shown::RATE;
 
 /// Places of the tape in a ms.
 const MS: i64 = 48;
-
-/// How long after it was heard the sound can go out, in ms. All of a slot has to be there then, and up to 12 ms pass
-/// until it is on the tape. The tape keeps ten seconds.
-const SOUND_MS: RangeInclusive<u32> = 55..=9000;
 
 /// A channel of another device, as Dante writes it: `STREAM master L@soundgrid-pp`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,6 +48,8 @@ pub struct Dante {
     taped: Taped,
     pub(crate) tape: Arc<Tape>,
     timing: Timing,
+    /// The last one before this, and the slot from which on it is another one.
+    before: Option<(Slot, Timing)>,
     watch: Watch,
 }
 
@@ -77,10 +74,12 @@ impl Dante {
     /// The device `config` says, with two channels that it hears. It waits for its network by itself.
     pub fn start(config: Config, place: Place, timing: Timing) -> anyhow::Result<Self> {
         let sound_ms = timing.sound_ms;
-        ensure!(SOUND_MS.contains(&sound_ms), "{sound_ms} ms for the sound are not within {SOUND_MS:?}");
+        // All of a slot has to be there then, and up to 12 ms pass until it is on the tape. The tape keeps ten seconds.
+        let all = Settings::SOUND_MS;
+        ensure!(all.contains(&sound_ms), "{sound_ms} ms for the sound are not within {all:?}");
         let tape = Arc::<Tape>::default();
         let taped = Taped::start(config, place, Arc::clone(&tape))?;
-        Ok(Self { taped, tape, timing, watch: Watch::default() })
+        Ok(Self { taped, tape, timing, before: None, watch: Watch::default() })
     }
 
     /// Notes whether the sound of this slot is there. To be asked once for each, when it has to be heard.
@@ -88,9 +87,23 @@ impl Dante {
         self.watch.look(self.tape.reaches(self.timing.begin(slot) + PICTURE as u64));
     }
 
+    /// From this slot on the sound goes out so long after it was heard.
+    pub fn goes_after(&mut self, sound_ms: u32, slot: Slot) {
+        let timing = Timing { sound_ms, ..self.timing };
+        if timing != self.timing {
+            info!("the sound goes out {sound_ms} ms after it was heard, before {}", self.timing.sound_ms);
+            self.before = Some((slot, std::mem::replace(&mut self.timing, timing)));
+        }
+    }
+
     /// The sound for the picture of a slot, silence where nothing came.
     pub fn sound(&self, slot: Slot) -> [Frame; PICTURE] {
-        cut(&self.tape, self.timing.begin(slot))
+        let of = |timing: Timing| cut(&self.tape, timing.begin(slot));
+        match self.before {
+            // One goes over into the other, so that nobody hears a click.
+            Some((first, before)) if slot == first => fade(&of(before), &of(self.timing), 0, 1),
+            _ => of(self.timing),
+        }
     }
 
     /// What has come until now.
@@ -268,6 +281,32 @@ mod tests {
         for wrong in [0, 20, 54, 9001, 10_100] {
             assert!(start(wrong).is_err(), "{wrong} ms");
         }
+    }
+
+    #[test]
+    fn another_delay_goes_over_from_the_one_before() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = Config::new("streamer-test", folder.path().join("dante.toml")).rx(["L", "R"]);
+        let mut dante = Dante::start(config, Place::Iface("no-such-net".into()), TIMING).unwrap();
+        // What goes out with the first slot is 0.25, and what came a slot before it -0.25.
+        let slot = Slot(53_956_800_000);
+        let begin = TIMING.begin(slot);
+        dante.tape.write(begin - 1600, &[[-0.25; 2]; 1600]);
+        dante.tape.write(begin, &[[0.25; 2]; 4800]);
+        dante.goes_after(TIMING.sound_ms, slot);
+        assert!(dante.before.is_none(), "it is so already");
+        // Nearly a slot later, so the one before comes again.
+        dante.goes_after(TIMING.sound_ms + 33, slot);
+        assert_eq!(dante.input().delay_ms, 180);
+        let next = |n| dante.sound(Slot(slot.0 + n));
+        let sound = next(0);
+        assert_eq!((sound[0], sound[800]), ([0.25; 2], [0.0; 2]));
+        // At its end is what comes after that one.
+        assert!(
+            sound[..1584].windows(2).all(|two| (two[0][0] - two[1][0]).abs() < 0.01),
+            "nobody hears a click"
+        );
+        assert_eq!(next(1), cut(&dante.tape, begin + 1600 - 33 * 48));
     }
 
     #[test]

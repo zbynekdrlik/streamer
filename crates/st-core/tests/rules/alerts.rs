@@ -1,5 +1,5 @@
 use st_api::SourceId::{Post, Pre, Pro, Test};
-use st_api::{AlertCode, Signal, SourceId};
+use st_api::{AlertCode, Command, Settings, Signal, SourceId};
 use st_core::{News, Now, Setup, Streamer, Wanted};
 
 use crate::{Bench, TOOL, broadcast, cut_to, preview, record, setup};
@@ -54,8 +54,11 @@ fn a_broadcast_that_nobody_takes_is_told_after_ten_seconds() {
 
 #[test]
 fn a_new_streamer_has_heard_of_no_picture() {
-    let streamer =
-        Streamer::new(Setup { fade_ms: 500, ..setup() }, Wanted::default(), Now { wall_ms: 5, run_ms: 9 });
+    let streamer = Streamer::new(
+        Setup { settings: Settings { fade_ms: 500, ..Settings::default() }, ..setup() },
+        Wanted::default(),
+        Now { wall_ms: 5, run_ms: 9 },
+    );
     let state = streamer.state();
     assert_eq!((state.api, state.rev, state.at_ms, state.fade_ms), (1, 0, 5, 500));
     assert_eq!((state.version.as_str(), state.box_name.as_str()), ("0.1.0", "stream-snv"));
@@ -95,8 +98,8 @@ fn settings_that_are_lost_are_told_until_some_are_saved() {
     let mut bench = Bench::new();
     bench.hear(News::SettingsLost).hear(News::Kept(true));
     assert_eq!(alerts(&bench), [(AlertCode::SettingsLost, None)]);
-    let same = bench.streamer.settings();
-    bench.streamer.change(&same, TOOL, bench.now).unwrap();
+    let same = bench.streamer.settings().clone();
+    bench.ask(TOOL, &Command::Settings(same.into())).unwrap();
     assert_eq!(alerts(&bench), []);
 }
 

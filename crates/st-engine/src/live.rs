@@ -84,6 +84,14 @@ impl<P: Clone + Send + 'static> Sources for Live<P> {
         }
     }
 
+    fn goes_after(&mut self, sound_ms: u32, slot: Slot) {
+        self.dante.goes_after(sound_ms, slot);
+    }
+
+    fn has_pages(&mut self, there: [bool; 2]) {
+        self.pages.are(there);
+    }
+
     fn inputs(&self) -> Inputs {
         let (picture, sound) = (Some(self.strih.input()), Some(self.dante.input()));
         Inputs { since_ms: self.since_ms, picture, sound }

@@ -2,10 +2,9 @@ use std::convert::Infallible;
 use std::path::Path;
 use std::time::Duration;
 
-use st_beside::pages::Message;
-use st_beside::{connected, say};
-use tokio::io::AsyncReadExt;
-use tokio::net::UnixStream;
+use st_beside::pages::{Message, Wants};
+use st_beside::{connected, hear, say};
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::time::{Instant, MissedTickBehavior, interval};
 use tracing::{info, warn};
 
@@ -14,19 +13,37 @@ use crate::News;
 /// The engine takes a program that says nothing for five seconds for one that hangs.
 const LIVES: Duration = Duration::from_secs(1);
 
-/// Tells the engine at this unix socket everything new, also one that was started again.
-pub async fn run(socket: &Path, news: &News) -> Infallible {
+/// Tells the engine at this unix socket everything new, also one that was started again. `wants` gets the addresses of
+/// PRE and POST from it, and which of them are to be loaded anew.
+pub async fn run(socket: &Path, news: &News, mut wants: impl FnMut([String; 2], [bool; 2])) -> Infallible {
     loop {
-        let engine = connected(socket).await;
+        let (from, to) = connected(socket).await.into_split();
         info!("the engine is there");
-        let why = tell(engine, news).await;
+        let why = tokio::select! {
+            why = listen(from, &mut wants) => why,
+            why = tell(to, news) => why,
+        };
         warn!("the engine is gone: {why}");
     }
 }
 
 /// Until it is gone. Gives why.
-async fn tell(engine: UnixStream, news: &News) -> String {
-    let (mut from, mut to) = engine.into_split();
+async fn listen(mut from: OwnedReadHalf, wants: &mut impl FnMut([String; 2], [bool; 2])) -> String {
+    // One that was started again counts from the beginning, and that is no wish.
+    let mut before = None;
+    loop {
+        let Wants { addresses, reloads } = match hear(&mut from).await {
+            Ok(Some(now)) => now,
+            Ok(None) => return "it hung up".into(),
+            Err(e) => return e.to_string(),
+        };
+        let before = before.replace(reloads).unwrap_or(reloads);
+        wants(addresses, [0, 1].map(|page| before[page] != reloads[page]));
+    }
+}
+
+/// The same.
+async fn tell(mut to: OwnedWriteHalf, news: &News) -> String {
     news.begin();
     let mut lives = interval(LIVES);
     lives.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -35,8 +52,6 @@ async fn tell(engine: UnixStream, news: &News) -> String {
         let message = tokio::select! {
             _ = lives.tick() => None,
             message = news.next() => Some(message),
-            // It never says anything, so it hung up.
-            _ = from.read_u8() => return "it hung up".into(),
         };
         // Also before the picture that changed it: the engine would take the page for a broken one for up to a second.
         let works = Some(news.work(Instant::now()));

@@ -16,6 +16,7 @@ use tokio::time::{Instant, sleep, timeout};
 
 const CONFIG: [u8; 2] = [0x11, 0x90];
 const SOON: Duration = Duration::from_secs(5);
+const FREE: u64 = 5_000_000_000;
 
 fn picture(slot: i64, is_key: bool) -> Packet {
     Packet::Picture(Picture { slot, is_key, data: vec![slot as u8; 3] })
@@ -29,6 +30,7 @@ type Told = Arc<Mutex<Vec<(u64, Option<String>)>>>;
 
 struct Rig {
     wanted: watch::Sender<Option<u64>>,
+    free: watch::Sender<u64>,
     queue: Arc<Queue>,
     told: Told,
     /// How much can still be recorded.
@@ -44,7 +46,7 @@ impl Rig {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("out.sock");
         let socket = UnixListener::bind(&path).unwrap();
-        let (wanted, wants) = watch::channel(None);
+        let ((wanted, wants), (free, stays)) = (watch::channel(None), watch::channel(FREE));
         let (queue, told) = (Arc::<Queue>::default(), Told::default());
         let left = Arc::<Mutex<Vec<Option<Room>>>>::default();
         let finished = Arc::<Mutex<Vec<String>>>::default();
@@ -57,14 +59,17 @@ impl Rig {
                     Now::Room(room) => left.lock().unwrap().push(room),
                     Now::Finished(path) => finished.lock().unwrap().push(path),
                 };
-                offer(socket, &CONFIG, &queue, wants, tell).await;
+                offer(socket, &CONFIG, &queue, wants, stays, tell).await;
             }
         });
-        Self { wanted, queue, told, left, finished, task, path, _folder: folder }
+        Self { wanted, free, queue, told, left, finished, task, path, _folder: folder }
     }
 
+    /// It hears first how much of the disk stays free.
     async fn out(&self) -> UnixStream {
-        UnixStream::connect(&self.path).await.unwrap()
+        let mut out = UnixStream::connect(&self.path).await.unwrap();
+        assert_eq!(next(&mut out).await, Some(Message::Free(*self.free.borrow())));
+        out
     }
 
     fn want(&self, run: Option<u64>) {
@@ -142,6 +147,24 @@ async fn a_recording_begins_with_a_key_picture_and_ends() {
     drop(rig.wanted);
     assert_eq!([next(&mut out).await, next(&mut out).await], [Some(Message::End), None]);
     timeout(SOON, rig.task).await.expect("it goes on").unwrap();
+}
+
+#[tokio::test]
+async fn how_much_stays_free_is_said_at_once() {
+    let rig = Rig::new();
+    let mut out = rig.out().await;
+    rig.free.send(1).unwrap();
+    assert_eq!(next(&mut out).await, Some(Message::Free(1)));
+    rig.want(Some(7));
+    assert_eq!(next(&mut out).await, Some(begin(7)));
+    rig.opened().await;
+    // Also in the middle of a recording, which goes on.
+    rig.free.send(u64::MAX).unwrap();
+    assert_eq!(next(&mut out).await, Some(Message::Free(u64::MAX)));
+    rig.queue.put(picture(1, true));
+    assert_eq!(next(&mut out).await, Some(Message::Packet(picture(1, true))));
+    drop(out);
+    drop(rig.out().await);
 }
 
 #[tokio::test(start_paused = true)]

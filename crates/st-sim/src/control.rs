@@ -1,12 +1,15 @@
 //! What only the simulator has, apart from streamer's API.
 
+use std::collections::BTreeMap;
+
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::put;
+use axum::routing::{get, put};
 use axum::{Json, Router};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use st_api::{Computer, NdiOutput, Signal, SourceId};
-use tokio::sync::mpsc;
+use st_beside::pages::Wants;
+use tokio::sync::{mpsc, watch};
 
 use crate::{Missing, Pretended, Trouble};
 
@@ -73,7 +76,16 @@ struct RoomBody {
     hours: u32,
 }
 
-pub fn router(control: Control) -> Router {
+/// The page of a source, as `streamer-pages` would draw it.
+#[derive(Serialize)]
+struct Page {
+    address: String,
+    /// How many times it was loaded anew.
+    reloads: u32,
+}
+
+/// `pages` has those that would be drawn.
+pub fn router(control: Control, pages: watch::Receiver<Wants>) -> Router {
     let signal = async |State(control): State<Control>, Path(source), Json(body): Json<SignalBody>| {
         // One that is not known here would be forgotten without a word.
         if source == SourceId::Unknown || body.signal == Signal::Unknown {
@@ -110,7 +122,13 @@ pub fn router(control: Control) -> Router {
     let room = async |State(control): State<Control>, Json(body): Json<RoomBody>| {
         pretend(&control, Pretended::Room(body.hours)).await
     };
+    let drawn = async move || {
+        let Wants { addresses: [pre, post], reloads: [first, second] } = pages.borrow().clone();
+        let page = |address, reloads| Page { address, reloads };
+        Json(BTreeMap::from([("pre", page(pre, first)), ("post", page(post, second))]))
+    };
     Router::new()
+        .route("/sim/pages", get(drawn))
         .route("/sim/sources/{id}/signal", put(signal))
         .route("/sim/inputs", put(inputs))
         .route("/sim/outputs", put(outputs))

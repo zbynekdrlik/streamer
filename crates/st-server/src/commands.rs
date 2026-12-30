@@ -15,7 +15,9 @@ pub(crate) fn routes() -> ApiRouter<App> {
     let routes = add(routes, "/take", "Puts the preview on the air", Command::Take);
     let routes = add(routes, "/program", "Puts a source straight on the air", Command::Program);
     let routes = add(routes, "/broadcast", "Begins or ends the broadcast", Command::Broadcast);
-    add(routes, "/recording", "Begins or ends the recording by hand", Command::Recording)
+    let routes = add(routes, "/recording", "Begins or ends the recording by hand", Command::Recording);
+    let routes = add(routes, "/settings", "Changes the settings that it names", Command::Settings);
+    add(routes, "/reload", "Loads the page that is PRE or POST anew", Command::Reload)
 }
 
 /// The body has the `args` of the command.

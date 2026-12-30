@@ -1,5 +1,5 @@
 use st_api::SourceId::{Post, Pre, Pro, Unknown};
-use st_api::{Command, ErrorCode, MAX_FADE_MS, Settings, Signal, TakeArgs, TransitionKind, Warning};
+use st_api::{Command, ErrorCode, MAX_FADE_MS, Signal, TakeArgs, TransitionKind, Warning};
 use st_core::{News, Refused};
 
 use crate::{Bench, DECK, cut_to, fade_to, preview, take};
@@ -152,20 +152,4 @@ fn a_clock_that_is_set_back_stops_nothing() {
     assert_eq!(bench.state().at_ms, bench.now.wall_ms);
     bench.deck(&take(TransitionKind::Fade));
     assert!(!bench.wait(2000).state().transition.active);
-}
-
-#[test]
-fn the_settings_say_how_long_the_next_fade_takes() {
-    let mut bench = Bench::new();
-    bench.deck(&fade_to(Post));
-    let rev = bench.state().rev;
-    let settings = Settings { fade_ms: 500 };
-    bench.streamer.change(&settings, DECK, bench.now).unwrap();
-    assert_eq!((bench.state().fade_ms, bench.state().rev), (500, rev + 1));
-    assert_eq!(bench.state().transition.duration_ms, 2000, "the one that runs stays as it is");
-    let too_long = Settings { fade_ms: MAX_FADE_MS + 1 };
-    assert_eq!(bench.streamer.change(&too_long, DECK, bench.now), Err(Refused::TooLong(10_001)));
-    assert_eq!(bench.streamer.settings(), settings);
-    bench.wait(2000).deck(&fade_to(Pre));
-    assert_eq!(bench.state().transition.duration_ms, 500);
 }

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::process::Stdio;
 use std::time::Duration;
 
+use st_api::Settings;
 use st_beside::sound::sounds;
 use st_core::Setup;
 use st_server::{Ears, Engine, Eyes, Identity, Pulse};
@@ -19,8 +20,17 @@ const LONG: Duration = Duration::from_secs(10);
 
 /// Gives also its address.
 async fn streamer() -> (Simulator, String) {
-    let setup =
-        Setup { version: "1.2.3".into(), box_name: "stream-test".into(), fade_ms: 200, people: vec![] };
+    let setup = Setup {
+        version: "1.2.3".into(),
+        box_name: "stream-test".into(),
+        settings: Settings {
+            fade_ms: 200,
+            pre: "http://a/pre".into(),
+            post: "http://a/post".into(),
+            ..Settings::default()
+        },
+        people: vec![],
+    };
     let simulator = st_sim::start(setup, None).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
@@ -31,7 +41,7 @@ async fn streamer() -> (Simulator, String) {
         ndi: None,
         pulse: Pulse::here(),
     };
-    let beside = st_sim::control(simulator.pretend.clone());
+    let beside = st_sim::control(simulator.pretend.clone(), simulator.pages.clone());
     let router = st_server::router("1.2.3", Identity::named("stream-test"), engine, beside);
     tokio::spawn(st_server::serve(listener, router, std::future::pending()));
     (simulator, address)

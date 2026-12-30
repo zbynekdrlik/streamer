@@ -10,6 +10,7 @@ use anyhow::Context;
 use clap::Parser;
 use dlink::Place;
 use grid_source::{Grid, Ticks};
+use st_api::Settings;
 use st_beside::reel::Told;
 use st_beside::{Life, sight, sound};
 use st_card::card_compute::Choice;
@@ -19,7 +20,7 @@ use st_core::{News, Setup};
 use st_desk::{Clock, Desk};
 use st_engine::{
     CATCHES_UP, Channel, Dante, Engine, Keeper, Line, Live, Need, OnCard, Out, Pages, Painter, Strih, Timing,
-    Way, device,
+    Way, device, keeps_free, wants,
 };
 use st_picture::{Picture, Size};
 use st_send::{Queue, Restreamer};
@@ -75,9 +76,22 @@ struct Args {
     /// The names of the clients through which people work. Every other one is a tool.
     #[arg(long, value_delimiter = ',', default_value = "companion,page")]
     people: Vec<String>,
-    /// How long a fade takes in ms, until the settings say something else.
+    /// How long a fade takes in ms. Like the five others that can be set on the page, it holds until somebody does that:
+    /// `--pre`, `--post`, `--tail-ms`, `--keep-free-gb` and `--sound-ms`.
     #[arg(long, default_value_t = 2000)]
     fade_ms: u32,
+    /// The address of the page that is PRE.
+    #[arg(long, default_value_t)]
+    pre: String,
+    /// The address of the page that is POST.
+    #[arg(long, default_value_t)]
+    post: String,
+    /// How long after the cut to POST and after the end of the broadcast the recording goes on, in ms.
+    #[arg(long, default_value_t = 30_000)]
+    tail_ms: u32,
+    /// So many GB of the disk stay free of recordings.
+    #[arg(long, default_value_t = 5)]
+    keep_free_gb: u32,
     /// The computer that sends the program, for example `strih-snv`.
     #[arg(long)]
     strih: String,
@@ -143,19 +157,28 @@ fn main() -> anyhow::Result<()> {
     let rooms = waiting + LATER + HELD;
     let mut keeper = Keeper::new(both.card(), size, rooms, grid, args.latency_ms, need.clone())?;
     let strih = Strih::start(line, grid, move |arrived| keeper.keep(arrived))?;
-    let timing = Timing { picture_ms: args.latency_ms, sound_ms: args.sound_ms };
-    let device = device(args.dante_name, args.keep.join("dante.toml"), args.dante_rate, &args.hears);
+    let setup = Setup {
+        version: env!("CARGO_PKG_VERSION").into(),
+        box_name: args.box_name,
+        settings: Settings {
+            fade_ms: args.fade_ms,
+            pre: args.pre,
+            post: args.post,
+            tail_ms: args.tail_ms,
+            keep_free_gb: args.keep_free_gb,
+            sound_ms: args.sound_ms,
+        },
+        people: args.people,
+    };
+    let dante_file = args.keep.join("dante.toml");
+    let mut desk =
+        Desk::open(setup, Some(args.keep), clock.now()).context("the settings and their folder")?;
+    let timing = Timing { picture_ms: args.latency_ms, sound_ms: desk.settings().sound_ms };
+    let device = device(args.dante_name, dante_file, args.dante_rate, &args.hears);
     let dante = Dante::start(device, Place::Iface(args.dante), timing).context("the Dante device")?;
     let pages = Pages::new(args.latency_ms);
     let live = Live::new(strih, need, dante, pages.clone(), clock.now().wall_ms);
 
-    let setup = Setup {
-        version: env!("CARGO_PKG_VERSION").into(),
-        box_name: args.box_name,
-        fade_ms: args.fade_ms,
-        people: args.people,
-    };
-    let mut desk = Desk::open(setup, Some(args.keep), clock.now()).context("the folder of what is kept")?;
     desk.hear(News::GoesTo(args.restreamer.address().into()), clock.now());
     let (link, requests) = Link::new();
     let inside = runtime.enter();
@@ -169,7 +192,8 @@ fn main() -> anyhow::Result<()> {
     let sight_socket = wstack_state::bind(&args.sights).context("the socket for the picture")?;
     let sights = sight::sights();
     runtime.spawn(st_beside::serve(sight_socket, "picture", sights.clone()));
-    runtime.spawn(st_beside::pages::serve(page_socket, move |message| {
+    let (pages_want, page_wants) = watch::channel(wants(&desk));
+    runtime.spawn(st_beside::pages::serve(page_socket, page_wants, move |message| {
         pages.hear(message, |planes| {
             let picture = Picture::in_one(size, planes).map_err(|e| e.to_string())?;
             page_shelf.keep(&picture).map_err(|e| e.to_string())
@@ -181,6 +205,7 @@ fn main() -> anyhow::Result<()> {
     let (reel, (reel_wanted, reel_tell)) = way();
     let (room, room_told) = watch::channel(None);
     let (complete, finished) = watch::channel(None);
+    let (free, stays_free) = watch::channel(keeps_free(&desk));
     let late = u64::from(args.latency_ms) * u64::from(RATE) / 1000;
     let twice = |side: usize| 2 * side as u32;
     let out = Out {
@@ -188,6 +213,8 @@ fn main() -> anyhow::Result<()> {
         reel,
         room: room_told,
         finished,
+        free,
+        pages: pages_want,
         sounds,
         late,
         size: (twice(size.width()), twice(size.height())),
@@ -220,7 +247,7 @@ fn main() -> anyhow::Result<()> {
             Told::Room(now) => drop(room.send(now)),
             Told::Finished(path) => drop(complete.send(Some(path))),
         };
-        st_beside::reel::offer(reel_socket, &config, &reel_queue, reel_wanted, tell).await;
+        st_beside::reel::offer(reel_socket, &config, &reel_queue, reel_wanted, stays_free, tell).await;
     });
     let mut life = Life::begins();
     info!("the engine runs");

@@ -8,7 +8,7 @@ use std::time::Duration;
 use axum::Router;
 use common::{Client, fetch, get, post, pretend};
 use serde_json::{Value, json};
-use st_api::{AlertCode, OnAir, Signal, SourceId, Writing};
+use st_api::{AlertCode, OnAir, Settings, Signal, SourceId, State, Writing};
 use st_core::Setup;
 use st_server::{Ears, Engine, Eyes, Identity, Pulse};
 use tokio::net::TcpListener;
@@ -17,7 +17,12 @@ async fn simulator() -> SocketAddr {
     let setup = Setup {
         version: "1.2.3".into(),
         box_name: "stream-test".into(),
-        fade_ms: 200,
+        settings: Settings {
+            fade_ms: 200,
+            pre: "http://a/pre".into(),
+            post: "http://a/post".into(),
+            ..Settings::default()
+        },
         people: vec!["companion".into()],
     };
     let simulator = st_sim::start(setup, None).unwrap();
@@ -28,7 +33,7 @@ async fn simulator() -> SocketAddr {
         ndi: None,
         pulse: Pulse::pretended(simulator.computer),
     };
-    let beside = st_sim::control(simulator.pretend);
+    let beside = st_sim::control(simulator.pretend, simulator.pages);
     let router = st_server::router("1.2.3", Identity::named("stream-test"), engine, beside);
     listen(router).await
 }
@@ -195,12 +200,37 @@ async fn a_test_makes_things_happen() {
 }
 
 #[tokio::test]
+async fn a_setting_holds_at_once() {
+    let address = simulator().await;
+    let mut page = Client::connect(address).await;
+    page.hello("page").await;
+    assert_eq!(get(address, "/sim/pages").await["pre"], json!({"address": "http://a/pre", "reloads": 0}));
+    assert_eq!(page.run("settings", json!({"post": ""})).await["ok"], true);
+    let is_off =
+        |state: &State| state.sources.iter().any(|it| it.id == SourceId::Post && it.signal == Signal::Off);
+    page.until("no page, no picture", is_off).await;
+    let refused = page.run("reload", json!({"source": "post"})).await;
+    assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
+    let done = page.run("settings", json!({"pre": "http://a/", "tailMs": 7000})).await;
+    assert_eq!(done["ok"], true, "{done}");
+    let right = Settings { fade_ms: 200, pre: "http://a/".into(), tail_ms: 7000, ..Settings::default() };
+    assert_eq!(page.state().settings.as_ref(), Some(&right));
+    assert_eq!(page.run("reload", json!({"source": "pre"})).await["ok"], true);
+    let drawn = json!({"pre": {"address": "http://a/", "reloads": 1}, "post": {"address": "", "reloads": 0}});
+    assert_eq!(get(address, "/sim/pages").await, drawn);
+    let (status, answer) = post(address, "/settings", json!({"soundMs": 10})).await;
+    assert_eq!((status, &answer["error"]["code"]), (400, &json!("bad_request")), "{answer}");
+    let message = answer["error"]["message"].as_str().unwrap();
+    assert!(["soundMs", "10", "55", "9000"].iter().all(|word| message.contains(word)), "{message}");
+}
+
+#[tokio::test]
 async fn it_describes_itself() {
     let address = simulator().await;
     let api = get(address, "/api/v1/openapi.json").await;
     assert_eq!((&api["info"]["title"], &api["info"]["version"]), (&"streamer".into(), &"1.2.3".into()));
     assert!(api["info"]["description"].as_str().unwrap().contains("docs/API.md"));
-    for path in ["preview", "take", "program", "broadcast", "recording"] {
+    for path in ["preview", "take", "program", "broadcast", "recording", "settings", "reload"] {
         let post = &api["paths"][format!("/api/v1/{path}")]["post"];
         assert!(post["requestBody"].is_object(), "{path}: {post}");
         assert!(!post["summary"].as_str().unwrap().is_empty());

@@ -1,10 +1,7 @@
 use serde::{Deserialize, Serialize};
-use st_api::{Recording, Writing};
+use st_api::{Recording, Settings, Writing};
 
 use crate::Now;
-
-/// So long after POST came on the air, or after the broadcast ended, the recording ends.
-pub(crate) const TAIL_MS: u64 = 30_000;
 
 /// What is to be recorded. This is what a restart needs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +14,8 @@ pub struct WantedRecording {
     pub since_ms: Option<u64>,
     /// When it ends by itself, in ms since 1970.
     pub ends_at_ms: Option<u64>,
+    /// How long that was when it was set.
+    pub tail_ms: Option<u32>,
     /// How many times it has begun. What is told about an earlier one does not count.
     pub run: u64,
 }
@@ -43,7 +42,8 @@ enum Written {
 impl Tape {
     /// An end that was set before a restart is not further away than it was then, whatever the clock says now.
     pub fn new(wanted: WantedRecording, now: Now) -> Self {
-        let left = |end: u64| end.saturating_sub(now.wall_ms).min(TAIL_MS);
+        let most = wanted.tail_ms.unwrap_or(*Settings::TAIL_MS.end());
+        let left = |end: u64| end.saturating_sub(now.wall_ms).min(most.into());
         let ends_at_run_ms = wanted.ends_at_ms.filter(|_| wanted.on).map(|end| now.run_ms + left(end));
         Self { wanted, ends_at_run_ms, written: Written::NotYet, fits_hours: None, finished: None }
     }
@@ -51,7 +51,7 @@ impl Tape {
     /// `by` is none when streamer does it by its own rule. One that runs already goes on, without an end.
     pub fn begin(&mut self, by: Option<&str>, now: Now) {
         if self.wanted.on {
-            self.wanted.ends_at_ms = None;
+            (self.wanted.ends_at_ms, self.wanted.tail_ms) = (None, None);
             self.ends_at_run_ms = None;
         } else {
             self.become_new(by, Some(now.wall_ms));
@@ -66,16 +66,18 @@ impl Tape {
     fn become_new(&mut self, by: Option<&str>, since_ms: Option<u64>) {
         let on = since_ms.is_some();
         let run = self.wanted.run + u64::from(on);
-        self.wanted = WantedRecording { on, by: by.map(Into::into), since_ms, ends_at_ms: None, run };
+        self.wanted =
+            WantedRecording { on, by: by.map(Into::into), since_ms, ends_at_ms: None, tail_ms: None, run };
         self.ends_at_run_ms = None;
         self.written = Written::NotYet;
     }
 
     /// The earlier end counts.
-    pub fn end_later(&mut self, now: Now) {
+    pub fn end_later(&mut self, tail_ms: u32, now: Now) {
         if self.wanted.on && self.ends_at_run_ms.is_none() {
-            self.wanted.ends_at_ms = Some(now.wall_ms + TAIL_MS);
-            self.ends_at_run_ms = Some(now.run_ms + TAIL_MS);
+            self.wanted.ends_at_ms = Some(now.wall_ms + u64::from(tail_ms));
+            self.wanted.tail_ms = Some(tail_ms);
+            self.ends_at_run_ms = Some(now.run_ms + u64::from(tail_ms));
         }
     }
 

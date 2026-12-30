@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use st_api::{Computer, Inputs, Outputs, State};
+use st_api::{Computer, Inputs, Outputs, Settings, State};
 use st_ui::control::Mood::{self, Bad, Good, Off};
 use st_ui::state::{Fact, Health, Outage, Sent, arrives, computer, departs, old, programs};
 
@@ -101,6 +101,14 @@ fn what_does_not_come_is_seen_at_once() {
     assert_eq!(lines(&all)[1], (Bad, "Zvuk", SOUND.2, "neprichádza", "chýbalo 1,5 s zvuku"));
 }
 
+#[test]
+fn a_page_is_said_with_its_address() {
+    let settings = Settings { pre: "http://a/pre".into(), post: "https://b".into(), ..Settings::default() };
+    let all = arrives(&State { settings: Some(settings), ..state(json!({})) }, None, None);
+    let right = [(Good, "Stránka PRE", "a/pre", "ide", ""), (Good, "Stránka POST", "b", "ide", "")];
+    assert_eq!(lines(&all)[2..], right);
+}
+
 /// Whoever watches has not seen them either.
 #[test]
 fn a_picture_that_came_too_late_is_missing_too() {
@@ -179,6 +187,20 @@ fn what_nobody_knows_is_not_called_well() {
         assert_eq!(before.sees(None, 9000), after);
     }
     assert_eq!(Health::Unknown.sees(Some(true), 9000), Health::Ill(9000));
+}
+
+/// Somebody wanted none. The bar would never say again that all is well.
+#[test]
+fn a_page_that_nobody_wants_is_no_trouble() {
+    let settings =
+        json!({"fadeMs": 1, "pre": "", "post": "http://a/", "tailMs": 1, "keepFreeGb": 1, "soundMs": 55});
+    for signal in ["off", "lost", "ok"] {
+        let pre = arrives(&with_signal(0, signal, json!({"settings": settings})), None, None).remove(2);
+        assert_eq!((pre.mood, pre.says.as_str(), pre.about.as_str()), (Off, "bez adresy", ""), "{signal}");
+        assert!(!pre.is_news());
+    }
+    let post = arrives(&with_signal(2, "off", json!({"settings": settings})), None, None).remove(3);
+    assert_eq!((post.mood, post.says.as_str(), post.is_news()), (Bad, "neprichádza", true));
 }
 
 /// The bar has room for one, and what it says already does not have to be said again.
@@ -481,6 +503,15 @@ fn the_computer_says_when_it_is_too_much() {
     assert_eq!(disk(Some(&away)), "chýba");
     assert_eq!([disk(Some(&full)), disk(None)], ["menej než hodina"; 2]);
     assert_eq!(computer(Some(&hours(json!(0))), Some(&away), false, None)[3].mood, Bad);
+    // What has to stay free is not room for a recording.
+    let kept = |free: u64, keeps: u32| {
+        let there = outputs(json!({"recording": {"freeBytes": free}}));
+        let settings = Some(Settings { keep_free_gb: keeps, ..Settings::default() });
+        let state = State { settings, ..hours(json!(0)) };
+        lines(&computer(Some(&state), Some(&there), false, None))[3].3.to_owned()
+    };
+    assert_eq!(kept(5_000_000_000, 5), "plný");
+    assert_eq!([kept(5_000_000_001, 5), kept(5_000_000_000, 4)], ["menej než hodina"; 2]);
 }
 
 #[test]

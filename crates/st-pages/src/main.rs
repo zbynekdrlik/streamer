@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -20,14 +21,8 @@ use web_source::{Shot, Wall, Wanted};
 #[derive(Parser)]
 #[command(name = env!("CARGO_BIN_NAME"), version)]
 struct Args {
-    /// The unix socket of the engine that takes them.
+    /// The unix socket of the engine that takes them and says their addresses.
     socket: PathBuf,
-    /// The address of PRE.
-    #[arg(long)]
-    pre: Option<String>,
-    /// The address of POST.
-    #[arg(long)]
-    post: Option<String>,
     /// The folder for what the pages store.
     #[arg(long)]
     store: PathBuf,
@@ -75,17 +70,24 @@ fn draw(args: Args) -> anyhow::Result<Infallible> {
     let news = News::default();
     let runtime = runtime::Builder::new_current_thread().enable_all().build()?;
     let told = news.clone();
+    let wishes = Wishes::default();
+    let (wished, mut reloads) = (wishes.clone(), [0; 2]);
+    let wants = move |addresses: [String; 2], again: [bool; 2]| {
+        let mut pages = BTreeMap::new();
+        for (n, ((name, _), address)) in PAGES.iter().zip(addresses).enumerate() {
+            reloads[n] += u32::from(again[n]);
+            if !address.is_empty() {
+                pages.insert((*name).to_owned(), Wanted { address, zoom: 100, reloads: reloads[n] });
+            }
+        }
+        wished.set(pages);
+    };
     thread::Builder::new().name("engine".into()).spawn(move || {
         // It ends only with a fault of its own, and without it nobody sees the pages.
         let _end = OnDrop(|| exit(1));
-        runtime.block_on(run(&args.socket, &told))
+        runtime.block_on(run(&args.socket, &told, wants))
     })?;
 
-    let wanted = [("pre", args.pre), ("post", args.post)].into_iter().filter_map(|(name, address)| {
-        Some((name.to_owned(), Wanted { address: address?, zoom: 100, reloads: 0 }))
-    });
-    let wishes = Wishes::default();
-    wishes.set(wanted.collect());
     let setup = Setup {
         store: args.store,
         files: None,

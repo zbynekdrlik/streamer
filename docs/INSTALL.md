@@ -20,6 +20,8 @@ As the user of the desktop, without root:
 
 A new version is the same, from 1 to 4, and then `systemctl --user try-restart streamer.target`. It does nothing when streamer is off; `restart` would start it beside OBS. When streamer is on, the broadcast is interrupted for as long as the engine starts. Do 2 to 4 and the restart without a pause: parts of different versions need not understand each other. The way back to an older version is the same from step 2 on; a service that it does not have is ended and disabled first, else systemd tries to start it for ever: `systemctl --user disable --now streamer-ndi` before 0.9.0.
 
+**Between 0.12 and 0.13 options change their file.** From 0.13.0 on `--pre` and `--post` stand in `engine.env` and no longer in `pages.env`, and `--keep-free-gb` there in place of `out.env`. Nothing reads them in the old place: PRE and POST would be black, and 5 GB of the disk would stay free. They are moved together with step 2, and `pages.env` is not needed any more. On the way back they go to their old files again and `--tail-ms`, which is new, is taken out, because the engine of 0.12 ends at once with an option that it does not know, and `~/.local/state/streamer/settings.json` is copied to another place first: 0.12 takes one without a changed fade for damaged and writes over it.
+
 ## streamer or OBS
 
 Both want the port of the strih's program, the Dante device, the encoder and the port of NDI, so only one of them runs.
@@ -39,9 +41,15 @@ Nothing here knows OBS. That one is stopped before the other starts, and that ne
   - `--dante IFACE` and `--dante-name NAME`, the network card and the name of the Dante device;
   - `--hears LEFT RIGHT`, the two channels that it hears, each as `CHANNEL@DEVICE` and in quotes when there is a space in it: `--hears "STREAM master L@soundgrid-pp" "STREAM master R@soundgrid-pp"`. Another source that Dante Controller sets is kept and counts more, also when this option changes later; what is only taken away there comes back at the next start. Without this it hears nothing until Dante Controller says what.
 
+  - `--pre ADDRESS` and `--post ADDRESS`, the pages of Presenter. A `%` in an address is written as it is;
+  - `--keep-free-gb 20`, when something else than 5 GB of the disk with the recordings has to stay free.
+
+  With an address that is none, or a number out of its bounds, the engine does not start, and the log says why.
+
+  People can change `--pre`, `--post`, `--keep-free-gb`, `--sound-ms`, `--fade-ms` and `--tail-ms` on the page. What they have changed counts more than what stands here, also after a new version.
+
   `streamer-engine --help` has the rest.
-- **`~/.config/streamer/out.env`**, needed. `FOLDER=` is where the recordings go. It is not made, because its disk may be away: then the recording waits for it. `OPTIONS=--keep-free-gb 20` when something else than 5 GB has to stay free.
-- **`~/.config/streamer/pages.env`**, needed. `OPTIONS=--pre ADDRESS --post ADDRESS`, the pages of Presenter. A `%` in an address is written as it is.
+- **`~/.config/streamer/out.env`**, needed. `FOLDER=` is where the recordings go. It is not made, because its disk may be away: then the recording waits for it.
 - **`~/.config/streamer/server.env`**, when others open the page: `OPTIONS=--site NAME`, its public name. A browser on another computer plays the live picture and the sound only on `https://`. It takes:
   - `~/.config/streamer/cloudflare.token`, readable only by this user, the token with which the certificate is got and renewed. Its first line is read at each attempt, so a new one needs no restart;
   - the port 443. **On stream-snv and stream-pp it is Restreamer's, so `--site` is not set there:** `https://streamersnv.newlevel.media` and `https://streamerpp.newlevel.media` lead through Cloudflare to port 8785, from the hall too, and need nothing on the computer;

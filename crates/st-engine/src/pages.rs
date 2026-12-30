@@ -48,6 +48,9 @@ struct Looks<P> {
     /// It stays until the next one, whatever happens to `streamer-pages`.
     shown: Option<P>,
     works: bool,
+    /// It has an address. While it has none its pictures are only kept: `streamer-pages` tells one that stands still once,
+    /// so it would not come again with the address.
+    is_there: bool,
     /// The last picture could not be kept.
     is_refused: bool,
 }
@@ -60,7 +63,8 @@ impl<P> Clone for Pages<P> {
 
 impl<P> Default for Kept<P> {
     fn default() -> Self {
-        let looks = Looks { waiting: VecDeque::new(), shown: None, works: false, is_refused: false };
+        let (waiting, shown) = Default::default();
+        let looks = Looks { waiting, shown, works: false, is_there: true, is_refused: false };
         Self { looks: Mutex::new(looks), tape: Tape::default() }
     }
 }
@@ -93,6 +97,13 @@ impl<P: Clone> Pages<P> {
         }
     }
 
+    /// Whether PRE and POST have an address. One that has none is black.
+    pub fn are(&self, there: [bool; 2]) {
+        for (page, is_there) in [&self.0.pre, &self.0.post].into_iter().zip(there) {
+            page.looks().is_there = is_there;
+        }
+    }
+
     /// How a page looks in the picture of this slot. To be asked in the order of the slots.
     pub fn picture(&self, page: Page, slot: Slot) -> Option<P> {
         // The nearest one, so that the picture is at most half a slot from its sound.
@@ -103,7 +114,7 @@ impl<P: Clone> Pages<P> {
         while let Some((_, picture)) = looks.waiting.pop_front_if(is_due) {
             looks.shown = Some(picture);
         }
-        looks.shown.clone()
+        looks.shown.clone().filter(|_| looks.is_there)
     }
 
     pub fn sound(&self, page: Page, slot: Slot) -> [Frame; PICTURE] {
@@ -119,6 +130,7 @@ impl<P: Clone> Pages<P> {
     pub fn signal(&self, page: Page) -> Signal {
         let looks = self.of(page).looks();
         match (&looks.shown, looks.works) {
+            _ if !looks.is_there => Signal::Off,
             (None, _) => Signal::Off,
             (Some(_), true) => Signal::Ok,
             (Some(_), false) => Signal::Lost,
@@ -254,6 +266,29 @@ mod tests {
         says(&pages, None);
         assert_eq!(signals(), [Signal::Lost, Signal::Off]);
         assert_eq!(shown(&pages, Page::Pre, 1..2), [Some(7)]);
+    }
+
+    #[test]
+    fn a_page_without_an_address_is_black() {
+        let pages = Pages::new(893);
+        says(&pages, Some(Message::Lives { works: [true, true] }));
+        let draws = |n, picture| {
+            for page in [Page::Pre, Page::Post] {
+                draws(&pages, page, made(n) - 100 * MS, picture);
+            }
+        };
+        let both =
+            |n| [Page::Pre, Page::Post].map(|page| (shown(&pages, page, n..n + 1)[0], pages.signal(page)));
+        draws(0, 1);
+        assert_eq!(both(0), [(Some(1), Signal::Ok); 2]);
+        pages.are([false, true]);
+        assert_eq!(both(1), [(None, Signal::Off), (Some(1), Signal::Ok)]);
+        // One comes that was on its way.
+        draws(2, 2);
+        assert_eq!(both(2), [(None, Signal::Off), (Some(2), Signal::Ok)]);
+        // With its address again it stands still, so nothing new comes.
+        pages.are([true, true]);
+        assert_eq!(both(3), [(Some(2), Signal::Ok); 2]);
     }
 
     #[test]

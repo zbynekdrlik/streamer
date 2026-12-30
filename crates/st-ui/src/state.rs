@@ -184,7 +184,8 @@ pub fn arrives(state: &State, inputs: Option<&Inputs>, missing_ms: Option<u64>) 
         _ => String::new(),
     };
     let about = "z Dante, v programe spolu s obrazom";
-    let heard = Fact::new(mood, "Zvuk", says).about(about).more(more);
+    let is_told = has_alert(state, AlertCode::NoSound, Some(SourceId::Pro));
+    let heard = Fact::new(mood, "Zvuk", says).about(about).more(more).told(is_told);
 
     let page = |name, source, address: fn(&Settings) -> &String| {
         let address = state.settings.as_ref().map(|it| short(address(it)));
@@ -206,8 +207,6 @@ pub struct Sent {
     /// When each came, by a clock that never goes back, in ms.
     answers: Vec<(u64, Outputs)>,
     has_paused: bool,
-    /// When it began that pictures were left out, the last time and the time before that, by the clock of the server.
-    left_out: [Option<u64>; 2],
 }
 
 /// A key picture has the bits of many others, and one comes at least every two seconds. So a rate is over a few of them.
@@ -230,10 +229,6 @@ impl Sent {
             let is_same = it.since_ms == outputs.since_ms && !has_paused && !has_stood;
             is_same && now_ms.saturating_sub(*at) <= RATE_MS
         });
-        let (at, last) = (outputs.pictures.left_out_at_ms, self.left_out[0]);
-        if !at.zip(last).is_some_and(|(at, last)| at.saturating_sub(last) < STALL_MS) {
-            self.left_out = [at, last];
-        }
         self.answers.push((now_ms, outputs));
     }
 
@@ -251,8 +246,6 @@ impl Sent {
 
 /// After so long a picture that was left out is no news any more.
 const FORGIVEN_MS: u64 = 60_000;
-/// The engine makes up for one stall in steps, so what it leaves out in this time is one trouble.
-const STALL_MS: u64 = 1000;
 
 /// `now_ms` is by the clock of the server.
 pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact> {
@@ -318,15 +311,14 @@ pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact>
         None => Fact::new(Mood::Off, "Obrazy načas", UNKNOWN),
         Some(it) if it.left_out == 0 => Fact::new(Mood::Good, "Obrazy načas", "všetky"),
         Some(it) => {
-            let is_new = |at: Option<u64>| at.is_some_and(|at| now_ms.saturating_sub(at) < FORGIVEN_MS);
-            let mood = if is_new(it.left_out_at_ms) { Mood::Bad } else { Mood::Good };
-            // Once is over, and nobody has to do anything. Again and again is not.
-            let is_over = !is_new(sent.left_out[1]);
+            let is_new = it.left_out_at_ms.is_some_and(|at| now_ms.saturating_sub(at) < FORGIVEN_MS);
+            let mood = if is_new { Mood::Bad } else { Mood::Good };
             let last = it
                 .left_out_at_ms
                 .map(|last| format!("naposledy {}", words::on(&at(last))))
                 .unwrap_or_default();
-            Fact::new(mood, "Obrazy načas", words::missed(it.left_out)).more(last).told(is_over)
+            // Once is over, and nobody has to do anything. For again and again there is an alert.
+            Fact::new(mood, "Obrazy načas", words::missed(it.left_out)).more(last).told(true)
         }
     };
     vec![broadcast, recording, ndi, pictures.about("každú sekundu ich má byť 30")]

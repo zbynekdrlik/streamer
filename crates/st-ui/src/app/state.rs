@@ -5,8 +5,8 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::de::DeserializeOwned;
 use st_api::{Computer, Inputs, Outputs};
+use wstack_state::page::{Silent, ask};
 
-use super::asks::{Silent, get};
 use super::{Clock, Streamer, steady_ms};
 use crate::control::Mood;
 use crate::state::{self as rules, Fact, Health, Outage, Sent};
@@ -40,7 +40,9 @@ impl<T: DeserializeOwned + Send + Sync + 'static> Answer<T> {
         spawn_local(async move {
             loop {
                 if !document().hidden() {
-                    let it = get(path).await;
+                    // Unlike `get` it does not load the page anew when somebody has to sign in again, and somebody may cut a
+                    // service here.
+                    let it = ask(path).await;
                     match it {
                         Ok(_) => is_signed_out.set(false),
                         Err(Silent::SignedOut) => is_signed_out.set(true),

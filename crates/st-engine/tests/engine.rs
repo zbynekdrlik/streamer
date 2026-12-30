@@ -12,8 +12,8 @@ use openh264::formats::{YUVSlices, YUVSource};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use st_api::{
-    Ask, BroadcastSent, Inputs, OnAir, Outcome, Outputs, PicturesMade, RecordingWritten, Settings, Signal,
-    SourceId, State, StreamerApi, Writing,
+    AlertCode, Ask, BroadcastSent, Inputs, OnAir, Outcome, Outputs, PicturesMade, RecordingWritten, Settings,
+    Signal, SourceId, State, StreamerApi, Writing,
 };
 use st_beside::pages::Wants;
 use st_beside::reel::Room;
@@ -55,6 +55,8 @@ fn look(source: SourceId) -> (u8, f64) {
 struct Rig {
     /// These have no picture.
     dark: Vec<SourceId>,
+    /// The sound of the strih does not come.
+    is_silent: bool,
     pictures: Vec<(SourceId, u64)>,
     sound: Vec<(SourceId, u64)>,
     /// The last one that was given as the preview.
@@ -95,6 +97,10 @@ impl Sources for Shared {
     fn sound(&mut self, source: SourceId, slot: Slot) -> [Frame; PICTURE] {
         self.0.lock().unwrap().sound.push((source, slot.0));
         std::array::from_fn(|n| [(0.5 * (TAU * look(source).1 * n as f64 / PICTURE as f64).sin()) as f32; 2])
+    }
+
+    fn heard(&self) -> Signal {
+        if self.0.lock().unwrap().is_silent { Signal::Lost } else { Signal::Ok }
     }
 
     fn goes_after(&mut self, sound_ms: u32, slot: Slot) {
@@ -589,6 +595,23 @@ fn a_computer_that_is_too_slow_does_not_run_after_what_it_missed() {
     assert_eq!((&numbers[..], bench.left_out), (&[0, 1, 2, 3, 6, 7, 8, 10, 11, 12, 13][..], 3));
     let sound: Vec<_> = bench.rig.0.lock().unwrap().sound.iter().map(|it| it.1 - FIRST).collect();
     assert_eq!(sound, (0..14).collect::<Vec<_>>());
+}
+
+/// The Stream Deck and dcontroller read it in the state.
+#[test]
+fn silence_and_a_computer_that_is_too_slow_are_told() {
+    let mut bench = Bench::new();
+    let told = |bench: &mut Bench| bench.state().alerts.into_iter().map(|it| it.code).collect::<Vec<_>>();
+    let _pro = bench.ask("preview", json!({"source": "pro"}));
+    assert_eq!(told(bench.beats(2)), []);
+    bench.rig.0.lock().unwrap().is_silent = true;
+    assert_eq!(told(bench.beats(1)), [AlertCode::NoSound]);
+    bench.rig.0.lock().unwrap().is_silent = false;
+    assert_eq!(told(bench.beats(1)), []);
+    bench.beat(9);
+    assert_eq!((told(bench.beats(40)), bench.left_out), (vec![], 3), "one stall is over");
+    bench.beat(9);
+    assert_eq!(told(bench.beats(1)), [AlertCode::PicturesMissing]);
 }
 
 #[test]

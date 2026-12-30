@@ -4,6 +4,7 @@
 //! same calls always give the same state. The rules in words are in `docs/API.md`.
 
 mod broadcast;
+mod gaps;
 mod recording;
 mod refused;
 mod settings;

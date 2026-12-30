@@ -28,17 +28,29 @@ pub struct Pulse(Source);
 
 #[derive(Clone)]
 enum Source {
-    Here(Arc<Mutex<Here>>),
+    Here(Arc<Here>),
     Pretended(watch::Receiver<Computer>),
 }
 
-/// This computer.
+/// This computer. How it is and how its programs run are asked for apart: a graphics card that hangs holds nobody up who
+/// asks only for the programs.
 #[derive(Default)]
 struct Here {
-    last: Option<(Instant, Computer)>,
-    loads: Loads,
+    programs: Mutex<Programs>,
+    computer: Mutex<Busy>,
+}
+
+#[derive(Default)]
+struct Programs {
+    last: Option<(Instant, Vec<Program>)>,
     /// Nobody knows how the programs run, and that is in the log.
     is_told: bool,
+}
+
+#[derive(Default)]
+struct Busy {
+    last: Option<(Instant, [Load; 2])>,
+    loads: Loads,
 }
 
 /// How busy and how hot it is. A thread of its own asks, because the driver of the graphics card can hang, and then it
@@ -65,22 +77,53 @@ impl Pulse {
 
     pub(crate) async fn now(&self) -> Computer {
         match &self.0 {
-            Source::Here(here) => here.lock().await.now().await,
+            Source::Here(here) => here.now().await,
             Source::Pretended(computer) => computer.borrow().clone(),
+        }
+    }
+
+    /// Only how the programs run. None are known when systemd does not say it.
+    pub(crate) async fn programs(&self) -> Vec<Program> {
+        match &self.0 {
+            Source::Here(here) => here.programs.lock().await.now().await,
+            Source::Pretended(computer) => computer.borrow().programs.clone(),
         }
     }
 }
 
 impl Here {
-    async fn now(&mut self) -> Computer {
+    async fn now(&self) -> Computer {
+        let programs = async { self.programs.lock().await.now().await };
+        let loads = async { self.computer.lock().await.now().await };
+        let (programs, [processor, card]) = tokio::join!(programs, loads);
+        Computer { processor, card, programs }
+    }
+}
+
+impl Busy {
+    async fn now(&mut self) -> [Load; 2] {
+        if let Some((at, last)) = self.last
+            && at.elapsed() < FRESH
+        {
+            return last;
+        }
+        let is_stale = is_stale(self.last.map(|(at, _)| at.elapsed()));
+        let loads = self.loads.now(is_stale).await;
+        let now = [loads.processor, loads.card].map(load);
+        self.last = Some((Instant::now(), now));
+        now
+    }
+}
+
+impl Programs {
+    async fn now(&mut self) -> Vec<Program> {
         if let Some((at, last)) = &self.last
             && at.elapsed() < FRESH
         {
             return last.clone();
         }
-        let is_stale = is_stale(self.last.as_ref().map(|(at, _)| at.elapsed()));
-        let (said, loads) = tokio::join!(timeout(PATIENCE, ask()), self.loads.now(is_stale));
-        let programs = match said.unwrap_or_else(|_| Err(Error::other("it hangs"))) {
+        let said = timeout(PATIENCE, ask()).await;
+        let now = match said.unwrap_or_else(|_| Err(Error::other("it hangs"))) {
             Ok(said) => {
                 if std::mem::take(&mut self.is_told) {
                     info!("systemd says again how the programs run");
@@ -94,7 +137,6 @@ impl Here {
                 Vec::new()
             }
         };
-        let now = Computer { processor: load(loads.processor), card: load(loads.card), programs };
         self.last = Some((Instant::now(), now.clone()));
         now
     }
@@ -153,7 +195,7 @@ fn load(it: rig_computer::Load) -> Load {
     Load { percent: it.percent, celsius: it.celsius }
 }
 
-fn unit(program: ProgramId) -> &'static str {
+pub(crate) fn unit(program: ProgramId) -> &'static str {
     match program {
         ProgramId::Engine => "streamer-engine.service",
         ProgramId::Out => "streamer-out.service",
@@ -261,15 +303,27 @@ mod tests {
                 since_ms: None,
                 restarts: 77,
             }],
-            ..Computer::default()
+            processor: Load { percent: Some(177), celsius: None },
+            card: Load::default(),
         };
-        let mut here = Here { last: Some((Instant::now(), known.clone())), is_told: true, ..Here::default() };
+        let here = Here {
+            programs: Mutex::new(Programs {
+                last: Some((Instant::now(), known.programs.clone())),
+                is_told: true,
+            }),
+            computer: Mutex::new(Busy {
+                last: Some((Instant::now(), [known.processor, known.card])),
+                ..Busy::default()
+            }),
+        };
         tokio::time::advance(Duration::from_millis(899)).await;
         assert_eq!(here.now().await, known);
         tokio::time::advance(Duration::from_millis(1)).await;
-        assert_ne!(here.now().await, known);
-        // Whatever systemd said, that is the newest now.
-        assert_eq!(here.last.as_ref().map(|(at, _)| *at), Some(Instant::now()));
+        let now = here.now().await;
+        assert_ne!((&now.programs, now.processor), (&known.programs, known.processor));
+        // Whatever systemd and the computer said, that is the newest now.
+        let last = here.programs.lock().await.last.as_ref().map(|(at, _)| *at);
+        assert_eq!((last, here.computer.lock().await.last.map(|(at, _)| at)), (Some(Instant::now()), last));
     }
 
     /// A computer in a folder: how long its cores were busy and how long idle, and a hot sensor of the processor.
@@ -311,7 +365,8 @@ mod tests {
         assert_eq!(load(first.card), Load { percent: Some(41), celsius: None });
         folder.cores(130, 170);
         assert_eq!(loads.now(false).await.processor.percent, Some(30));
-        let mut here = Here { loads: folder.loads(), ..Here::default() };
+        let busy = Mutex::new(Busy { loads: folder.loads(), ..Busy::default() });
+        let here = Here { computer: busy, ..Here::default() };
         assert_eq!(here.now().await.card.percent, Some(41));
         // After a pause only what happens between two looks counts, and here that is nothing.
         folder.cores(930, 170);
@@ -323,10 +378,9 @@ mod tests {
     #[tokio::test]
     async fn whoever_asks_for_the_first_time_or_after_a_pause_hears_how_busy_it_is() {
         // The real one, on which something happens all the time.
-        let mut here = Here::default();
+        let here = Here::default();
         assert!(here.now().await.processor.percent.is_some());
-        let (at, _) = here.last.as_mut().unwrap();
-        *at -= STALE + FRESH;
+        here.computer.lock().await.last.as_mut().unwrap().0 -= STALE + FRESH;
         let asked = Instant::now();
         assert!(here.now().await.processor.percent.is_some());
         assert!(asked.elapsed() >= BETWEEN);

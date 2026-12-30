@@ -28,6 +28,14 @@ impl Counts {
             .api_route("/computer", get_with(computer, |op| say(op, "How the computer and its programs are")))
             .with_state(self)
     }
+
+    pub(crate) async fn outputs(&self) -> Result<Outputs, Failed> {
+        let mut outputs: Outputs = self.link.ask(Ask::Outputs).await?;
+        if let Some(ndi) = &self.ndi {
+            outputs.ndi = ndi.now();
+        }
+        Ok(outputs)
+    }
 }
 
 async fn inputs(Shared(counts): Shared<Counts>) -> Result<Json<Inputs>, Failed> {
@@ -35,11 +43,7 @@ async fn inputs(Shared(counts): Shared<Counts>) -> Result<Json<Inputs>, Failed> 
 }
 
 async fn outputs(Shared(counts): Shared<Counts>) -> Result<Json<Outputs>, Failed> {
-    let mut outputs: Outputs = counts.link.ask(Ask::Outputs).await?;
-    if let Some(ndi) = counts.ndi {
-        outputs.ndi = ndi.now();
-    }
-    Ok(Json(outputs))
+    counts.outputs().await.map(Json)
 }
 
 async fn computer(Shared(counts): Shared<Counts>) -> Json<Computer> {

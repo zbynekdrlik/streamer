@@ -209,6 +209,10 @@ pub struct Alert {
 pub enum AlertCode {
     /// A source that is on the air or in the preview has no picture.
     NoPicture,
+    /// The sound of the strih does not come, or too late, while PRO is on the air or in the preview.
+    NoSound,
+    /// The computer has no time for pictures, and it was so already within the minute before.
+    PicturesMissing,
     /// The broadcast is to run and restreamer does not take it.
     BroadcastDown,
     /// It is to be recorded and nothing is written.

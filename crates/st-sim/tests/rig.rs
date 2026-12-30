@@ -9,12 +9,13 @@ use std::time::Duration;
 use axum::Router;
 use common::{Client, fetch, fetch_whole, get, post, pretend};
 use serde_json::{Value, json};
-use st_api::{Ask, Changed, ErrorCode, OnAir, Settings, Signal, StreamerApi};
+use st_api::{Ask, Changed, Computer, ErrorCode, OnAir, Settings, Signal, StreamerApi};
 use st_beside::sound::sounds;
 use st_core::Setup;
 use st_server::{Ears, Engine, Eyes, Identity, Pulse};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
 use tokio::time::timeout;
 use wstack_state::{Link, Request};
 
@@ -36,17 +37,32 @@ async fn simulator(folder: Option<PathBuf>) -> SocketAddr {
     };
     let simulator = st_sim::start(setup, folder).unwrap();
     let beside = st_sim::control(simulator.pretend, simulator.pages);
-    let address = serve(Identity::named(COMPUTER), simulator.link, beside).await;
+    let address = serve_on(simulator.computer, Identity::named(COMPUTER), simulator.link, beside).await;
     let mut client = Client::connect(address).await;
     client.until("the pictures", |s| s.sources.iter().all(|x| x.signal == Signal::Ok)).await;
     address
 }
 
+/// On a computer of which nobody knows how it is.
 async fn serve(identity: Identity, link: Link<StreamerApi>, beside: Router) -> SocketAddr {
+    serve_on(watch::channel(Computer::default()).1, identity, link, beside).await
+}
+
+async fn serve_on(
+    computer: watch::Receiver<Computer>,
+    identity: Identity,
+    link: Link<StreamerApi>,
+    beside: Router,
+) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let engine =
-        Engine { link, ears: Ears::here(sounds()), eyes: Eyes::shut(), ndi: None, pulse: Pulse::here() };
+    let engine = Engine {
+        link,
+        ears: Ears::here(sounds()),
+        eyes: Eyes::shut(),
+        ndi: None,
+        pulse: Pulse::pretended(computer),
+    };
     let router = st_server::router("1.2.3", identity, engine, beside);
     tokio::spawn(st_server::serve(listener, router, std::future::pending()));
     address
@@ -114,6 +130,36 @@ async fn the_status_says_how_it_is() {
     assert_eq!(post(address, "/recording", json!({"on": true})).await.0, 200);
     let status = until(address, |status| status["health"] == "bad").await;
     assert_eq!(status["problems"].as_array().unwrap().len(), 2, "{status}");
+}
+
+/// The engine hears nothing of it.
+#[tokio::test]
+async fn the_status_says_what_is_wrong_beside_the_engine() {
+    let address = simulator(None).await;
+    let ndi = json!({"name": "x", "signal": "lost", "receivers": 0, "error": "no nstack"});
+    let with = |ndi: Value| json!({"ndi": ndi});
+    let told = |status: &Value| (status["health"].clone(), status["problems"].clone());
+    for (ndi, problem) in [(ndi, "NDI nejde: no nstack"), (Value::Null, "NDI neodpovedá")] {
+        assert_eq!(pretend(address, "/sim/outputs", with(ndi)).await, 204);
+        let status = until(address, |status| status["problems"][0] == problem).await;
+        assert_eq!(told(&status), (json!("warn"), json!([problem])));
+    }
+    let programs = json!([
+        {"id": "engine", "state": "runs", "restarts": 7},
+        {"id": "out", "state": "fails", "restarts": 3},
+        {"id": "ndi", "state": "off", "restarts": 0},
+        {"id": "pages", "state": "starts", "restarts": 1},
+        {"id": "view", "state": "off", "restarts": 0},
+    ]);
+    let computer = |programs: Value| json!({"processor": {}, "card": {}, "programs": programs});
+    assert_eq!(pretend(address, "/sim/computer", computer(programs)).await, 204);
+    let status = until(address, |status| status["problems"][0] != "NDI neodpovedá").await;
+    let all = [
+        "Program pre záznam (streamer-out.service) padá a spúšťa sa znova",
+        "Program pre NDI (streamer-ndi.service) nebeží",
+        "Program pre živý obraz na stránke (streamer-view.service) nebeží",
+    ];
+    assert_eq!(told(&status), (json!("warn"), json!(all)), "why NDI does not go is said once");
 }
 
 async fn until(address: SocketAddr, is_so: impl Fn(&Value) -> bool) -> Value {

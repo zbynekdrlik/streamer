@@ -44,6 +44,9 @@ pub trait Sources {
     /// The sound of a slot. Silence where there is none.
     fn sound(&mut self, source: SourceId, slot: Slot) -> [Frame; PICTURE];
 
+    /// How the sound of the strih comes.
+    fn heard(&self) -> Signal;
+
     /// From this slot on the sound of the strih goes out so long after it was heard.
     fn goes_after(&mut self, sound_ms: u32, slot: Slot);
 
@@ -271,6 +274,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         let afterwards = if gets_better { CATCHES_UP } else { 0 };
         self.missed = tick.missed;
         let began = *self.began.get_or_insert(now);
+        let left_out = self.pictures.left_out;
         // They are over, so neither the time nor a command from after them changes anything in them.
         for missed in (1..=tick.missed).rev() {
             let shown = self.watcher.next(self.desk.state());
@@ -294,6 +298,9 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         for _ in 0..REQUESTS {
             let Ok(request) = self.requests.try_recv() else { break };
             self.desk.serve(request, now, &counted);
+        }
+        if self.pictures.left_out > left_out {
+            self.desk.hear(News::LeftOut, now);
         }
         if let Some((run, is_connected)) = self.out.air.news() {
             self.desk.hear(News::Connected { run, is_connected }, now);
@@ -321,6 +328,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         for source in SourceId::ALL {
             self.desk.hear(News::Signal(source, self.sources.signal(source)), now);
         }
+        self.desk.hear(News::Sound(self.sources.heard()), now);
         self.sound(shown, tick.slot);
         self.passed += 1;
         Ok(tick.missed.saturating_sub(afterwards))

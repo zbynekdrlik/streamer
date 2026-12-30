@@ -7,6 +7,7 @@ use st_api::{
 };
 
 use crate::broadcast::{Air, WantedBroadcast};
+use crate::gaps::Gaps;
 use crate::recording::{Tape, WantedRecording};
 use crate::switch::{Switch, length};
 use crate::{Now, Refused, check};
@@ -55,6 +56,10 @@ impl Default for Wanted {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
     Signal(SourceId, Signal),
+    /// How the sound of the strih comes.
+    Sound(Signal),
+    /// There was no time for a picture, so it is missing in what goes out.
+    LeftOut,
     /// Whether restreamer takes the broadcast.
     Connected {
         run: u64,
@@ -94,6 +99,8 @@ pub struct Streamer {
     air: Air,
     tape: Tape,
     signals: BTreeMap<SourceId, Signal>,
+    sound: Signal,
+    gaps: Gaps,
     is_forgotten: bool,
     is_kept: bool,
     are_settings_lost: bool,
@@ -134,7 +141,8 @@ impl Streamer {
         let signals = SourceId::ALL.map(|source| (source, Signal::Off)).into();
         let mut state = show(&setup, &switch, &air, &tape, &signals);
         let is_forgotten = wanted.is_forgotten || !is_whole;
-        state.alerts = alerts(&state, Faults { is_forgotten, ..Faults::default() });
+        let faults = Faults { is_forgotten, is_silent: true, ..Faults::default() };
+        state.alerts = alerts(&state, faults);
         state.at_ms = now.wall_ms;
         Self {
             setup,
@@ -143,6 +151,8 @@ impl Streamer {
             air,
             tape,
             signals,
+            sound: Signal::Off,
+            gaps: Gaps::default(),
             is_forgotten,
             is_kept: true,
             are_settings_lost: false,
@@ -178,6 +188,8 @@ impl Streamer {
             News::Signal(source, signal) => {
                 self.signals.entry(source).and_modify(|known| *known = signal);
             }
+            News::Sound(signal) => self.sound = signal,
+            News::LeftOut => self.gaps.sees(now.run_ms),
             News::Connected { run, is_connected } => self.air.set_connected(run, is_connected),
             News::Recorded { run, file } => self.tape.set_file(run, file),
             News::GoesTo(address) => self.air.to = Some(address),
@@ -412,6 +424,8 @@ impl Streamer {
     fn commit(&mut self) -> bool {
         let mut new = show(&self.setup, &self.switch, &self.air, &self.tape, &self.signals);
         let faults = Faults {
+            is_silent: self.sound != Signal::Ok,
+            is_slow: self.gaps.are_many(self.now.run_ms),
             is_down: self.air.is_down(),
             is_forgotten: self.is_forgotten,
             is_unkept: !self.is_kept,
@@ -457,6 +471,10 @@ fn show(
 /// What is wrong and is not seen in the state itself.
 #[derive(Clone, Copy, Debug, Default)]
 struct Faults {
+    /// The sound of the strih does not come, or too late.
+    is_silent: bool,
+    /// The computer had no time for pictures, again and again.
+    is_slow: bool,
     is_down: bool,
     is_forgotten: bool,
     is_unkept: bool,
@@ -478,6 +496,14 @@ fn alerts(state: &State, faults: Faults) -> Vec<Alert> {
             let text = format!("{} nemá obraz ({place})", source.name());
             alerts.push(Alert { code: AlertCode::NoPicture, source: Some(source), text });
         }
+        if source == SourceId::Pro && faults.is_silent {
+            let text = format!("{} nemá zvuk ({place})", source.name());
+            alerts.push(Alert { code: AlertCode::NoSound, source: Some(source), text });
+        }
+    }
+    if faults.is_slow {
+        let text = "Počítač nestíha, opakovane chýbajú obrazy".into();
+        alerts.push(Alert { code: AlertCode::PicturesMissing, source: None, text });
     }
     if faults.is_down {
         let text = "Vysielanie nejde von, streamer sa pripája znova".into();

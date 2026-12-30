@@ -13,13 +13,15 @@ use st_sound::{Frame, PICTURE};
 use tracing::warn;
 
 use crate::dante::{Timing, cut};
+use crate::engine::CATCHES_UP;
 
 /// How long after its time a page goes out, in ms, picture and sound alike. The sound of a whole slot has to be there,
 /// and it comes up to 32 ms after its time (measured with CEF 158).
 const LATER_MS: u32 = 100;
 
-/// So many pictures of a page wait for their time. When more come, the first one does not wait any longer.
-const WAIT: usize = 5;
+/// So many pictures of a page wait for their time, or for an engine that catches up. When more come, the first one does
+/// not wait any longer.
+const WAIT: usize = 5 + CATCHES_UP as usize;
 
 /// Two seconds. What is so far from the present has a wrong time, or the clock was set.
 const FAR: u64 = 96_000;

@@ -162,6 +162,8 @@ impl<P> Kept<P> {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::Range;
+
     use super::*;
 
     const FIRST: Slot = Slot(53_956_800_000);
@@ -293,6 +295,27 @@ mod tests {
                 assert_eq!(is_kept, !is_far, "{more}");
             }
         }
+    }
+
+    /// The engine asks for each slot afterwards.
+    #[test]
+    fn a_moving_page_loses_no_picture_in_a_short_stall_of_the_engine() {
+        let pages = Pages::new(893);
+        let comes = |n: u64| draws(&pages, Page::Pre, made(n), n as u8);
+        // Each goes out three slots later.
+        let goes_out = |slots: Range<u64>| {
+            let pictures: Vec<_> = slots.clone().map(|n| Some(n as u8 - 3)).collect();
+            assert_eq!(shown(&pages, Page::Pre, slots), pictures);
+        };
+        for n in 0..20 {
+            comes(n);
+            if n >= 3 {
+                goes_out(n..n + 1);
+            }
+        }
+        // Six slots pass, and it is the turn of the seventh.
+        (20..27).for_each(comes);
+        goes_out(20..27);
     }
 
     #[test]

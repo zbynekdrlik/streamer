@@ -471,14 +471,35 @@ fn a_cut_ends_a_fade_and_another_one_begins_anew() {
     assert!(is_right && greys.len() == 11, "{greys:?}, not {expected:?}");
 }
 
+/// The sources still have the pictures of a short stall.
 #[test]
-fn slots_that_were_missed_have_sound_but_no_picture() {
+fn slots_that_were_missed_are_made_afterwards() {
     let mut bench = Bench::new();
     bench.beats(4);
     let _pro = bench.ask("program", json!({"source": "pro", "kind": "fade"}));
     bench.beat(0);
-    bench.beat(3);
-    bench.beats(14);
+    bench.beat(6);
+    bench.beats(11);
+    let seen = bench.seen();
+    assert_eq!(seen.iter().map(|(n, _)| *n).collect::<Vec<_>>(), (0..23).collect::<Vec<_>>());
+    // The fade goes on with the time.
+    let is_right = |(n, grey): &(u64, i32)| grey.abs_diff(60 + 8 * (n.clamp(&4, &19) - 4) as i32) <= 1;
+    assert!(seen.iter().all(is_right), "{seen:?}");
+    let made: Vec<_> = bench.rig.0.lock().unwrap().made.iter().map(|slot| slot - FIRST - LATE).collect();
+    assert_eq!(made, (0..23).collect::<Vec<_>>());
+    let is_key: Vec<_> = bench.pictures.iter().map(|picture| picture.is_key).collect();
+    assert_eq!(is_key.iter().filter(|is_key| **is_key).count(), 1);
+}
+
+/// One that is too slow for good would else be later and later.
+#[test]
+fn slots_that_were_missed_long_ago_have_sound_but_no_picture() {
+    let mut bench = Bench::new();
+    bench.beats(4);
+    let _pro = bench.ask("program", json!({"source": "pro", "kind": "fade"}));
+    bench.beat(0);
+    bench.beat(9);
+    bench.beats(8);
     let seen = bench.seen();
     let numbers: Vec<_> = seen.iter().map(|(n, _)| *n).collect();
     assert_eq!(numbers, (0..5).chain(8..23).collect::<Vec<_>>());
@@ -506,7 +527,9 @@ fn the_sound_has_no_leap_when_a_fade_ends_in_a_stall() {
     bench.beats(5);
     bench.beat(12);
     bench.beats(5);
-    assert_eq!(bench.seen()[9..11], [(21, 180), (22, 180)]);
+    let numbers: Vec<_> = bench.seen()[7..12].iter().map(|(n, _)| *n).collect();
+    assert_eq!(numbers, [7, 8, 15, 16, 17]);
+    assert_eq!(bench.seen()[14..17], [(20, 180), (21, 180), (22, 180)]);
     let pro = bench.heard(SourceId::Pro);
     assert!(pro.len() >= 25);
     for (n, pro) in pro.into_iter().enumerate() {

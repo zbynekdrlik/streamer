@@ -329,7 +329,8 @@ mod tests {
                 pages.hear(Some(message), |_| Ok::<_, String>(Arc::clone(&picture)));
             }
         }
-        assert_eq!(Arc::strong_count(&picture) - 1, Pages::<Arc<()>>::HOLDS);
+        // Of each page the one that is shown and 11 that wait. One takes 4 MB of memory that is never given back.
+        assert_eq!((Arc::strong_count(&picture) - 1, Pages::<Arc<()>>::HOLDS), (24, 24));
     }
 
     /// A page that is always wrong would fill the log.

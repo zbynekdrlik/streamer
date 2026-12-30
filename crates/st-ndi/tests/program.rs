@@ -98,4 +98,6 @@ fn an_nstack_that_hangs_ends_it_and_keeps_its_mark() {
     let log = read_to_string(path("log")).unwrap();
     assert!(ended.is_some_and(|it| !it.success()), "{ended:?}: {log}");
     assert!(path("kept/nstack").exists(), "{log}");
+    // Nobody listens to its words for systemd here. That is told, and not again each second.
+    assert_eq!(log.matches("systemd does not hear").count(), 1, "{log}");
 }

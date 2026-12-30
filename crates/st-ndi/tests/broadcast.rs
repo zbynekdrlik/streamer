@@ -7,9 +7,10 @@ use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::{LIMIT, Rig, grey, grid, level, slot_of, until};
+use common::{LIMIT, Rig, grey, grid, level, now, slot_of, until};
 use ndi_output::{
-    How, Network, Outputs, PictureForm, Sender, SentPicture, SentSound, SoundSender, Source, Told, Wanted,
+    How, Network, Outputs, PictureForm, Sender, SentPicture, SentSound, Slot, SoundSender, Source, Told,
+    Wanted,
 };
 use st_ndi::Broadcast;
 
@@ -153,4 +154,17 @@ fn a_slow_network_gets_no_old_pictures() {
     assert_eq!(next(Duration::from_millis(50)), None);
     engine.see(21);
     assert_eq!(next(LIMIT), Some((21, 12)));
+}
+
+/// After a network that was held up it asks for many old ones. The next one that comes must not be late for that.
+#[test]
+fn sound_that_can_not_come_any_more_is_not_waited_for() {
+    let rig = Rig::new();
+    let mut sound = broadcast(&rig).sound("").unwrap();
+    let began = Instant::now();
+    let old = now().0 - 60;
+    for slot in old..old + 20 {
+        assert_eq!(sound.of(Slot(slot)).unwrap(), vec![[0.0; 2]; 1600]);
+    }
+    assert!(began.elapsed() < Duration::from_secs(2), "{:?}", began.elapsed());
 }

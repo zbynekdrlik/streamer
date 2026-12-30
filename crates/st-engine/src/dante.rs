@@ -58,7 +58,7 @@ pub fn device(name: String, file: PathBuf, rate: u32, hears: &[Channel]) -> Conf
 pub struct Dante {
     taped: Taped,
     pub(crate) tape: Arc<Tape>,
-    back: Option<Back>,
+    pub(crate) back: Option<Back>,
     timing: Timing,
     /// The last one before this, and the slot from which on it is another one.
     before: Option<(Slot, Timing)>,
@@ -66,9 +66,9 @@ pub struct Dante {
 }
 
 /// The sound of the program for whoever mixes.
-struct Back {
+pub(crate) struct Back {
     channels: [String; 2],
-    tape: Arc<Tape>,
+    pub(crate) tape: Arc<Tape>,
 }
 
 /// When the sound goes out. In ms after it was heard, and for the picture after it was captured.
@@ -88,7 +88,7 @@ impl Timing {
     }
 
     /// The place at which the sound of this slot leaves again.
-    fn leaves(self, slot: Slot) -> u64 {
+    pub(crate) fn leaves(self, slot: Slot) -> u64 {
         slot.0 * PICTURE as u64 + u64::from(self.picture_ms + BACK_MS) * MS as u64
     }
 }

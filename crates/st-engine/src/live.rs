@@ -133,7 +133,8 @@ mod tests {
         let strih = Strih::start(line, Grid::new(NonZeroU32::new(30).unwrap()), keep).unwrap();
         let folder = tempfile::tempdir().unwrap();
         let config = Config::new("streamer-test", folder.path().join("dante.toml")).rx(["L", "R"]);
-        let dante = Dante::start(config, Place::Iface("no-such-net".into()), TIMING, vec![]).unwrap();
+        let sends = ["PGM L", "PGM R"].map(String::from).into();
+        let dante = Dante::start(config, Place::Iface("no-such-net".into()), TIMING, sends).unwrap();
         Live::new(strih, Need::default(), dante, Pages::new(TIMING.picture_ms), 5)
     }
 
@@ -187,6 +188,15 @@ mod tests {
             assert!(pro == part(n) && test == pro, "{n}");
             assert!(pre == [[0.0; 2]; PICTURE] && post == pre, "{n}");
         }
+    }
+
+    #[test]
+    fn what_goes_out_goes_back_to_whoever_mixes() {
+        let mut live = live();
+        live.went_out(FIRST, &part(3));
+        let sent = &live.dante.back.as_ref().unwrap().tape;
+        assert!(sent.read(TIMING.leaves(FIRST), PICTURE) == part(3));
+        assert_eq!(live.back().unwrap().channels, ["PGM L", "PGM R"]);
     }
 
     /// Also when the strih is not on the air: that is when somebody can still do something about it.

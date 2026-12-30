@@ -16,6 +16,10 @@ use crate::memory::{Memory, Remembered};
 /// So many changes may wait for a client that is slow. After that it gets the whole state anew.
 const CHANGES: usize = 256;
 
+/// How long after the end a start still goes on with what was on, in ms. A power cut or a repair in the middle of a
+/// service is shorter, and what was on the air at the last service must not come back by itself.
+const SAME_SERVICE_MS: u64 = 3_600_000;
+
 /// Whoever counts what comes and what goes out. It is asked only when somebody wants to know it.
 pub trait Counts {
     fn inputs(&self) -> Inputs;
@@ -58,20 +62,32 @@ impl TryFrom<SettingsArgs> for Usable {
 }
 
 impl Desk {
-    /// Goes on with what is kept in this folder, or begins anew when there is nothing. It fails when the settings of the
-    /// setup cannot be used.
+    /// Goes on with what is kept in this folder, or begins anew when there is nothing or streamer ended long ago. It
+    /// fails when the settings of the setup cannot be used.
     pub fn open(mut setup: Setup, folder: Option<PathBuf>, now: Now) -> io::Result<Self> {
         let usual = setup.settings.clone();
         check(&usual.clone().into()).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
         let (mut kept, mut wanted, mut settings) = (None, Remembered::Nothing, Remembered::Nothing);
         if let Some(folder) = folder {
-            let files =
-                (Memory::open(folder.join("wanted.json"))?, Memory::open(folder.join("settings.json"))?);
+            let files = (
+                Memory::open_alive(folder.join("wanted.json"))?,
+                Memory::open(folder.join("settings.json"))?,
+            );
             (wanted, settings) = (files.0.1, files.1.1);
             kept = Some(Kept { wanted: files.0.0, settings: files.1.0 });
         }
+        // Nobody knows how long ago it was when the clock was put back. Then a service goes on.
+        let is_same_service = |ended_ms: u64| now.wall_ms.saturating_sub(ended_ms) <= SAME_SERVICE_MS;
+        let ended_ms = kept.as_ref().and_then(|kept| kept.wanted.ended_ms());
         let wanted = match wanted {
-            Remembered::Kept(wanted) => wanted,
+            Remembered::Kept(wanted) if ended_ms.is_none_or(is_same_service) => wanted,
+            Remembered::Kept(old) => {
+                info!(program = ?old.program, broadcast = old.broadcast.on, "what was on is too long ago, it begins anew");
+                if let Some(Err(e)) = kept.as_ref().map(|kept| kept.wanted.forget()) {
+                    warn!("what was on stays on the disk until something new is written: {e}");
+                }
+                Wanted::default()
+            }
             Remembered::Nothing => Wanted::default(),
             Remembered::Lost => Wanted { is_forgotten: true, ..Wanted::default() },
         };

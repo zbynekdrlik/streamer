@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 use std::{fs, io};
 
 use serde::de::DeserializeOwned;
@@ -54,13 +54,17 @@ fn open(folder: Option<PathBuf>) -> io::Result<Desk> {
 }
 
 fn open_with(settings: Settings, folder: Option<PathBuf>) -> io::Result<Desk> {
+    open_at(settings, folder, at(0))
+}
+
+fn open_at(settings: Settings, folder: Option<PathBuf>, now: Now) -> io::Result<Desk> {
     let setup = Setup {
         version: "1.2.3".into(),
         box_name: "stream-test".into(),
         settings,
         people: vec!["companion".into()],
     };
-    Desk::open(setup, folder, at(0))
+    Desk::open(setup, folder, now)
 }
 
 fn folder() -> (TempDir, PathBuf) {
@@ -215,6 +219,38 @@ fn a_new_start_goes_on_with_what_was_wanted() {
     drop(desk);
     let desk = open(Some(path)).unwrap();
     assert_eq!((desk.state().program, has(desk.state(), AlertCode::Forgotten)), (SourceId::Post, false));
+}
+
+/// What was on the air at the last service, PRO too, does not come back days later by itself.
+#[tokio::test]
+async fn a_start_long_after_the_end_begins_anew() {
+    const HOUR: u64 = 3_600_000;
+    const ENDED: u64 = 1_798_646_400_000;
+    let (_folder, path) = folder();
+    let start = |wall_ms| open_at(usual(), Some(path.clone()), Now { wall_ms, run_ms: 0 }).unwrap();
+    let is_on = |desk: &Desk| {
+        let state = desk.state();
+        assert!(!has(state, AlertCode::Forgotten));
+        (state.program, state.preview, state.broadcast.on, state.recording.on)
+    };
+    let service = (SourceId::Pro, SourceId::Pre, true, true);
+    let mut desk = start(ENDED);
+    assert_eq!(save(&mut desk, 1000, 400).await, Changed::Done);
+    ask(&mut desk, program("pro"), DECK, at(10));
+    ask(&mut desk, broadcast(true), DECK, at(20));
+    desk.step(at(30));
+    assert_eq!(is_on(&desk), service);
+    drop(desk);
+    let kept = fs::File::open(path.join("wanted.json")).unwrap();
+    kept.set_modified(UNIX_EPOCH + Duration::from_millis(ENDED)).unwrap();
+
+    assert_eq!(is_on(&start(ENDED + HOUR)), service, "a repair in the middle of a service");
+    assert_eq!(is_on(&start(ENDED - HOUR)), service, "somebody has put the clock back");
+    let desk = start(ENDED + HOUR + 1);
+    assert_eq!(is_on(&desk), (SourceId::Pre, SourceId::Post, false, false));
+    assert_eq!(desk.settings().fade_ms, 400, "those hold for good");
+    let are_there = ["wanted.json", "wanted.old"].map(|name| path.join(name).exists());
+    assert_eq!(are_there, [false, true], "where it was, the next sign of life could make it young again");
 }
 
 #[tokio::test]

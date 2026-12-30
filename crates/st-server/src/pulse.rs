@@ -3,17 +3,23 @@
 use std::io::{Error, Result};
 use std::process::Stdio;
 use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 use st_api::{Computer, Load, Program, ProgramId, Runs};
 use tokio::process::Command;
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, oneshot, watch};
 use tokio::time::{Instant, timeout};
 use tracing::{info, warn};
 
 /// All who ask within this time get the same answer, however many they are.
 const FRESH: Duration = Duration::from_millis(900);
-/// systemd answers at once. After this it hangs.
+/// How busy the processor is counts from the look before. After this it would be that of a time long gone, so it is
+/// looked at twice.
+const STALE: Duration = Duration::from_secs(5);
+/// The time between these two.
+const BETWEEN: Duration = Duration::from_millis(200);
+/// systemd and the driver of the graphics card answer at once. After this they hang.
 const PATIENCE: Duration = Duration::from_secs(2);
 
 /// Looks how the computer is, when somebody asks. A copy is the same one.
@@ -30,7 +36,19 @@ enum Source {
 #[derive(Default)]
 struct Here {
     last: Option<(Instant, Computer)>,
+    loads: Loads,
     /// Nobody knows how the programs run, and that is in the log.
+    is_told: bool,
+}
+
+/// How busy and how hot it is. A thread of its own asks, because the driver of the graphics card can hang, and then it
+/// may hold neither the page nor the end of this program.
+#[derive(Default)]
+struct Loads {
+    /// It is with the thread while that asks. It is always the same one, so the card is opened once.
+    computer: Option<rig_computer::Computer>,
+    asked: Option<oneshot::Receiver<(rig_computer::Computer, rig_computer::Now)>>,
+    /// Nobody answers, and that is in the log.
     is_told: bool,
 }
 
@@ -60,8 +78,9 @@ impl Here {
         {
             return last.clone();
         }
-        let programs = match timeout(PATIENCE, ask()).await.unwrap_or_else(|_| Err(Error::other("it hangs")))
-        {
+        let is_stale = self.last.as_ref().is_none_or(|(at, _)| at.elapsed() > STALE);
+        let (said, loads) = tokio::join!(timeout(PATIENCE, ask()), self.loads.now(is_stale));
+        let programs = match said.unwrap_or_else(|_| Err(Error::other("it hangs"))) {
             Ok(said) => {
                 if std::mem::take(&mut self.is_told) {
                     info!("systemd says again how the programs run");
@@ -75,10 +94,47 @@ impl Here {
                 Vec::new()
             }
         };
-        let now = Computer { processor: Load::default(), card: Load::default(), programs };
+        let now = Computer { processor: load(loads.processor), card: load(loads.card), programs };
         self.last = Some((Instant::now(), now.clone()));
         now
     }
+}
+
+impl Loads {
+    async fn now(&mut self, is_stale: bool) -> rig_computer::Now {
+        let computer = &mut self.computer;
+        let asked = self.asked.get_or_insert_with(|| {
+            let mut computer = computer.take().unwrap_or_default();
+            let (tell, asked) = oneshot::channel();
+            thread::spawn(move || {
+                if is_stale {
+                    computer.now();
+                    thread::sleep(BETWEEN);
+                }
+                let now = computer.now();
+                // Nobody waits for it when the program ends.
+                let _ = tell.send((computer, now));
+            });
+            asked
+        });
+        let Ok(answer) = timeout(PATIENCE, &mut *asked).await else {
+            if !std::mem::replace(&mut self.is_told, true) {
+                warn!("nobody says how busy the computer is, the driver of the graphics card may hang");
+            }
+            return rig_computer::Now::default();
+        };
+        self.asked = None;
+        if std::mem::take(&mut self.is_told) {
+            info!("it is known again how busy the computer is");
+        }
+        let (computer, now) = answer.expect("the thread does not end without an answer");
+        self.computer = Some(computer);
+        now
+    }
+}
+
+fn load(it: rig_computer::Load) -> Load {
+    Load { percent: it.percent, celsius: it.celsius }
 }
 
 fn unit(program: ProgramId) -> &'static str {
@@ -191,12 +247,86 @@ mod tests {
             }],
             ..Computer::default()
         };
-        let mut here = Here { last: Some((Instant::now(), known.clone())), is_told: true };
+        let mut here = Here { last: Some((Instant::now(), known.clone())), is_told: true, ..Here::default() };
         tokio::time::advance(Duration::from_millis(899)).await;
         assert_eq!(here.now().await, known);
         tokio::time::advance(Duration::from_millis(1)).await;
         assert_ne!(here.now().await, known);
         // Whatever systemd said, that is the newest now.
         assert_eq!(here.last.as_ref().map(|(at, _)| *at), Some(Instant::now()));
+    }
+
+    /// A computer in a folder: how long its cores were busy and how long idle, and a hot sensor of the processor.
+    struct Pretended(tempfile::TempDir);
+
+    impl Pretended {
+        fn new() -> Self {
+            let folder = Self(tempfile::tempdir().unwrap());
+            for (file, text) in [("name", "k10temp"), ("temp1_label", "Tctl"), ("temp1_input", "61875")] {
+                folder.write(&format!("sys/class/hwmon/hwmon3/{file}"), text);
+            }
+            folder.write("sys/class/drm/card1/device/gpu_busy_percent", "41");
+            std::fs::create_dir(folder.0.path().join("proc")).unwrap();
+            folder
+        }
+
+        fn write(&self, file: &str, text: &str) {
+            let at = self.0.path().join(file);
+            std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+            std::fs::write(at, text).unwrap();
+        }
+
+        fn cores(&self, busy: u32, idle: u32) {
+            self.write("proc/stat", &format!("cpu  {busy} 0 0 {idle} 0 0 0 0"));
+        }
+
+        fn loads(&self) -> Loads {
+            Loads { computer: Some(rig_computer::Computer::at(self.0.path())), ..Loads::default() }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_processor_is_as_busy_as_since_the_look_before() {
+        let folder = Pretended::new();
+        let mut loads = folder.loads();
+        folder.cores(100, 100);
+        let first = loads.now(false).await;
+        assert_eq!(load(first.processor), Load { percent: None, celsius: Some(61) });
+        assert_eq!(load(first.card), Load { percent: Some(41), celsius: None });
+        folder.cores(130, 170);
+        assert_eq!(loads.now(false).await.processor.percent, Some(30));
+        // After a pause only what happens between two looks counts, and here that is nothing.
+        folder.cores(930, 170);
+        let asked = Instant::now();
+        assert_eq!(loads.now(true).await.processor.percent, None);
+        assert!(asked.elapsed() >= BETWEEN);
+    }
+
+    #[tokio::test]
+    async fn whoever_asks_for_the_first_time_or_after_a_pause_hears_how_busy_it_is() {
+        // The real one, on which something happens all the time.
+        let mut here = Here::default();
+        assert!(here.now().await.processor.percent.is_some());
+        let (at, _) = here.last.as_mut().unwrap();
+        *at -= STALE + FRESH;
+        let asked = Instant::now();
+        assert!(here.now().await.processor.percent.is_some());
+        assert!(asked.elapsed() >= BETWEEN);
+    }
+
+    #[tokio::test]
+    async fn a_driver_that_hangs_is_asked_once_and_heard_when_it_answers() {
+        let folder = Pretended::new();
+        let pipe = folder.0.path().join("proc/stat");
+        // Whoever reads it waits until somebody writes.
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let mut loads = folder.loads();
+        for _ in 0..2 {
+            assert_eq!(loads.now(false).await, rig_computer::Now::default());
+            assert!(loads.is_told && loads.computer.is_none());
+        }
+        std::fs::write(&pipe, "cpu  1 0 0 1 0 0 0 0").unwrap();
+        assert_eq!(loads.now(false).await.processor.celsius, Some(61));
+        assert!(!loads.is_told && loads.computer.is_some());
     }
 }

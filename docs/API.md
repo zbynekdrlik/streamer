@@ -112,7 +112,7 @@ The exact description is made from the code and served by streamer itself: a pag
 }
 ```
 
-- `card` is the graphics card. What nobody knows is left out. That is so for the load and the temperature of both on the stream computers for now, only the simulator has them.
+- `card` is the graphics card. What nobody knows is left out.
 - `programs`: `engine` makes the picture and the sound and sends the broadcast, `out` writes the recording, `ndi` sends the broadcast over NDI, `pages` draws PRE and POST, `view` makes the live picture for the page. One that `runs` does so since `sinceMs`, one that `starts` is not ready yet, and one that is `off` was stopped or is not installed. One that `fails` hung or ended by itself, and is started again. `restarts` counts how often that was since somebody started it. The list is empty when systemd does not say how they run.
 
 ## The live picture

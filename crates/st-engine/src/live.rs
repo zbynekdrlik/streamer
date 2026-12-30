@@ -160,6 +160,18 @@ mod tests {
         assert_eq!(sources.map(|it| live.picture(it, FIRST).is_some()), [true, false, true, false, false]);
         let signals = [Signal::Ok, Signal::Off, Signal::Ok, Signal::Off, Signal::Off];
         assert_eq!(sources.map(|it| live.signal(it)), signals);
+        // Somebody takes the address of PRE away.
+        live.has_pages([false, true]);
+        assert_eq!(live.signal(SourceId::Pre), Signal::Off);
+        assert_eq!(live.signal(SourceId::Post), Signal::Ok);
+    }
+
+    #[test]
+    fn the_sound_of_the_strih_waits_as_long_as_it_is_told() {
+        let mut live = live();
+        assert_eq!(live.inputs().sound.unwrap().delay_ms, 147);
+        live.goes_after(300, FIRST);
+        assert_eq!(live.inputs().sound.unwrap().delay_ms, 300);
     }
 
     #[test]

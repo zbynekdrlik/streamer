@@ -297,7 +297,8 @@ mod tests {
         let slot = Slot(53_956_800_000);
         let begin = TIMING.begin(slot);
         dante.tape.write(begin - 1600, &[[-0.25; 2]; 1600]);
-        dante.tape.write(begin, &[[0.25; 2]; 4800]);
+        dante.tape.write(begin, &[[0.25; 2]; 3200]);
+        dante.tape.write(begin + 3200, &[[0.5; 2]; 1600]);
         dante.goes_after(TIMING.sound_ms, slot);
         assert!(dante.before.is_none(), "it is so already");
         // Nearly a slot later, so the one before comes again.
@@ -311,7 +312,10 @@ mod tests {
             sound[..1584].windows(2).all(|two| (two[0][0] - two[1][0]).abs() < 0.01),
             "nobody hears a click"
         );
-        assert_eq!(next(1), cut(&dante.tape, begin + 1600 - 33 * 48));
+        // From then on nothing is left of the delay before.
+        for n in [1, 2] {
+            assert!(next(n) == cut(&dante.tape, begin + n * 1600 - 33 * 48), "{n}");
+        }
     }
 
     #[test]

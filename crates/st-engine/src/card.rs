@@ -11,13 +11,13 @@ use grid_source::Slot;
 use st_api::SourceId;
 use st_beside::sight::Sights;
 use st_card::{Both, Encoded, Encoder, Held, Offer, Shelf};
-use st_picture::{Picture, Plan, Seen, Share, Size};
+use st_picture::{Picture, Seen, Share, Size};
 use st_send::{Packet, Queue};
 use tracing::error;
 
 use crate::engine::{Maker, Pictures};
 use crate::shown::{Fade, Shown};
-use crate::sight;
+use crate::sight::Painter;
 
 /// So long the thread of the packets waits at once.
 const TURN: Duration = Duration::from_secs(1);
@@ -30,7 +30,7 @@ pub struct OnCard {
     /// The small picture for the page. The broadcast goes on without it.
     page: Option<Offer>,
     /// The picture for the network. The broadcast goes on without it, too.
-    sights: Option<Sights>,
+    network: Option<Painter<Held>>,
     black: Held,
     /// The number of the picture that was made last.
     last: Option<i64>,
@@ -50,7 +50,8 @@ impl OnCard {
         let black = Shelf::new(both.card(), size, 1)?.keep(&Picture::new(size, &y, &c, &c)?)?;
         let (encoder, encoded) = both.encoder(size, bits)?;
         let taking = Taking::start(encoded, queues)?;
-        Ok(Self { encoder, taking, page, sights, black, last: None })
+        let network = sights.map(Painter::start).transpose()?;
+        Ok(Self { encoder, taking, page, network, black, last: None })
     }
 
     fn show(&mut self, sources: Pictures<Held>, seen: &Seen) {
@@ -61,19 +62,6 @@ impl OnCard {
             // Its end waits for the card, and the broadcast does not.
             let page = self.page.take();
             thread::spawn(move || drop(page));
-        }
-    }
-
-    /// The processor draws this one: it is no larger than the sources.
-    fn show_plain(&mut self, slot: Slot, first: &Held, fade: Option<(&Held, Share)>) {
-        let Some(sights) = &self.sights else { return };
-        let shown = || {
-            let fade = fade.map(|(second, share)| second.picture().map(|second| (second, share)));
-            sight::show(sights, slot, &Plan { first: first.picture()?, fade: fade.transpose()? })
-        };
-        if let Err(e) = shown() {
-            error!("the network has no picture any more: {e}");
-            self.sights = None;
         }
     }
 }
@@ -101,7 +89,9 @@ impl Maker<Held> for OnCard {
         let made = self.encoder.make(number, out, is_key);
         made.with_context(|| format!("picture {number}"))?;
         // The broadcast comes first.
-        self.show_plain(slot, sources.of(first), fade.map(|fade| (sources.of(fade.to), share(&fade))));
+        if let Some(network) = &self.network {
+            network.show(slot, sources.of(first), fade.map(|fade| (sources.of(fade.to), share(&fade))));
+        }
         if is_in_time {
             let place = Pictures::<Held>::place;
             let fade = fade.map(|fade| (place(fade.to), share(&fade)));

@@ -16,6 +16,7 @@ use st_card::{Both, Held, Shelf};
 use st_engine::{Fade, Maker, OnCard, Pictures, Shown};
 use st_picture::{Picture, Size};
 use st_send::{Packet, Queue};
+use tokio::time::timeout;
 
 const NOTHING: Pictures<Option<Held>> = Pictures([const { None }; SourceId::ALL.len()]);
 
@@ -48,8 +49,10 @@ async fn what_is_shown_comes_out_of_the_queue() {
     ];
     let greys = shown.each_ref().map(|(_, grey)| *grey);
     for (n, (shown, _)) in shown.into_iter().enumerate() {
+        // Slots are as far apart, and the one for the network is drawn between them.
+        sleep(Duration::from_millis(33));
         maker.make(700 + n as i64, Slot(50 + n as u64), sources.clone(), shown, Post, n % 4 == 0).unwrap();
-        let seen = network.try_recv().unwrap();
+        let seen = timeout(Duration::from_secs(20), network.recv()).await.expect("it is left out").unwrap();
         assert_eq!((seen.slot, seen.width, seen.height), (50 + n as i64, 320, 180));
         assert!(seen.pixels[..320 * 180].iter().all(|bright| *bright == greys[n]), "{n}: not {}", greys[n]);
     }

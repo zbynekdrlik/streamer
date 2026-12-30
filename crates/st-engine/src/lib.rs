@@ -22,4 +22,5 @@ pub use live::Live;
 pub use marker::{Need, Twin};
 pub use pages::Pages;
 pub use shown::{Fade, Shown};
+pub use sight::{Kept, Painter};
 pub use strih::{Line, Strih};

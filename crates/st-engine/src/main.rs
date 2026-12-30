@@ -17,7 +17,9 @@ use st_card::card_share::ShareName;
 use st_card::{Both, Encoder, Held, Offer, Shelf};
 use st_core::{News, Setup};
 use st_desk::{Clock, Desk};
-use st_engine::{Dante, Engine, Keeper, Line, Live, Need, OnCard, Out, Pages, Strih, Timing, Way, hours};
+use st_engine::{
+    Dante, Engine, Keeper, Line, Live, Need, OnCard, Out, Pages, Painter, Strih, Timing, Way, hours,
+};
 use st_picture::{Picture, Size};
 use st_send::{Queue, Restreamer};
 use tokio::runtime::Runtime;
@@ -30,9 +32,9 @@ use wstack_state::Link;
 /// Slots of the grid in a second.
 const RATE: u32 = 30;
 
-/// In each shelf, besides those that wait for their turn: what the encoder and the small picture hold, what is shown, and what comes
-/// just now.
-const HELD: usize = Encoder::HOLDS + Offer::HOLDS + 4;
+/// In each shelf, besides those that wait for their turn: what the encoder, the small picture and the one for the network
+/// hold, what is shown, and what comes just now.
+const HELD: usize = Encoder::HOLDS + Offer::HOLDS + Painter::<Held>::HOLDS + 4;
 
 /// The name of the small picture, where `streamer-view` finds it.
 const PAGE: &str = "streamer/page";

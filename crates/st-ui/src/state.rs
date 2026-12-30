@@ -174,8 +174,11 @@ pub fn arrives(state: &State, inputs: Option<&Inputs>, missing_ms: Option<u64>) 
     let says = if says == "mešká" { "vypadáva" } else { says };
     let more = match sound {
         Some(it) if it.signal == Signal::Late => "prichádza neskoro".into(),
-        Some(it) if it.lost > 0 => format!("chýbalo {}", words::sound(it.lost)),
-        Some(it) if it.underruns > 0 => words::gaps(it.underruns),
+        Some(it) if it.lost > 0 || it.underruns > 0 => {
+            let lost = (it.lost > 0).then(|| format!("chýbalo {}", words::sound(it.lost)));
+            let gaps = (it.underruns > 0).then(|| words::gaps(it.underruns));
+            [lost, gaps].into_iter().flatten().collect::<Vec<_>>().join(", ")
+        }
         Some(it) if it.signal == Signal::Ok => "nič sa nestratilo".into(),
         _ => String::new(),
     };
@@ -195,6 +198,8 @@ pub struct Sent {
     /// When each came, by a clock that never goes back, in ms.
     answers: Vec<(u64, Outputs)>,
     has_paused: bool,
+    /// When pictures were left out the last time, and the time before that, by the clock of the server.
+    left_out: [Option<u64>; 2],
 }
 
 /// A key picture has the bits of many others, and one comes at least every two seconds. So a rate is over a few of them.
@@ -217,6 +222,10 @@ impl Sent {
             let is_same = it.since_ms == outputs.since_ms && !has_paused && !has_stood;
             is_same && now_ms.saturating_sub(*at) <= RATE_MS
         });
+        let left_out = outputs.pictures.left_out_at_ms;
+        if left_out != self.left_out[0] {
+            self.left_out = [left_out, self.left_out[0]];
+        }
         self.answers.push((now_ms, outputs));
     }
 
@@ -234,8 +243,6 @@ impl Sent {
 
 /// After so long a picture that was left out is no news any more.
 const FORGIVEN_MS: u64 = 60_000;
-/// Nobody has to do anything about one that was left out. When there is another one within this time, it goes on.
-const OVER_MS: u64 = 3000;
 
 /// `now_ms` is by the clock of the server.
 pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact> {
@@ -301,9 +308,10 @@ pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact>
         None => Fact::new(Mood::Off, "Obrazy načas", UNKNOWN),
         Some(it) if it.left_out == 0 => Fact::new(Mood::Good, "Obrazy načas", "všetky"),
         Some(it) => {
-            let ago = it.left_out_at_ms.map(|at| now_ms.saturating_sub(at));
-            let mood = if ago.is_some_and(|ago| ago < FORGIVEN_MS) { Mood::Bad } else { Mood::Good };
-            let is_over = ago.is_none_or(|ago| ago >= OVER_MS);
+            let is_new = |at: Option<u64>| at.is_some_and(|at| now_ms.saturating_sub(at) < FORGIVEN_MS);
+            let mood = if is_new(it.left_out_at_ms) { Mood::Bad } else { Mood::Good };
+            // Once is over, and nobody has to do anything. Again and again is not.
+            let is_over = !is_new(sent.left_out[1]);
             let last = it
                 .left_out_at_ms
                 .map(|last| format!("naposledy {}", words::on(&at(last))))

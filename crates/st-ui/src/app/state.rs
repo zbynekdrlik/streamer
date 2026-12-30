@@ -6,7 +6,7 @@ use leptos::task::spawn_local;
 use serde::de::DeserializeOwned;
 use st_api::{Computer, Inputs, Outputs};
 
-use super::asks::get;
+use super::asks::{Silent, get};
 use super::{Clock, Streamer, steady_ms};
 use crate::control::Mood;
 use crate::state::{self as rules, Fact, Health, Outage, Sent};
@@ -31,12 +31,18 @@ impl<T> Copy for Answer<T> {}
 
 impl<T: DeserializeOwned + Send + Sync + 'static> Answer<T> {
     /// `hears` is told of each.
-    fn follow(path: &'static str, hears: impl Fn(Option<&T>) + 'static) -> Self {
+    fn follow(
+        path: &'static str,
+        is_signed_out: RwSignal<bool>,
+        hears: impl Fn(Option<&T>) + 'static,
+    ) -> Self {
         let answer = Self(RwSignal::new(None));
         spawn_local(async move {
             loop {
                 if !document().hidden() {
                     let it = get(path).await;
+                    is_signed_out.set(matches!(it, Err(Silent::SignedOut)));
+                    let it = it.ok();
                     hears(it.as_ref());
                     // The clock on the wall goes on while the device sleeps.
                     answer.0.set(Some((js_sys::Date::now(), it)));
@@ -77,6 +83,8 @@ pub struct Facts {
     /// Since when the engine counts.
     since: Signal<String>,
     pub health: RwSignal<Health>,
+    /// Cloudflare lets nothing new through, until the person has signed in again.
+    pub is_signed_out: RwSignal<bool>,
 }
 
 impl Facts {
@@ -87,9 +95,10 @@ impl Facts {
         let hears = move |outputs: Option<&Outputs>| {
             sent.update(|sent| sent.hears(outputs.cloned(), steady_ms()));
         };
-        let inputs = Answer::<Inputs>::follow("/api/v1/inputs", |_| ());
-        let outputs = Answer::<Outputs>::follow("/api/v1/outputs", hears);
-        let of_computer = Answer::<Computer>::follow("/api/v1/computer", |_| ());
+        let is_signed_out = RwSignal::new(false);
+        let inputs = Answer::<Inputs>::follow("/api/v1/inputs", is_signed_out, |_| ());
+        let outputs = Answer::<Outputs>::follow("/api/v1/outputs", is_signed_out, hears);
+        let of_computer = Answer::<Computer>::follow("/api/v1/computer", is_signed_out, |_| ());
 
         let at = move |ms| words::moment(moment(ms), moment(clock.ms()));
         let may_be_old = move |facts, is_old| if is_old { rules::old(facts) } else { facts };
@@ -135,7 +144,7 @@ impl Facts {
                 health.set(new);
             }
         });
-        Self { arrives, departs, computer, programs, since, health }
+        Self { arrives, departs, computer, programs, since, health, is_signed_out }
     }
 }
 

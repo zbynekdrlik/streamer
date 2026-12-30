@@ -97,9 +97,12 @@ test('what has no alert is told on every page', async ({ page, press, streamer }
 
 test('an alert for something else does not hide it', async ({ page, streamer }) => {
   await streamer.pretends('disk/room', { hours: 5 });
-  await streamer.pretends('outputs', { ndi: null });
   const notice = page.getByRole('alert').getByRole('link');
   await expect(notice).toHaveText('Na záznam ostáva miesto už len na 5 h');
+  // Its line under Stav is bad too, and that is nothing new.
+  await page.waitForTimeout(6500);
+  await expect(notice).toHaveText('Na záznam ostáva miesto už len na 5 h');
+  await streamer.pretends('outputs', { ndi: null });
   await expect(notice).toHaveText('Na záznam ostáva miesto už len na 5 h+1', { timeout: 8000 });
   await expect(notice).toHaveAttribute('title', /\nNiečo nejde$/);
   await streamer.pretends('disk/room', { hours: 50 });
@@ -138,7 +141,7 @@ test('a login that has run out takes the keys from nobody', async ({ page, strea
   expect(await page.evaluate(() => window.fetch.toString())).toContain('redirect');
   await streamer.command('preview', { source: 'pro' });
   await expect(page.getByRole('button', { name: /^PRO/ })).toContainText('v náhľade');
-  await expect(page.getByRole('link', { name: 'Všetko ide' })).toBeHidden();
+  await expect(page.getByRole('alert').getByRole('link')).toHaveText('Prihlásenie vypršalo, po vysielaní obnov stránku');
   login.close();
 });
 

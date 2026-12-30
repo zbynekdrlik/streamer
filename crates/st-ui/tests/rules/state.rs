@@ -133,7 +133,7 @@ fn sound_that_comes_too_late_is_not_called_well() {
     };
     assert_eq!(more(json!({"signal": "off"})), "", "it has not come since the start");
     assert_eq!(more(json!({"underruns": 2})), "2 výpadky", "it was late and is there again");
-    assert_eq!(more(json!({"underruns": 2, "lost": 96})), "chýbalo 2 ms zvuku");
+    assert_eq!(more(json!({"underruns": 2, "lost": 96})), "chýbalo 2 ms zvuku, 2 výpadky");
 }
 
 #[test]
@@ -219,15 +219,22 @@ fn only_what_has_no_alert_is_news() {
     }
 }
 
-/// A single picture is over at once, and Stav has it for a minute all the same.
+/// Once it is over before anybody reads it, and Stav has it for a minute all the same.
 #[test]
 fn pictures_that_are_missing_again_and_again_are_news() {
-    let last = |ago: u64| {
-        let left_out = json!({"pictures": {"leftOut": 1, "leftOutAtMs": NOW - ago}});
-        let line = departs(&state(json!({})), &sent(left_out), NOW, &at).remove(3);
+    let mut sent = Sent::default();
+    let mut hears = |second: u64, last: u64| {
+        let left_out = json!({"pictures": {"leftOut": 1, "leftOutAtMs": NOW + 1000 * last}});
+        sent.hears(Some(outputs(left_out)), 1000 * second);
+        let line = departs(&state(json!({})), &sent, NOW + 1000 * second, &at).remove(3);
         (line.mood, line.is_news())
     };
-    assert_eq!([last(0), last(2999), last(3000)], [(Bad, true), (Bad, true), (Bad, false)]);
+    assert_eq!([hears(0, 0), hears(1, 0), hears(59, 0)], [(Bad, false); 3]);
+    assert_eq!(hears(60, 0), (Good, false));
+    assert_eq!(hears(100, 100), (Bad, false), "the one before is long over");
+    assert_eq!([hears(130, 130), hears(159, 130)], [(Bad, true); 2]);
+    assert_eq!(hears(160, 130), (Bad, false));
+    assert_eq!(hears(190, 130), (Good, false));
 }
 
 #[test]

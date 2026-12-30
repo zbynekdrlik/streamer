@@ -4611,7 +4611,7 @@ dependencies = [
 
 [[package]]
 name = "st-api"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "schemars",
  "serde",
@@ -4621,7 +4621,7 @@ dependencies = [
 
 [[package]]
 name = "st-beside"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "sd-notify",
  "st-send",
@@ -4633,7 +4633,7 @@ dependencies = [
 
 [[package]]
 name = "st-card"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "card-compute",
  "card-encode 2.11.0",
@@ -4647,7 +4647,7 @@ dependencies = [
 
 [[package]]
 name = "st-core"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -4657,7 +4657,7 @@ dependencies = [
 
 [[package]]
 name = "st-desk"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -4672,7 +4672,7 @@ dependencies = [
 
 [[package]]
 name = "st-engine"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "anyhow",
  "burn-geom",
@@ -4706,7 +4706,7 @@ dependencies = [
 
 [[package]]
 name = "st-ndi"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "anyhow",
  "av-ndi",
@@ -4722,7 +4722,7 @@ dependencies = [
 
 [[package]]
 name = "st-out"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -4743,7 +4743,7 @@ dependencies = [
 
 [[package]]
 name = "st-pages"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -4760,14 +4760,14 @@ dependencies = [
 
 [[package]]
 name = "st-picture"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "thiserror 2.0.27",
 ]
 
 [[package]]
 name = "st-send"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "rml_rtmp",
  "tokio",
@@ -4776,7 +4776,7 @@ dependencies = [
 
 [[package]]
 name = "st-server"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "aide",
  "anyhow",
@@ -4811,7 +4811,7 @@ dependencies = [
 
 [[package]]
 name = "st-sim"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -4836,7 +4836,7 @@ dependencies = [
 
 [[package]]
 name = "st-sound"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "oxideav-aac",
  "symphonia-codec-aac",
@@ -4846,7 +4846,7 @@ dependencies = [
 
 [[package]]
 name = "st-tray"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -4863,7 +4863,7 @@ dependencies = [
 
 [[package]]
 name = "st-ui"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "console_error_panic_hook",
  "futures-util",
@@ -4883,7 +4883,7 @@ dependencies = [
 
 [[package]]
 name = "st-view"
-version = "0.11.1"
+version = "0.11.2"
 dependencies = [
  "anyhow",
  "clap",

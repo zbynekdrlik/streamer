@@ -44,7 +44,7 @@ Nothing here knows OBS. That one is stopped before the other starts, and that ne
 - **`~/.config/streamer/pages.env`**, needed. `OPTIONS=--pre ADDRESS --post ADDRESS`, the pages of Presenter. A `%` in an address is written as it is.
 - **`~/.config/streamer/server.env`**, when others open the page: `OPTIONS=--site NAME`, its public name. A browser on another computer plays the live picture and the sound only on `https://`. It takes:
   - `~/.config/streamer/cloudflare.token`, readable only by this user, the token with which the certificate is got and renewed. Its first line is read at each attempt, so a new one needs no restart;
-  - the port 443, which nothing else on the computer has;
+  - the port 443. **On stream-snv and stream-pp it is Restreamer's, so `--site` is not set there:** `https://streamersnv.newlevel.media` and `https://streamerpp.newlevel.media` lead through Cloudflare to port 8785, from the hall too, and need nothing on the computer;
   - the name itself in the network of the house and at Cloudflare, behind its login.
 
   Without all this the page is only at `http://ADDRESS:8785`, and there always. What is missing is in `problems` of the status.

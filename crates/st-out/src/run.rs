@@ -127,7 +127,7 @@ mod tests {
     use super::*;
 
     fn room(left: u64) -> Room {
-        Room { left, free: left, file: None }
+        Room { left, free: Some(left), file: None }
     }
 
     #[tokio::test(start_paused = true)]

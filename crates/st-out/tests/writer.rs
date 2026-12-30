@@ -340,9 +340,9 @@ fn the_disk_is_not_filled() {
     let mut played = Played::new();
     let left = |bytes| disk.left.store(bytes, Ordering::Relaxed);
     left(7 * GB);
-    assert_eq!(writer.room()(), Answer::Room(Room { left: 2 * GB, free: 7 * GB, file: None }));
+    assert_eq!(writer.room()(), Answer::Room(Room { left: 2 * GB, free: Some(7 * GB), file: None }));
     left(5 * GB - 1);
-    assert_eq!(writer.room()(), Answer::Room(Room { left: 0, free: 5 * GB - 1, file: None }));
+    assert_eq!(writer.room()(), Answer::Room(Room { left: 0, free: Some(5 * GB - 1), file: None }));
     writer.hear(begin(&played, 1), now);
     // One word, though each picture is a key picture.
     assert_eq!(told(&mut writer, played.slots(1, 1), now), (1, None));

@@ -288,6 +288,9 @@ async fn it_says_what_goes_out() {
     assert_eq!(get(address, "/api/v1/outputs").await["ndi"], lost);
     assert_eq!(pretend(address, "/sim/outputs", json!({"ndi": null})).await, 204);
     assert_eq!(get(address, "/api/v1/outputs").await["ndi"], Value::Null);
+    // A disk can be larger than any.
+    assert_eq!(pretend(address, "/sim/disk/room", json!({"hours": u32::MAX})).await, 204);
+    assert_eq!(get(address, "/api/v1/outputs").await["recording"]["freeBytes"], u64::MAX);
     for body in [json!({"picture": {}}), json!({"pictures": {"lost": 1}}), json!({"ndi": {"name": "x"}})] {
         let status = pretend(address, "/sim/outputs", body.clone()).await;
         assert!((400..500).contains(&status), "{body}: {status}");

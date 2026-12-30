@@ -112,7 +112,10 @@ fn programs(said: &str) -> Vec<Program> {
         let lines = units.iter().find(|lines| field(lines, "Id") == Some(unit(id)))?;
         let state = match (field(lines, "ActiveState")?, field(lines, "SubState")?) {
             ("active" | "reloading", _) => Runs::Runs,
-            ("failed", _) | ("activating", "auto-restart" | "auto-restart-queued") => Runs::Fails,
+            // One that hung is ended by systemd, which can take a while.
+            ("deactivating", "stop-watchdog" | "final-watchdog")
+            | ("failed", _)
+            | ("activating", "auto-restart" | "auto-restart-queued") => Runs::Fails,
             ("activating", _) => Runs::Starts,
             _ => Runs::Off,
         };
@@ -162,12 +165,16 @@ mod tests {
             said("streamer-engine.service", "reloading", "reload", "@7", 0),
             said("streamer-out.service", "activating", "auto-restart-queued", "", 1),
             said("streamer-ndi.service", "deactivating", "stop-sigterm", "@7", 0),
+            said("streamer-pages.service", "deactivating", "stop-watchdog", "@7", 3),
+            said("streamer-view.service", "deactivating", "final-watchdog", "@7", 0),
             said("streamer-server.service", "active", "running", "@7", 0),
         ];
         let right = [
             program(ProgramId::Engine, Runs::Runs, Some(7000), 0),
             program(ProgramId::Out, Runs::Fails, None, 1),
             program(ProgramId::Ndi, Runs::Off, None, 0),
+            program(ProgramId::Pages, Runs::Fails, None, 3),
+            program(ProgramId::View, Runs::Fails, None, 0),
         ];
         assert_eq!(programs(&others.join("\n")), right);
         assert_eq!(programs(""), []);

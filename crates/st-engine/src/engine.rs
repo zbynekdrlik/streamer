@@ -163,7 +163,7 @@ impl<S: Sources, M: Maker<S::Picture>> Counts for Counted<'_, S, M> {
             },
             recording: RecordingWritten {
                 bytes: room.and_then(|room| room.file),
-                free_bytes: room.map(|room| room.free),
+                free_bytes: room.and_then(|room| room.free),
                 left_out: reel.queue.left_out(),
             },
             ndi: None,

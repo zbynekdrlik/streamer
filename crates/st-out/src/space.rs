@@ -72,12 +72,12 @@ impl<D: Disk> Space<D> {
         *self.written.lock().unwrap_or_else(PoisonError::into_inner) = name;
     }
 
-    /// How it stands with the disk. When it is away, nothing is free. This may wait for the disk.
+    /// How it stands with the disk. When it is away, nothing fits. This may wait for the disk.
     pub fn look(&self) -> reel::Room {
         let written = self.written.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        let free = self.disk.left().unwrap_or(0);
+        let free = self.disk.left().ok();
         let file = written.and_then(|name| self.disk.length(&name).ok());
-        reel::Room { left: free.saturating_sub(self.kept), free, file }
+        reel::Room { left: free.unwrap_or(0).saturating_sub(self.kept), free, file }
     }
 
     /// The whole path of a file with this name.

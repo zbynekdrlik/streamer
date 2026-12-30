@@ -88,9 +88,9 @@ impl Engine {
     }
 
     /// How much fits, which is said without a recording too.
-    async fn hears_room(&mut self) -> u64 {
+    async fn hears_room(&mut self) -> Room {
         let room = timeout(SOON, self.room.recv()).await.expect("it is not said").unwrap();
-        room.expect("nobody is there").left
+        room.expect("nobody is there")
     }
 
     /// The next file that is complete.
@@ -131,7 +131,7 @@ async fn a_recording_goes_on_after_a_crash_of_the_program() {
     let folder = folder();
     let mut engine = Engine::start(folder.path());
     let mut out = Out::start(folder.path(), folder.path());
-    assert!(engine.hears_room().await > 1_000_000);
+    assert!(engine.hears_room().await.left > 1_000_000);
     engine.wanted.send(Some(1)).unwrap();
     let first = engine.begins().await;
     let first = folder.path().join(first);
@@ -201,7 +201,7 @@ async fn a_folder_that_is_not_there_is_said_and_not_made() {
     let away = folder.path().join("disk");
     let _out = Out::start(folder.path(), &away);
     let mut engine = Engine::start(folder.path());
-    assert_eq!(engine.hears_room().await, 0, "nothing fits where there is no disk");
+    assert_eq!(engine.hears_room().await, Room::default(), "nothing fits where there is no disk");
     engine.wanted.send(Some(3)).unwrap();
     engine.goes_on(1).await;
     let said = async {

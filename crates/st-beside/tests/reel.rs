@@ -287,7 +287,7 @@ async fn whoever_takes_nothing_is_let_go() {
 async fn it_is_known_how_much_fits_while_somebody_is_there() {
     let rig = Rig::new();
     let mut out = rig.out().await;
-    let room = |left| Room { left, free: left + 1, file: Some(9) };
+    let room = |left| Room { left, free: Some(left + 1), file: Some(9) };
     for left in [5, 4] {
         say(&mut out, &Answer::Room(room(left))).await.unwrap();
     }

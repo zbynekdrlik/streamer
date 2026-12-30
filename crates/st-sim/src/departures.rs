@@ -91,7 +91,7 @@ impl Departures {
             broadcast: BroadcastSent { width: 3840, height: 2160, bytes: self.sent, left_out: 0 },
             recording: RecordingWritten {
                 bytes: self.file.as_ref().map(|(_, length)| *length),
-                free_bytes: Some(u64::from(hours) * HOUR + KEPT),
+                free_bytes: Some(u64::from(hours).saturating_mul(HOUR).saturating_add(KEPT)),
                 left_out: 0,
             },
             ndi: self.ndi.clone(),

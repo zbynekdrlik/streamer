@@ -696,7 +696,7 @@ fn what_goes_out_is_counted() {
     // The beat after nine missed ones is the only one that leaves pictures out.
     [2, 0, 9, 0].into_iter().for_each(|missed| bench.beat(missed));
     bench.rig.0.lock().unwrap().takes_us = Some(21_500);
-    bench.room.send(Some(Room { left: 1, free: 5, file: Some(3) })).unwrap();
+    bench.room.send(Some(Room { left: 1, free: Some(5), file: Some(3) })).unwrap();
     bench.beat(0);
     let sent = |bench: &Bench| {
         let pictures = bench.pictures.iter().map(|picture| picture.data.len());
@@ -783,7 +783,7 @@ fn a_recording_is_wanted_and_its_file_said() {
     assert_eq!(*bench.to_record.borrow_and_update(), None);
     let hour = 8_694_000_000;
     for (left, hours) in [(9 * hour, 9), (9 * hour - 1, 8)] {
-        bench.room.send(Some(Room { left, free: 2 * left, file: None })).unwrap();
+        bench.room.send(Some(Room { left, free: Some(2 * left), file: None })).unwrap();
         bench.beat(0);
         assert_eq!(bench.state().recording.fits_hours, Some(hours));
     }

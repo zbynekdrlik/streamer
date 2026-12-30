@@ -89,9 +89,10 @@ The exact description is made from the code and served by streamer itself: a pag
 ```
 
 - The numbers count since `sinceMs`, like those of the strih.
-- `pictures` are made 30 times a second, also while nothing is broadcast. `late` of them were made after their time, because something had held up the computer; nobody sees that. `leftOut` had no time at all: there the last picture stayed, and `leftOutAtMs` is when the last of them was. `takesMs` is how long a picture takes until it is encoded, the mean of the last second. The next one comes after 33 ms.
-- `broadcast.bytes` are those that restreamer has got, over all broadcasts. Two answers say how many bits a second go out. `leftOut` are the pictures for which the way to it was too slow.
-- `recording.bytes` is the size of the file that is written now, and missing without one. `freeBytes` is what is free on its disk, with what has to stay free; how many hours of a recording that is, says `fitsHours` of the state. Both are looked at every two seconds. `leftOut` are the pictures that are missing in the recordings, because the disk was too slow.
+- Without the part that makes the picture the answer is 503 (`unavailable`), as for what comes.
+- `pictures` are made 30 times a second, also while nothing is broadcast. `late` of them were made after their time, because something had held up the computer; nobody sees that. `leftOut` had no time at all: there the last picture stayed, and `leftOutAtMs` is when the last of them was. `takesMs` is how long a picture takes until it is encoded, the mean of the last second. The next one comes after 33 ms. It is missing until the first one is encoded.
+- `broadcast.bytes` are those that restreamer has got, over all broadcasts. Two answers say how many bits a second go out. `leftOut` are the pictures for which the way to it was too slow. Those of a time without any connection are not among them: that is said by `broadcast` of the state.
+- `recording.bytes` is the size of the file that is written now, and missing without one. `freeBytes` is what is free on its disk, with what has to stay free; how many hours of a recording that is, says `fitsHours` of the state. Both are looked at every two seconds. It is missing while the disk is away or the program that writes says nothing. `leftOut` are the pictures that are missing in the recordings, because the disk was too slow.
 - `ndi` is missing while the program that sends it says nothing. `signal` is `ok` or `lost`, and then `error` says why, in English.
 
 ## The computer
@@ -111,8 +112,8 @@ The exact description is made from the code and served by streamer itself: a pag
 }
 ```
 
-- `card` is the graphics card. What nobody knows is left out.
-- `programs`: `engine` makes the picture and the sound and sends the broadcast, `out` writes the recording, `ndi` sends the broadcast over NDI, `pages` draws PRE and POST, `view` makes the live picture for the page. One that `fails` ended by itself and is started again. `restarts` counts how often that was since somebody started it.
+- `card` is the graphics card. What nobody knows is left out. That is so for the load and the temperature of both on the stream computers for now, only the simulator has them.
+- `programs`: `engine` makes the picture and the sound and sends the broadcast, `out` writes the recording, `ndi` sends the broadcast over NDI, `pages` draws PRE and POST, `view` makes the live picture for the page. One that `runs` does so since `sinceMs`, one that `starts` is not ready yet, and one that is `off` was stopped or is not installed. One that `fails` hung or ended by itself, and is started again. `restarts` counts how often that was since somebody started it. The list is empty when systemd does not say how they run.
 
 ## The live picture
 

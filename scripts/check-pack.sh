@@ -53,6 +53,12 @@ done
 # Who makes a socket and who looks for it name the same one.
 alone=$(grep -ohE '%t/[a-z/-]+\.sock' "$units"/*.service | sort | uniq --unique)
 [ -z "$alone" ] || { echo "only one unit knows $alone" >&2; exit 1; }
+# systemd removes a folder with the program that it belongs to, so a socket has to be in one of those who use it.
+for socket in $(grep -ohE '%t/[a-z/-]+\.sock' "$units"/*.service | sort --unique); do
+    folder=$(basename "$(dirname "$socket")")
+    grep -lF -- "$socket" "$units"/*.service | xargs grep -qx "RuntimeDirectory=$folder" \
+        || { echo "$socket is in the folder of another program" >&2; exit 1; }
+done
 
 "$lib/streamer/bin/streamer-server" --listen 127.0.0.1:0 --link "$home/none" --sounds "$home/none" --machine "$home/none" \
     > "$home/log" &

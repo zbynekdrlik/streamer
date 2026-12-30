@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -193,7 +193,15 @@ fn ndi_is_as_its_own_program_says() {
             ndi(outputs) == right
         });
     }
-    // It ends, and what it said last is no news any more.
+    // It hangs, and what it said last is no news any more. When it goes on, it is heard again.
+    server.until("/api/v1/outputs", |_, outputs| ndi(outputs) == Value::Null);
+    let goes = Goes { name: "HERE (stream)".into(), receivers: 1, trouble: None };
+    let is_heard = |outputs: &Value| {
+        let _ = news.send(Arc::new(goes.clone()));
+        ndi(outputs)["receivers"] == 1
+    };
+    server.until("/api/v1/outputs", |_, outputs| is_heard(outputs));
+    // The same when it ends.
     serves.abort();
     drop(news);
     server.until("/api/v1/outputs", |_, outputs| ndi(outputs) == Value::Null);
@@ -203,22 +211,63 @@ fn ndi_is_as_its_own_program_says() {
 fn the_computer_is_there_without_an_engine() {
     let folder = tempfile::tempdir().unwrap();
     let mut command = Server::command(folder.path());
-    // A systemd that knows one program.
     let systemctl = folder.path().join("systemctl");
-    let said = "#!/bin/sh\n[ \"$1\" = --user ] || exit 1\n\
+    let systemd = |does: &str| {
+        // Nobody starts a file that is still written.
+        let new = folder.path().join("new");
+        std::fs::write(&new, format!("#!/bin/sh\n{does}\n")).unwrap();
+        std::fs::set_permissions(&new, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::rename(&new, &systemctl).unwrap();
+    };
+    // A systemd that knows one program.
+    let knows = "[ \"$1\" = --user ] || exit 1\n\
         printf 'NRestarts=2\\nId=streamer-out.service\\nActiveState=active\\nSubState=running\\n\
-        ActiveEnterTimestamp=@7\\n'\n";
-    std::fs::write(&systemctl, said).unwrap();
-    std::fs::set_permissions(&systemctl, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        ActiveEnterTimestamp=@7\\n'";
+    systemd(knows);
     let path = std::env::var("PATH").unwrap();
-    let server = Server::of(command.env("PATH", format!("{}:{path}", folder.path().display())));
+    let log = Arc::<Mutex<Vec<String>>>::default();
+    let to = Arc::clone(&log);
+    let server =
+        Server::spawn(command.env("PATH", format!("{}:{path}", folder.path().display())), move |lines| {
+            std::thread::spawn(move || {
+                lines.map_while(Result::ok).for_each(|line| to.lock().unwrap().push(line))
+            });
+        });
+    let is_told = |words: &str| log.lock().unwrap().iter().filter(|line| line.contains(words)).count();
+    let (missing, again) = ("systemd does not say", "systemd says again");
     let (status, computer) = server.fetch("GET", "/api/v1/computer", "");
     assert_eq!(status, 200, "{computer}");
-    let out = json!({"id": "out", "state": "runs", "sinceMs": 7000, "restarts": 2});
-    assert_eq!(computer["programs"], json!([out]));
+    let out = json!([{"id": "out", "state": "runs", "sinceMs": 7000, "restarts": 2}]);
+    assert_eq!(computer["programs"], out);
+
     // One that refuses is no fault of the computer: nobody knows how the programs run.
-    std::fs::write(&systemctl, "#!/bin/sh\nexit 1\n").unwrap();
-    server.until("/api/v1/computer", |status, computer| status == 200 && computer["programs"] == json!([]));
+    systemd("exit 1");
+    let nobody_knows = |status: u16, computer: &Value| status == 200 && computer["programs"] == json!([]);
+    server.until("/api/v1/computer", nobody_knows);
+    // The same with one that hangs, and it does not stay.
+    let number = folder.path().join("number");
+    systemd(&format!("echo $$ > {}; exec sleep 60", number.display()));
+    let began = Instant::now();
+    while !number.exists() {
+        server.until("/api/v1/computer", nobody_knows);
+        assert!(began.elapsed() < SOON, "it is not asked again");
+    }
+    let process = format!("/proc/{}", std::fs::read_to_string(&number).unwrap().trim());
+    while Path::new(&process).exists() {
+        assert!(began.elapsed() < SOON, "{process} is still there");
+        sleep(Duration::from_millis(20));
+    }
+    systemd(knows);
+    server.until("/api/v1/computer", |_, computer| computer["programs"] == out);
+    systemd("exit 1");
+    server.until("/api/v1/computer", nobody_knows);
+    // Each time it is said once.
+    let began = Instant::now();
+    while is_told(missing) < 2 {
+        assert!(began.elapsed() < SOON, "{:?}", log.lock().unwrap());
+        sleep(Duration::from_millis(20));
+    }
+    assert_eq!((is_told(missing), is_told(again)), (2, 1), "{:?}", log.lock().unwrap());
 }
 
 #[test]

@@ -113,7 +113,7 @@ The exact description is made from the code and served by streamer itself: a pag
 ```
 
 - `card` is the graphics card. What nobody knows is left out.
-- `programs`: `engine` makes the picture and the sound and sends the broadcast, `out` writes the recording, `ndi` sends the broadcast over NDI, `pages` draws PRE and POST, `view` makes the live picture for the page. One that `runs` does so since `sinceMs`, one that `starts` is not ready yet, and one that is `off` was stopped or is not installed. One that `fails` hung or ended by itself, and is started again; one that did so twice within the last minute also while it runs in between. `restarts` counts how often that was since somebody started it. The list is empty when systemd does not say how they run.
+- `programs`: `engine` makes the picture and the sound and sends the broadcast, `out` writes the recording, `ndi` sends the broadcast over NDI, `pages` draws PRE and POST, `view` makes the live picture for the page. One that `runs` does so since `sinceMs`, one that `starts` is not ready yet, and one that is `off` was stopped or is not installed. One that `fails` hung or ended by itself, and is started again; one that did so twice within a minute also while it runs in between, for a minute after the last time. `restarts` counts how often that was since somebody started it. The list is empty when systemd does not say how they run.
 
 ## The live picture
 

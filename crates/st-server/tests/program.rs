@@ -221,6 +221,8 @@ fn the_status_says_when_a_program_ends_again_and_again_and_when_ndi_is_gone() {
     said(3);
     std::fs::write(folder.path().join("machine.json"), r#"{"name": "x", "addresses": []}"#).unwrap();
     let _engine = engine(folder.path());
+    // It is stuck: whoever connects hears nothing.
+    let _ndi = UnixListener::bind(folder.path().join("ndi.sock")).unwrap();
     let began = Instant::now();
     let server = with_systemctl(folder.path(), "exec cat said");
     server.until("/api/v1/state", |_, state| {

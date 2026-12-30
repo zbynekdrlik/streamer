@@ -47,12 +47,18 @@ impl Ndi {
 async fn follow(socket: &Path, tell: &watch::Sender<Heard>) {
     while !tell.is_closed() {
         if let Ok(mut from) = UnixStream::connect(socket).await {
-            info!("streamer-ndi is there");
+            // One that is stuck takes a connection and says nothing, and then it is silent for as long as before.
+            let mut is_heard = false;
             while let Ok(Ok(Some(goes))) = timeout(SILENT, hear(&mut from)).await {
+                if !std::mem::replace(&mut is_heard, true) {
+                    info!("streamer-ndi is there");
+                }
                 tell.send_modify(|it| *it = Ok(output(goes)));
             }
-            warn!("streamer-ndi says nothing any more");
-            tell.send_modify(|it| *it = Err(Instant::now()));
+            if is_heard {
+                warn!("streamer-ndi says nothing any more");
+                tell.send_modify(|it| *it = Err(Instant::now()));
+            }
         }
         sleep(AGAIN).await;
     }

@@ -23,7 +23,7 @@ const BETWEEN: Duration = Duration::from_millis(200);
 const SYSTEMD: Duration = Duration::from_secs(1);
 /// The same for the driver of the graphics card, for which only the page asks.
 const PATIENCE: Duration = Duration::from_secs(2);
-/// One that ended by itself twice within this time ends again and again.
+/// One that ended by itself twice within this time ends again and again, for as long after the last time.
 const MINUTE: Duration = Duration::from_secs(60);
 
 /// Looks how the computer is, when somebody asks. A copy is the same one.
@@ -47,10 +47,17 @@ struct Here {
 #[derive(Default)]
 struct Programs {
     last: Option<(Instant, Vec<Program>)>,
-    /// Who ended by itself within the last minute, once for each time.
-    falls: Vec<(ProgramId, Instant)>,
+    ends: Vec<Ends>,
     /// Nobody knows how the programs run, and that is in the log.
     is_told: bool,
+}
+
+/// When a program ended by itself.
+struct Ends {
+    id: ProgramId,
+    last: Instant,
+    /// Until then it ends again and again.
+    until: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -159,18 +166,25 @@ impl Programs {
     /// One that ends again and again runs between two of its ends, and is not well for that.
     fn remember(&mut self, now: &mut [Program]) {
         let at = Instant::now();
-        self.falls.retain(|(_, fell)| at - *fell < MINUTE);
         // After a longer time nobody knows when it was.
         let last = self.last.as_ref().filter(|(before, _)| at - *before < MINUTE);
         let last = last.map(|(_, programs)| &programs[..]).unwrap_or_default();
         for program in now {
             let was = last.iter().find(|it| it.id == program.id).map_or(program.restarts, |it| it.restarts);
-            let new = program.restarts.saturating_sub(was).min(2);
-            self.falls.extend((0..new).map(|_| (program.id, at)));
-            let falls = self.falls.iter().filter(|(id, _)| *id == program.id).count();
-            if falls >= 2 && matches!(program.state, Runs::Runs | Runs::Starts) {
+            let known = self.ends.iter().position(|it| it.id == program.id).map(|n| self.ends.swap_remove(n));
+            let ends = match (program.restarts.saturating_sub(was), known) {
+                (0, None) => continue,
+                (0, Some(known)) => known,
+                (new, known) => {
+                    let is_again = new > 1 || known.is_some_and(|it| at - it.last < MINUTE);
+                    Ends { id: program.id, last: at, until: is_again.then(|| at + MINUTE) }
+                }
+            };
+            let is_failing = ends.until.is_some_and(|until| at < until);
+            if is_failing && matches!(program.state, Runs::Runs | Runs::Starts) {
                 (program.state, program.since_ms) = (Runs::Fails, None);
             }
+            self.ends.push(ends);
         }
     }
 }
@@ -379,12 +393,18 @@ mod tests {
         assert_eq!(look(59, Runs::Runs, 7).await, fails);
         assert_eq!(look(0, Runs::Starts, 7).await, fails);
         assert_eq!(look(0, Runs::Off, 7).await, (Runs::Off, Some(7)), "somebody stopped it");
-        assert_eq!(look(1, Runs::Runs, 7).await, runs, "the first one was a minute ago");
-        assert_eq!(look(58, Runs::Runs, 7).await, runs);
+        assert_eq!(look(59, Runs::Runs, 7).await, fails);
+        assert_eq!(look(1, Runs::Runs, 7).await, runs, "the last one was a minute ago");
         assert_eq!(look(60, Runs::Runs, 9).await, runs, "nobody knows when that was either");
         assert_eq!(look(1, Runs::Runs, 11).await, fails, "twice between two looks");
         assert_eq!(look(1, Runs::Runs, 0).await, fails, "it was started by hand");
         assert_eq!(look(59, Runs::Runs, 0).await, runs);
+        // It hangs after each start until its watchdog ends it.
+        assert_eq!(look(33, Runs::Runs, 1).await, runs);
+        for restarts in 2..5 {
+            assert_eq!(look(33, Runs::Runs, restarts).await, fails);
+            assert_eq!(look(0, Runs::Runs, restarts).await, fails);
+        }
     }
 
     /// A computer in a folder: how long its cores were busy and how long idle, and a hot sensor of the processor.

@@ -201,6 +201,8 @@ export const test = base.extend<{ givesPicture: boolean; streamer: Streamer; pre
   page: async ({ page, streamer }, use) => {
     const said: string[] = [];
     page.on('console', (message) => {
+      // Chromium says it when somebody goes to another page before the live picture has a connection. Nothing is wrong.
+      if (message.text().endsWith('WebSocket is closed before the connection is established.')) return;
       if (['error', 'warning'].includes(message.type())) said.push(`${message.type()}: ${message.text()}`);
     });
     page.on('pageerror', (error) => said.push(`broken: ${error.message}`));

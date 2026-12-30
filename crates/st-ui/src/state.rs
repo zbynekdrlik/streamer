@@ -202,7 +202,7 @@ pub struct Sent {
     /// When each came, by a clock that never goes back, in ms.
     answers: Vec<(u64, Outputs)>,
     has_paused: bool,
-    /// When pictures were left out the last time, and the time before that, by the clock of the server.
+    /// When it began that pictures were left out, the last time and the time before that, by the clock of the server.
     left_out: [Option<u64>; 2],
 }
 
@@ -226,9 +226,9 @@ impl Sent {
             let is_same = it.since_ms == outputs.since_ms && !has_paused && !has_stood;
             is_same && now_ms.saturating_sub(*at) <= RATE_MS
         });
-        let left_out = outputs.pictures.left_out_at_ms;
-        if left_out != self.left_out[0] {
-            self.left_out = [left_out, self.left_out[0]];
+        let (at, last) = (outputs.pictures.left_out_at_ms, self.left_out[0]);
+        if !at.zip(last).is_some_and(|(at, last)| at.saturating_sub(last) < STALL_MS) {
+            self.left_out = [at, last];
         }
         self.answers.push((now_ms, outputs));
     }
@@ -247,6 +247,8 @@ impl Sent {
 
 /// After so long a picture that was left out is no news any more.
 const FORGIVEN_MS: u64 = 60_000;
+/// The engine makes up for one stall in steps, so what it leaves out in this time is one trouble.
+const STALL_MS: u64 = 1000;
 
 /// `now_ms` is by the clock of the server.
 pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact> {

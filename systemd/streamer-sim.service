@@ -6,7 +6,7 @@
 Description=streamer's simulator: the real API and rules without pictures
 
 [Service]
-ExecStart=%h/.local/bin/streamer-sim --listen 0.0.0.0:8785 --people companion,page,restreamer-page --keep %h/.local/state/streamer-sim
+ExecStart=%h/.local/bin/streamer-sim --listen 0.0.0.0:8785 --people companion,page,restreamer-page,dcontroller-page --keep %h/.local/state/streamer-sim
 Restart=always
 RestartSec=2
 

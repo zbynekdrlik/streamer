@@ -216,7 +216,7 @@ What nobody has changed is as the computer says it, in the options of `streamer-
 
 ### PRO is for people
 
-What starts streamer names the clients through which people work: the Stream Deck and the operator's page. Every other client is a tool, also one that does not say its name. A program that passes on what a person pressed in it does so under a name of its own that is among them.
+What starts streamer names the clients through which people work: the Stream Deck and the operator's page. Every other client is a tool, also one that does not say its name. A program that passes on what a person pressed in it does so under a name of its own that is among them. So `dcontroller` is a tool, and `dcontroller-page` the person who has confirmed a correction of the sound (`soundMs`) on dcontroller's page.
 
 A tool works with `test`. It gets `people_only` for everything else that would touch people's work:
 

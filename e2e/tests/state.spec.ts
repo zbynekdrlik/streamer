@@ -141,7 +141,7 @@ test('a login that has run out takes the keys from nobody', async ({ page, strea
   expect(await page.evaluate(() => window.fetch.toString())).toContain('redirect');
   await streamer.command('preview', { source: 'pro' });
   await expect(page.getByRole('button', { name: /^PRO/ })).toContainText('v náhľade');
-  await expect(page.getByRole('alert').getByRole('link')).toHaveText('Prihlásenie vypršalo, po vysielaní obnov stránku');
+  await expect(page.getByRole('alert').getByRole('link')).toHaveText('Prihlásenie vypršalo, po vysielaní otvor stránku znova');
   login.close();
 });
 

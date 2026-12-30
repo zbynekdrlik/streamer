@@ -41,7 +41,12 @@ impl<T: DeserializeOwned + Send + Sync + 'static> Answer<T> {
             loop {
                 if !document().hidden() {
                     let it = get(path).await;
-                    is_signed_out.set(matches!(it, Err(Silent::SignedOut)));
+                    match it {
+                        Ok(_) => is_signed_out.set(false),
+                        Err(Silent::SignedOut) => is_signed_out.set(true),
+                        // Whether one has to sign in is as it was.
+                        Err(Silent::Nothing) => {}
+                    }
                     let it = it.ok();
                     hears(it.as_ref());
                     // The clock on the wall goes on while the device sleeps.

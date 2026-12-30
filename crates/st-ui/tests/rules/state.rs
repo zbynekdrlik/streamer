@@ -237,6 +237,18 @@ fn pictures_that_are_missing_again_and_again_are_news() {
     assert_eq!(hears(190, 130), (Good, false));
 }
 
+/// It goes on without an end where each picture is left out, and that is no single stall any more.
+#[test]
+fn one_stall_is_one_trouble() {
+    let mut sent = Sent::default();
+    let mut is_news = |at_ms: u64| {
+        sent.hears(Some(outputs(json!({"pictures": {"leftOut": 1, "leftOutAtMs": NOW + at_ms}}))), at_ms);
+        departs(&state(json!({})), &sent, NOW + at_ms, &at).remove(3).is_news()
+    };
+    assert_eq!([0, 333, 666, 999].map(&mut is_news), [false; 4]);
+    assert_eq!([1000, 1333].map(&mut is_news), [true; 2]);
+}
+
 #[test]
 fn an_outage_lasts_since_the_page_saw_it() {
     let at = |signal, at_ms| with_signal(1, signal, json!({"atMs": at_ms}));

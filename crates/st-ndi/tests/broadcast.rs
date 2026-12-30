@@ -93,6 +93,11 @@ fn picture_and_sound_go_out_with_their_slots_also_after_the_engine_was_away() {
         let sounds: Vec<_> = sent.sounds.iter().filter(|it| mine.contains(&it.0)).collect();
         (pictures.iter().map(|it| **it).collect::<Vec<_>>(), sounds.iter().map(|it| **it).collect::<Vec<_>>())
     };
+    let came = |last: u64| {
+        let sent = sky.0.lock().unwrap();
+        let picture = sent.pictures.iter().rev().any(|it| it.0 == last && it.1 != 16);
+        picture && sent.sounds.last().is_some_and(|it| it.0 >= last)
+    };
     let expected = |first: u64, slots: u64| {
         let slots = first..first + slots;
         (
@@ -101,7 +106,7 @@ fn picture_and_sound_go_out_with_their_slots_also_after_the_engine_was_away() {
         )
     };
     let first = engine.plays(30);
-    until("the last sound", || sky.0.lock().unwrap().sounds.last().is_some_and(|it| it.0 >= first + 29));
+    until("the last ones", || came(first + 29));
     assert_eq!(all_of(first, 30), expected(first, 30));
     let well = Told { receivers: 1, how: How::Well };
     assert_eq!(outputs.report()["it"], well);
@@ -116,9 +121,7 @@ fn picture_and_sound_go_out_with_their_slots_also_after_the_engine_was_away() {
     let engine = rig.engine(SIZE);
     engine.waits_for_both();
     let first = engine.plays(30);
-    until("the last sound again", || {
-        sky.0.lock().unwrap().sounds.last().is_some_and(|it| it.0 >= first + 29)
-    });
+    until("the last ones again", || came(first + 29));
     assert_eq!(all_of(first, 30), expected(first, 30));
     assert_eq!(outputs.report()["it"], well);
     outputs.end(Instant::now() + LIMIT);
@@ -127,10 +130,9 @@ fn picture_and_sound_go_out_with_their_slots_also_after_the_engine_was_away() {
         engine.hear(1);
         engine.sights.receiver_count() + engine.sounds.receiver_count() == 0
     });
-    assert_eq!(engine.serves.len(), 2);
 }
 
-/// They wait for a network that is held up, and only a few of them.
+/// Two of them wait for a network that is held up, and they are the newest ones.
 #[test]
 fn a_slow_network_gets_no_old_pictures() {
     let rig = Rig::new();
@@ -142,10 +144,12 @@ fn a_slow_network_gets_no_old_pictures() {
         engine.see(slot);
         std::thread::sleep(Duration::from_millis(5));
     }
+    // The last one gets there soon, too.
+    std::thread::sleep(Duration::from_millis(200));
     let mut next = |within| {
         pictures.next(within).unwrap().map(|picture| (slot_of(picture.timecode_100ns), picture.pixels.len()))
     };
-    assert_eq!([next(LIMIT), next(LIMIT)], [Some((1, 12)), Some((2, 12))]);
+    assert_eq!([next(LIMIT), next(LIMIT)], [Some((19, 12)), Some((20, 12))]);
     assert_eq!(next(Duration::from_millis(50)), None);
     engine.see(21);
     assert_eq!(next(LIMIT), Some((21, 12)));

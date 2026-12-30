@@ -42,7 +42,8 @@ pub fn level(slot: u64) -> f32 {
 pub struct Engine {
     pub sights: Sights,
     pub sounds: Sounds,
-    pub serves: JoinSet<()>,
+    /// Both sockets are served as long as this is there.
+    _serves: JoinSet<()>,
     size: (u32, u32),
 }
 
@@ -73,7 +74,7 @@ impl Rig {
         let (sights, sounds) = (sights(), sounds());
         begin(&mut serves, self.path("sights"), sights.clone());
         begin(&mut serves, self.path("sounds"), sounds.clone());
-        Engine { sights, sounds, serves, size }
+        Engine { sights, sounds, _serves: serves, size }
     }
 }
 

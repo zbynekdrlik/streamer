@@ -15,8 +15,8 @@ use tracing::{error, info, warn};
 use crate::space::Disk;
 use crate::writer::Writer;
 
-/// So often the engine hears how much can still be recorded.
-const ROOM: Duration = Duration::from_secs(10);
+/// So often the engine hears how it stands with the disk: people look at it while the file grows.
+const ROOM: Duration = Duration::from_secs(2);
 
 /// Writes what the engine at this socket records, until `ends`. When the engine is gone, its file ends and the next one
 /// begins with the next engine.
@@ -95,7 +95,7 @@ async fn tell(
     }
 }
 
-/// Asks again and again how much room is left. Nobody waits for the disk but this.
+/// Asks again and again how it stands with the disk. Nobody waits for it but this.
 async fn look(
     room: impl Fn() -> Answer + Send + Clone + 'static,
     note: &UnboundedSender<Answer>,
@@ -122,18 +122,24 @@ mod tests {
     use tokio::runtime::Builder;
     use tokio::time::{Instant, timeout};
 
+    use st_beside::reel::Room;
+
     use super::*;
+
+    fn room(left: u64) -> Room {
+        Room { left, free: left, file: None }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn the_room_is_said_again_and_again() {
         let left = Arc::new(AtomicU64::new(0));
-        let room = move || Answer::Room(left.fetch_add(1, Ordering::Relaxed));
+        let asks = move || Answer::Room(room(left.fetch_add(1, Ordering::Relaxed)));
         let (note, mut notes) = unbounded_channel();
         let began = Instant::now();
-        tokio::spawn(async move { look(room, &note).await });
+        tokio::spawn(async move { look(asks, &note).await });
         for n in 0..3 {
-            assert_eq!(notes.recv().await, Some(Answer::Room(n)));
-            assert_eq!(began.elapsed().as_secs(), 10 * n);
+            assert_eq!(notes.recv().await, Some(Answer::Room(room(n))));
+            assert_eq!(began.elapsed().as_secs(), 2 * n);
         }
     }
 
@@ -141,13 +147,13 @@ mod tests {
     fn a_disk_that_stands_does_not_hold_the_program() {
         let (goes_on, stands) = mpsc::channel::<()>();
         let stands = Arc::new(Mutex::new(stands));
-        let room = move || {
+        let asks = move || {
             let _ = stands.lock().unwrap().recv();
-            Answer::Room(1)
+            Answer::Room(room(1))
         };
         let (note, mut notes) = unbounded_channel();
         let runtime = Builder::new_current_thread().enable_all().build().unwrap();
-        let looks = runtime.block_on(async { timeout(Duration::from_millis(50), look(room, &note)).await });
+        let looks = runtime.block_on(async { timeout(Duration::from_millis(50), look(asks, &note)).await });
         assert!(looks.is_err() && notes.try_recv().is_err());
         drop(runtime);
         drop(goes_on);

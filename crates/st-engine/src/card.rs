@@ -1,9 +1,9 @@
 //! The broadcast made on the graphics card. CI has none that encodes, so `tests/card.rs` is run by hand.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, ensure};
 use card_encode::vulkan::EncodeError;
@@ -18,6 +18,7 @@ use tracing::error;
 use crate::engine::{Maker, Pictures};
 use crate::shown::{Fade, Shown};
 use crate::sight::Painter;
+use crate::takes::Takes;
 
 /// So long the thread of the packets waits at once.
 const TURN: Duration = Duration::from_secs(1);
@@ -86,6 +87,7 @@ impl Maker<Held> for OnCard {
             first: sources.of(first).clone(),
             fade: fade.map(|fade| (sources.of(fade.to).clone(), share(&fade))),
         };
+        self.taking.done.takes().begins(number, Instant::now());
         let made = self.encoder.make(number, out, is_key);
         made.with_context(|| format!("picture {number}"))?;
         // The broadcast comes first.
@@ -99,15 +101,33 @@ impl Maker<Held> for OnCard {
         }
         Ok(())
     }
+
+    fn takes(&self) -> Option<Duration> {
+        self.taking.done.takes().mean()
+    }
 }
 
-/// Until the encoder is gone. `newest` is the number of the last one.
-fn take(mut encoded: Encoded, queues: &[Arc<Queue>], newest: &AtomicI64) {
+/// What the thread of the packets says.
+struct Done {
+    /// The number of the last picture.
+    newest: AtomicI64,
+    takes: Mutex<Takes>,
+}
+
+impl Done {
+    fn takes(&self) -> MutexGuard<'_, Takes> {
+        self.takes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Until the encoder is gone.
+fn take(mut encoded: Encoded, queues: &[Arc<Queue>], done: &Done) {
     loop {
         match encoded.next(TURN) {
             Ok(Some(packet)) => {
                 let (slot, is_key, data) = (packet.grid_ns, packet.key, packet.data);
-                newest.store(slot, Ordering::Relaxed);
+                done.newest.store(slot, Ordering::Relaxed);
+                done.takes().is_done(slot, Instant::now());
                 let packet = Packet::Picture(st_send::Picture { slot, is_key, data });
                 queues.iter().for_each(|queue| queue.put(packet.clone()));
             }
@@ -122,16 +142,16 @@ fn take(mut encoded: Encoded, queues: &[Arc<Queue>], newest: &AtomicI64) {
 struct Taking {
     /// Always there until the end.
     thread: Option<JoinHandle<()>>,
-    newest: Arc<AtomicI64>,
+    done: Arc<Done>,
 }
 
 impl Taking {
     fn start(encoded: Encoded, queues: [Arc<Queue>; 2]) -> std::io::Result<Self> {
-        let newest = Arc::new(AtomicI64::new(i64::MIN));
-        let theirs = Arc::clone(&newest);
+        let done = Arc::new(Done { newest: AtomicI64::new(i64::MIN), takes: Mutex::default() });
+        let theirs = Arc::clone(&done);
         let thread = thread::Builder::new().name("packets".into());
         let thread = thread.spawn(move || take(encoded, &queues, &theirs))?;
-        Ok(Self { thread: Some(thread), newest })
+        Ok(Self { thread: Some(thread), done })
     }
 
     fn goes_on(&self) -> bool {
@@ -140,7 +160,7 @@ impl Taking {
 
     /// Whether the picture with this number is encoded.
     fn has(&self, number: i64) -> bool {
-        self.newest.load(Ordering::Relaxed) >= number
+        self.done.newest.load(Ordering::Relaxed) >= number
     }
 }
 

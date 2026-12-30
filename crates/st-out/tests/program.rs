@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Played, files, has_index, read};
-use st_beside::reel::{Told, offer};
+use st_beside::reel::{Room, Told, offer};
 use st_send::{Packet, Queue};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -50,7 +50,7 @@ struct Engine {
     wanted: watch::Sender<Option<u64>>,
     told: mpsc::UnboundedReceiver<(u64, Option<String>)>,
     /// How much can still be recorded.
-    room: mpsc::UnboundedReceiver<Option<u64>>,
+    room: mpsc::UnboundedReceiver<Option<Room>>,
     /// The files that are complete.
     finished: mpsc::UnboundedReceiver<String>,
     offers: JoinHandle<()>,
@@ -68,7 +68,7 @@ impl Engine {
         let offers = tokio::spawn(async move {
             let tell = |now| match now {
                 Told::File(run, file) => drop(tell.send((run, file))),
-                Told::Room(bytes) => drop(left.send(bytes)),
+                Told::Room(room) => drop(left.send(room)),
                 Told::Finished(path) => drop(complete.send(path)),
             };
             offer(socket, &config, &theirs, wants, tell).await;
@@ -89,7 +89,8 @@ impl Engine {
 
     /// How much fits, which is said without a recording too.
     async fn hears_room(&mut self) -> u64 {
-        timeout(SOON, self.room.recv()).await.expect("it is not said").unwrap().expect("nobody is there")
+        let room = timeout(SOON, self.room.recv()).await.expect("it is not said").unwrap();
+        room.expect("nobody is there").left
     }
 
     /// The next file that is complete.

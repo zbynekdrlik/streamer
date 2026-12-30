@@ -21,10 +21,21 @@ pub enum Message {
 pub enum Answer {
     /// The name of the file into which it writes the recording with this number, or none when it cannot write one.
     File { run: u64, name: Option<String> },
-    /// So many bytes can still be recorded. It says it again and again, also while nothing is recorded.
-    Room(u64),
+    /// It says it again and again, also while nothing is recorded.
+    Room(Room),
     /// The file at this path is complete.
     Finished(String),
+}
+
+/// How it stands with the disk of the recordings, in bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Room {
+    /// So much can still be recorded: none when the disk is away.
+    pub left: u64,
+    /// What is free on the disk, with what has to stay free.
+    pub free: u64,
+    /// How long the file is that is written now.
+    pub file: Option<u64>,
 }
 
 /// In bytes. A disk takes no longer name, and Linux no longer path.
@@ -80,7 +91,10 @@ impl Said for Answer {
         match self {
             Self::File { run, name: Some(name) } => bytes(WRITES, run.to_be_bytes(), name.as_bytes()),
             Self::File { run, name: None } => bytes(FAILS, run.to_be_bytes(), &[]),
-            Self::Room(left) => bytes(ROOM, left.to_be_bytes(), &[]),
+            Self::Room(Room { left, free, file }) => {
+                let rest = [Some(*free), *file].into_iter().flatten();
+                bytes(ROOM, left.to_be_bytes(), &rest.flat_map(u64::to_be_bytes).collect::<Vec<_>>())
+            }
             Self::Finished(path) => [&[FINISHED], path.as_bytes()].concat(),
         }
     }
@@ -98,7 +112,15 @@ impl Said for Answer {
                 Self::File { run: number, name: Some(String::from_utf8(name.to_vec()).ok()?) }
             }
             FAILS => Self::File { run: number, name: None },
-            ROOM => Self::Room(number),
+            ROOM => {
+                let (rest, []) = name.as_chunks::<8>() else { return None };
+                let (free, file) = match rest {
+                    [free] => (free, None),
+                    [free, file] => (free, Some(u64::from_be_bytes(*file))),
+                    _ => return None,
+                };
+                Self::Room(Room { left: number, free: u64::from_be_bytes(*free), file })
+            }
             _ => return None,
         })
     }
@@ -130,7 +152,8 @@ mod tests {
         for answer in [
             Answer::File { run: 3, name: Some("2026-12-31 17-00-05.mkv".into()) },
             Answer::File { run: 3, name: None },
-            Answer::Room(1 << 40),
+            Answer::Room(Room { left: 1 << 40, free: 1 << 41, file: None }),
+            Answer::Room(Room { left: 0, free: 5, file: Some(u64::MAX) }),
             Answer::Finished("/disk/2026-12-31 17-00-05 ž.mkv".into()),
         ] {
             assert_eq!(heard(&answer.to_bytes()), Some(answer));
@@ -147,6 +170,11 @@ mod tests {
         ] {
             assert_eq!(heard::<Message>(wrong), None, "{wrong:?}");
         }
+        for numbers in [0, 1, 4] {
+            let wrong = [&[ROOM][..], &vec![0; 8 * numbers]].concat();
+            assert_eq!(heard::<Answer>(&wrong), None, "a room of {numbers} numbers");
+        }
+        assert_eq!(heard::<Answer>(&[&[ROOM][..], &[0; 17]].concat()), None);
         let long = |length: usize| [&[WRITES, 0, 0, 0, 0, 0, 0, 0, 1][..], &vec![b'a'; length]].concat();
         assert!(heard::<Answer>(&long(255)).is_some(), "the longest name of a file");
         assert_eq!(heard::<Answer>(&long(256)), None);

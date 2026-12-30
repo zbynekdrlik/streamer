@@ -80,10 +80,10 @@ impl<D: Disk> Writer<D> {
         told
     }
 
-    /// How much can still be recorded, by a question that may wait for the disk.
+    /// How it stands with the disk, by a question that may wait for it.
     pub fn room(&self) -> impl Fn() -> Answer + Send + Clone + 'static {
         let space = Arc::clone(&self.space);
-        move || Answer::Room(space.left())
+        move || Answer::Room(space.look())
     }
 
     /// Does what the engine says, and gives what it has to know of the recording. It waits for the disk only when that has
@@ -130,7 +130,10 @@ impl<D: Disk> Writer<D> {
         };
         let file = match written {
             Ok(None) => return None,
-            Ok(name) => name,
+            Ok(name) => {
+                self.space.writes(name.clone());
+                name
+            }
             Err(e) => {
                 warn!("recording {run} is not written: {e}");
                 recording.pauses = Some(now + PAUSE);
@@ -146,6 +149,7 @@ impl<D: Disk> Writer<D> {
     fn finish(&mut self, file: File) {
         self.ending.retain(|ending| !ending.is_finished());
         self.ended += 1;
+        self.space.writes(None);
         let (space, finished, number) = (Arc::clone(&self.space), self.finished.clone(), self.ended);
         let tell = move |name: &str| match (space.path(name), finished) {
             (Ok(path), Some(finished)) => finished.tell(number, path),

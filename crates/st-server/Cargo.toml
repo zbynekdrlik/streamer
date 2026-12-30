@@ -29,7 +29,7 @@ serde_json.workspace = true
 serde_path_to_error.workspace = true
 st-api.workspace = true
 st-beside.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["process"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 wstack-https = { workspace = true, features = ["serve"] }
@@ -45,6 +45,7 @@ st-core.workspace = true
 # It is the engine in the tests, at the other end of the socket.
 st-sim = { path = "../st-sim" }
 tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite.workspace = true
 tower = { version = "0.5", features = ["util"] }
 

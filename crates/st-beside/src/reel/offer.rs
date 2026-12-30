@@ -10,7 +10,7 @@ use tokio::time::{sleep, timeout};
 use tracing::{info, warn};
 
 use super::judge::{News, judge};
-use super::{Answer, Message};
+use super::{Answer, Message, Room};
 use crate::wire::accept;
 use crate::{hear, say};
 
@@ -26,8 +26,8 @@ const PAUSE: Duration = Duration::from_secs(1);
 pub enum Told {
     /// The file into which the recording with this number is written, or none while it is not written.
     File(u64, Option<String>),
-    /// So many bytes can still be recorded. None while nobody is there who knows.
-    Room(Option<u64>),
+    /// None while nobody is there who knows.
+    Room(Option<Room>),
     /// The file at this path is complete.
     Finished(String),
 }
@@ -137,7 +137,7 @@ async fn listen(mut from: OwnedReadHalf, note: &mpsc::Sender<News>, tell: impl F
     while let Some(answer) = hear(&mut from).await? {
         match answer {
             Answer::File { run, name } => drop(note.send(News::Said(run, name)).await),
-            Answer::Room(left) => tell(Told::Room(Some(left))),
+            Answer::Room(room) => tell(Told::Room(Some(room))),
             Answer::Finished(path) => tell(Told::Finished(path)),
         }
     }

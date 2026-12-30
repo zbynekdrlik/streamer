@@ -12,6 +12,10 @@ use std::time::{Duration, Instant};
 use av_ndi::library::NdiLibrary;
 use av_ndi::ndi::{NdiReceiver, Received, RecvColor, RecvOptions};
 use common::{LIMIT, Rig, grey, level, slot_of};
+use st_beside::hear;
+use st_beside::ndi::Goes;
+use tokio::net::UnixStream;
+use tokio::time::timeout;
 
 /// Nothing real has this name.
 const NAME: &str = "streamer-test";
@@ -86,7 +90,7 @@ fn picture_and_sound_come_with_their_slots() {
     let rig = Rig::new();
     let mut command = Command::new(env!("CARGO_BIN_EXE_streamer-ndi"));
     command.arg("--sights").arg(rig.path("sights")).arg("--sounds").arg(rig.path("sounds"));
-    command.arg("--mark").arg(rig.path("mark")).args(["--name", NAME]);
+    command.arg("--news").arg(rig.path("news")).arg("--mark").arg(rig.path("mark")).args(["--name", NAME]);
     let mut program = Program(command.spawn().unwrap());
     let options =
         RecvOptions { color: RecvColor::UyvyBgra, library: NdiLibrary::Nstack, ..RecvOptions::default() };
@@ -95,6 +99,19 @@ fn picture_and_sound_come_with_their_slots() {
     })
     .unwrap();
 
+    // It says of itself what the others see.
+    let one_takes_it = async {
+        let mut news = UnixStream::connect(rig.path("news")).await.unwrap();
+        loop {
+            let goes: Goes = hear(&mut news).await.unwrap().expect("it hangs up");
+            if goes.receivers == 1 {
+                break goes;
+            }
+        }
+    };
+    let goes = rig.runtime.block_on(async { timeout(LIMIT, one_takes_it).await.expect("nobody takes it") });
+    assert_eq!(goes.name, receiver.source_name());
+    assert!(goes.trouble.is_some(), "the engine is not there");
     let mut came = Came::default();
     // The first ones after somebody came can be missing.
     let first = plays(&rig, &mut receiver, &mut came);

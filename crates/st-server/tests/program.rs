@@ -4,10 +4,12 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use st_beside::ndi::{Goes, news};
 use st_core::Setup;
 use tokio::runtime::Runtime;
 
@@ -43,6 +45,8 @@ impl Server {
             "engine.sock",
             "--sounds",
             "sounds.sock",
+            "--ndi",
+            "ndi.sock",
             "--machine",
             "machine.json",
         ]);
@@ -148,6 +152,7 @@ fn the_engine_comes_goes_and_comes_again() {
     assert_eq!(status, 200, "{answer}");
     assert_eq!(server.until("/api/v1/state", |_, state| state["program"] == "test")["version"], "1.2.3");
     assert!(server.fetch("GET", "/api/v1/inputs", "").1["sinceMs"].is_u64());
+    assert!(server.fetch("GET", "/api/v1/outputs", "").1["sinceMs"].is_u64());
     // What is on the air is on the disk a moment later.
     let began = Instant::now();
     while !std::fs::read_to_string(folder.path().join("state/wanted.json"))
@@ -162,6 +167,58 @@ fn the_engine_comes_goes_and_comes_again() {
 
     let _second = engine(folder.path());
     server.until("/api/v1/state", |status, state| status == 200 && state["program"] == "test");
+}
+
+/// The simulator behind it says that all is well, but here somebody else knows it.
+#[test]
+fn ndi_is_as_its_own_program_says() {
+    let folder = tempfile::tempdir().unwrap();
+    let runtime = engine(folder.path());
+    let server = Server::start(folder.path());
+    let ndi = |outputs: &Value| outputs["ndi"].clone();
+    let nothing = server.until("/api/v1/outputs", |status, _| status == 200);
+    assert_eq!(ndi(&nothing), Value::Null, "nobody has said anything");
+
+    let news = news();
+    let inside = runtime.enter();
+    let socket = wstack_state::bind(&folder.path().join("ndi.sock")).unwrap();
+    let serves = runtime.spawn(st_beside::serve(socket, "news", news.clone()));
+    drop(inside);
+    let well = json!({"name": "HERE (stream)", "signal": "ok", "receivers": 3});
+    let lost = json!({"name": "HERE (stream)", "signal": "lost", "receivers": 3, "error": "no nstack"});
+    for (trouble, right) in [(None, well), (Some("no nstack".to_owned()), lost)] {
+        let goes = Goes { name: "HERE (stream)".into(), receivers: 3, trouble };
+        server.until("/api/v1/outputs", |_, outputs| {
+            let _ = news.send(Arc::new(goes.clone()));
+            ndi(outputs) == right
+        });
+    }
+    // It ends, and what it said last is no news any more.
+    serves.abort();
+    drop(news);
+    server.until("/api/v1/outputs", |_, outputs| ndi(outputs) == Value::Null);
+}
+
+#[test]
+fn the_computer_is_there_without_an_engine() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut command = Server::command(folder.path());
+    // A systemd that knows one program.
+    let systemctl = folder.path().join("systemctl");
+    let said = "#!/bin/sh\n[ \"$1\" = --user ] || exit 1\n\
+        printf 'NRestarts=2\\nId=streamer-out.service\\nActiveState=active\\nSubState=running\\n\
+        ActiveEnterTimestamp=@7\\n'\n";
+    std::fs::write(&systemctl, said).unwrap();
+    std::fs::set_permissions(&systemctl, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    let server = Server::of(command.env("PATH", format!("{}:{path}", folder.path().display())));
+    let (status, computer) = server.fetch("GET", "/api/v1/computer", "");
+    assert_eq!(status, 200, "{computer}");
+    let out = json!({"id": "out", "state": "runs", "sinceMs": 7000, "restarts": 2});
+    assert_eq!(computer["programs"], json!([out]));
+    // One that refuses is no fault of the computer: nobody knows how the programs run.
+    std::fs::write(&systemctl, "#!/bin/sh\nexit 1\n").unwrap();
+    server.until("/api/v1/computer", |status, computer| status == 200 && computer["programs"] == json!([]));
 }
 
 #[test]

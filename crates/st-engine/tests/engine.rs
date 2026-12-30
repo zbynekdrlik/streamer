@@ -9,8 +9,13 @@ use openh264::OpenH264API;
 use openh264::decoder::Decoder;
 use openh264::encoder::{Encoder, EncoderConfig, RateControlMode};
 use openh264::formats::{YUVSlices, YUVSource};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use st_api::{Inputs, OnAir, Outcome, Signal, SourceId, State, StreamerApi, Writing};
+use st_api::{
+    Ask, BroadcastSent, Inputs, OnAir, Outcome, Outputs, PicturesMade, RecordingWritten, Signal, SourceId,
+    State, StreamerApi, Writing,
+};
+use st_beside::reel::Room;
 use st_beside::sound::{Sounds, sounds};
 use st_core::{Now, Setup};
 use st_desk::Desk;
@@ -24,7 +29,7 @@ use symphonia_core::codecs::audio::{AudioCodecParameters, AudioDecoder, AudioDec
 use symphonia_core::packet::Packet as Sent;
 use symphonia_core::units::{Duration, Timestamp};
 use tokio::sync::{mpsc, oneshot, watch};
-use wstack_state::Request;
+use wstack_state::{Link, Request};
 
 /// The slot of the first picture, some time in 2026.
 const FIRST: u64 = 53_956_800_000;
@@ -32,6 +37,8 @@ const FIRST: u64 = 53_956_800_000;
 const LATE: u64 = 26;
 const WIDTH: usize = 64;
 const HEIGHT: usize = 32;
+/// Bits a second, so 8.694 GB an hour.
+const BITS: u32 = 19_320_000;
 
 /// The brightness of a source's picture, and how many times its tone swings in the sound of a picture.
 fn look(source: SourceId) -> (u8, f64) {
@@ -53,6 +60,8 @@ struct Rig {
     preview: Option<u8>,
     /// The slots that a picture was made for.
     made: Vec<u64>,
+    /// How long one is said to take.
+    takes_us: Option<u64>,
 }
 
 impl Rig {
@@ -136,6 +145,10 @@ impl Maker<u8> for Small {
         self.queues.iter().for_each(|queue| queue.put(packet.clone()));
         Ok(())
     }
+
+    fn takes(&self) -> Option<std::time::Duration> {
+        self.rig.0.lock().unwrap().takes_us.map(std::time::Duration::from_micros)
+    }
 }
 
 struct Bench {
@@ -150,7 +163,7 @@ struct Bench {
     reel: Arc<Queue>,
     to_record: watch::Receiver<Option<u64>>,
     tell_file: watch::Sender<Option<(u64, Option<String>)>>,
-    room: watch::Sender<Option<u32>>,
+    room: watch::Sender<Option<Room>>,
     finished: watch::Sender<Option<String>>,
     sounds: Sounds,
     slot: u64,
@@ -185,8 +198,16 @@ impl Bench {
         let reel_way = Way { queue: Arc::clone(&reel), wanted: want, told };
         let (room, told) = watch::channel(None);
         let (finished, complete) = watch::channel(None);
-        let out =
-            Out { air, reel: reel_way, room: told, finished: complete, sounds: sounds.clone(), late: LATE };
+        let out = Out {
+            air,
+            reel: reel_way,
+            room: told,
+            finished: complete,
+            sounds: sounds.clone(),
+            late: LATE,
+            size: (2 * WIDTH as u32, 2 * HEIGHT as u32),
+            bits: BITS,
+        };
         let maker = Small { encoder, queues: out.queues(), rig: rig.clone() };
         let engine = Engine::new(desk, taken, rig.clone(), maker, 320_000, FIRST as i64, out).unwrap();
         queue.open();
@@ -247,6 +268,22 @@ impl Bench {
         self.requests.try_send(Request::Watch { reply }).unwrap();
         self.beat(0);
         watch.try_recv().unwrap().state
+    }
+
+    /// It is answered with the next slot.
+    fn question<T: DeserializeOwned + Send + 'static>(&mut self, ask: Ask) -> T {
+        let (link, mut taken) = Link::<StreamerApi>::new();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        runtime.block_on(async {
+            let asked = tokio::spawn(async move { link.ask(ask).await });
+            self.requests.try_send(taken.recv().await.unwrap()).unwrap();
+            self.beat(0);
+            asked.await.unwrap().unwrap()
+        })
+    }
+
+    fn outputs(&mut self) -> Outputs {
+        self.question(Ask::Outputs)
     }
 
     /// The number and the brightness of each picture until now.
@@ -643,16 +680,50 @@ fn a_source_without_a_picture_is_black_and_said() {
 #[test]
 fn it_says_what_came_from_the_strih() {
     let mut bench = Bench::new();
-    let (link, mut taken) = wstack_state::Link::<StreamerApi>::new();
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
-    let answer = runtime.block_on(async {
-        let asked = tokio::spawn(async move { link.ask::<Inputs>(st_api::Ask::Inputs).await });
-        let request = taken.recv().await.unwrap();
-        bench.requests.try_send(request).unwrap();
-        bench.beat(0);
-        asked.await.unwrap()
-    });
-    assert_eq!(answer.unwrap().since_ms, 7);
+    assert_eq!(bench.question::<Inputs>(Ask::Inputs).since_ms, 7);
+}
+
+#[test]
+fn what_goes_out_is_counted() {
+    let mut bench = Bench::new();
+    let new = bench.outputs();
+    // The first slot is not over while it is answered.
+    let broadcast = BroadcastSent { width: 128, height: 64, ..BroadcastSent::default() };
+    let recording = RecordingWritten::default();
+    let nothing =
+        Outputs { since_ms: 1_033, pictures: PicturesMade::default(), broadcast, recording, ndi: None };
+    assert_eq!(new, nothing);
+    // The beat after nine missed ones is the only one that leaves pictures out.
+    [2, 0, 9, 0].into_iter().for_each(|missed| bench.beat(missed));
+    bench.rig.0.lock().unwrap().takes_us = Some(21_500);
+    bench.room.send(Some(Room { left: 1, free: 5, file: Some(3) })).unwrap();
+    bench.beat(0);
+    let sent = |bench: &Bench| {
+        let pictures = bench.pictures.iter().map(|picture| picture.data.len());
+        let sound = bench.sound.iter().map(|sound| sound.data.len());
+        pictures.chain(sound).sum::<usize>() as u64
+    };
+    let before = sent(&bench);
+    let now = bench.outputs();
+    assert_eq!(now.since_ms, 1_033);
+    let pictures =
+        PicturesMade { made: 14, late: 8, left_out: 3, left_out_at_ms: Some(1_500), takes_ms: Some(22) };
+    assert_eq!(now.pictures, pictures);
+    assert_eq!(now.broadcast, BroadcastSent { bytes: before, ..broadcast });
+    assert_eq!(now.recording, RecordingWritten { bytes: Some(3), free_bytes: Some(5), left_out: 0 });
+
+    // Both ways are too slow: nobody takes anything out of the recording's, and the broadcast's gets no turn.
+    bench.reel.open();
+    bench.beats(70);
+    let left_out = bench.reel.left_out();
+    assert!(left_out > 0, "all of them had a place");
+    assert_eq!(bench.outputs().recording.left_out, left_out);
+    for slot in 0..100 {
+        bench.queue.put(Packet::Picture(st_send::Picture { slot, is_key: false, data: Vec::new() }));
+    }
+    let left_out = bench.queue.left_out();
+    assert!(left_out > 0, "all of them had a place");
+    assert_eq!(bench.outputs().broadcast.left_out, left_out);
 }
 
 #[test]
@@ -710,11 +781,15 @@ fn a_recording_is_wanted_and_its_file_said() {
     let _answer = bench.ask("recording", json!({"on": false}));
     bench.beat(0);
     assert_eq!(*bench.to_record.borrow_and_update(), None);
-    for hours in [Some(9), None] {
-        bench.room.send(hours).unwrap();
+    let hour = 8_694_000_000;
+    for (left, hours) in [(9 * hour, 9), (9 * hour - 1, 8)] {
+        bench.room.send(Some(Room { left, free: 2 * left, file: None })).unwrap();
         bench.beat(0);
-        assert_eq!(bench.state().recording.fits_hours, hours);
+        assert_eq!(bench.state().recording.fits_hours, Some(hours));
     }
+    bench.room.send(None).unwrap();
+    bench.beat(0);
+    assert_eq!(bench.state().recording.fits_hours, None);
     for path in ["/disk/a.mkv", "/disk/b.mkv"] {
         bench.finished.send(Some(path.into())).unwrap();
         bench.beat(0);

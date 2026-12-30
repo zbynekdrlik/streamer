@@ -20,6 +20,7 @@ st-beside.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+wstack-state = { workspace = true, features = ["link"] }
 
 [dev-dependencies]
 tempfile.workspace = true

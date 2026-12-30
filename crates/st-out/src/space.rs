@@ -1,9 +1,10 @@
-use std::io;
 use std::path::{PathBuf, absolute};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
+use std::{fs, io};
 
 use recording_file::{Begun, Folder, Room};
+use st_beside::reel;
 
 use crate::Error;
 use crate::coming::Coming;
@@ -15,6 +16,9 @@ pub trait Disk: Send + Sync + 'static {
 
     /// The bytes that are left.
     fn left(&self) -> io::Result<u64>;
+
+    /// How long the file with this name is by now.
+    fn length(&self, name: &str) -> io::Result<u64>;
 
     /// The whole path of a file with this name.
     fn path(&self, name: &str) -> io::Result<PathBuf>;
@@ -29,6 +33,10 @@ impl Disk for Folder {
         Folder::left(self)
     }
 
+    fn length(&self, name: &str) -> io::Result<u64> {
+        Ok(fs::metadata(Folder::path(self).join(name))?.len())
+    }
+
     fn path(&self, name: &str) -> io::Result<PathBuf> {
         absolute(Folder::path(self).join(name))
     }
@@ -40,11 +48,13 @@ pub struct Space<D> {
     /// So many bytes.
     kept: u64,
     room: Mutex<Room>,
+    /// The name of the file that is written now.
+    written: Mutex<Option<String>>,
 }
 
 impl<D: Disk> Space<D> {
     pub fn new(disk: D, kept: u64) -> Self {
-        Self { disk, kept, room: Mutex::default() }
+        Self { disk, kept, room: Mutex::default(), written: Mutex::default() }
     }
 
     /// Begins a file without waiting for it.
@@ -57,9 +67,17 @@ impl<D: Disk> Space<D> {
         })
     }
 
-    /// So many bytes can still be recorded: none when the disk is away. It may wait for the disk.
-    pub fn left(&self) -> u64 {
-        self.disk.left().map_or(0, |left| left.saturating_sub(self.kept))
+    /// Notes which file is written from now on, or that none is.
+    pub fn writes(&self, name: Option<String>) {
+        *self.written.lock().unwrap_or_else(PoisonError::into_inner) = name;
+    }
+
+    /// How it stands with the disk. When it is away, nothing is free. This may wait for the disk.
+    pub fn look(&self) -> reel::Room {
+        let written = self.written.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let free = self.disk.left().unwrap_or(0);
+        let file = written.and_then(|name| self.disk.length(&name).ok());
+        reel::Room { left: free.saturating_sub(self.kept), free, file }
     }
 
     /// The whole path of a file with this name.

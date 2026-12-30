@@ -1,10 +1,12 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use grid_source::{Slot, Tick};
-use st_api::{Inputs, Signal, SourceId, StreamerApi};
+use st_api::{BroadcastSent, Inputs, Outputs, PicturesMade, RecordingWritten, Signal, SourceId, StreamerApi};
+use st_beside::reel::Room;
 use st_beside::sound::{Heard, Sounds};
 use st_core::{News, Now, Wanted};
-use st_desk::Desk;
+use st_desk::{Counts, Desk};
 use st_send::{Packet, Queue, Sound};
 use st_sound::{Aac, Frame, PICTURE, fade};
 use tokio::sync::{mpsc, watch};
@@ -66,7 +68,7 @@ impl<T: Clone> Way<T> {
 }
 
 /// How many whole hours of a broadcast with so many bits a second are in so many bytes.
-pub fn hours(bytes: u64, bits: u32) -> u32 {
+fn hours(bytes: u64, bits: u32) -> u32 {
     let hour = (u64::from(bits) * 3600 / 8).max(1);
     (bytes / hour).try_into().unwrap_or(u32::MAX)
 }
@@ -77,14 +79,18 @@ pub struct Out {
     pub air: Way<bool>,
     /// `st_beside::reel::offer` is at its other end, and names the file that is written.
     pub reel: Way<Option<String>>,
-    /// So many whole hours of a recording still fit on the disk. None while nobody knows it.
-    pub room: watch::Receiver<Option<u32>>,
+    /// How it stands with the disk of the recordings. None while nobody knows it.
+    pub room: watch::Receiver<Option<Room>>,
     /// The whole path of the last file that is complete.
     pub finished: watch::Receiver<Option<String>>,
     /// `st_beside::serve` is at its other end.
     pub sounds: Sounds,
     /// So many slots after its own one what a slot has goes out. Whoever takes it live is told of that one.
     pub late: u64,
+    /// How wide and how high the picture is.
+    pub size: (u32, u32),
+    /// How many bits a second the picture and the sound together have.
+    pub bits: u32,
 }
 
 impl Out {
@@ -123,6 +129,46 @@ pub trait Maker<P> {
         preview: SourceId,
         is_key: bool,
     ) -> anyhow::Result<()>;
+
+    /// How long it takes now until a picture is drawn and encoded. None while nobody knows it.
+    fn takes(&self) -> Option<Duration>;
+}
+
+/// What is counted, for whoever asks for it.
+struct Counted<'a, S, M> {
+    sources: &'a S,
+    maker: &'a M,
+    out: &'a Out,
+    since_ms: u64,
+    pictures: PicturesMade,
+}
+
+impl<S: Sources, M: Maker<S::Picture>> Counts for Counted<'_, S, M> {
+    fn inputs(&self) -> Inputs {
+        self.sources.inputs()
+    }
+
+    fn outputs(&self) -> Outputs {
+        let Out { air, reel, room, size: (width, height), .. } = self.out;
+        let (width, height, room) = (*width, *height, *room.borrow());
+        let takes_ms = self.maker.takes().map(|takes| (takes.as_secs_f64() * 1000.0).round() as u32);
+        Outputs {
+            since_ms: self.since_ms,
+            pictures: PicturesMade { takes_ms, ..self.pictures },
+            broadcast: BroadcastSent {
+                width,
+                height,
+                bytes: air.queue.taken(),
+                left_out: air.queue.left_out(),
+            },
+            recording: RecordingWritten {
+                bytes: room.and_then(|room| room.file),
+                free_bytes: room.map(|room| room.free),
+                left_out: reel.queue.left_out(),
+            },
+            ndi: None,
+        }
+    }
 }
 
 pub struct Engine<S, M> {
@@ -135,13 +181,14 @@ pub struct Engine<S, M> {
     watcher: Watcher,
     /// The number of the first picture, and when it was made.
     first: i64,
-    began_ms: Option<u64>,
+    began: Option<Now>,
     /// The slots since then. Also when the clock is set, it goes on by one for each.
     passed: u64,
     /// Pictures since the last key picture.
     since_key: u64,
     /// So many slots were missed before the last one.
     missed: u64,
+    pictures: PicturesMade,
 }
 
 impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
@@ -166,10 +213,11 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
             out,
             watcher,
             first,
-            began_ms: None,
+            began: None,
             passed: 0,
             since_key: KEY,
             missed: 0,
+            pictures: PicturesMade::default(),
         })
     }
 
@@ -186,25 +234,30 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         let gets_better = self.missed == 0 || tick.missed < self.missed;
         let afterwards = if gets_better { CATCHES_UP } else { 0 };
         self.missed = tick.missed;
+        let began = *self.began.get_or_insert(now);
         // They are over, so neither the time nor a command from after them changes anything in them.
         for missed in (1..=tick.missed).rev() {
             let shown = self.watcher.next(self.desk.state());
             let slot = tick.slot.back(missed);
             if missed <= afterwards {
                 self.picture(shown, slot)?;
+                self.pictures.late += 1;
             } else {
                 self.since_key += 1;
+                self.pictures.left_out += 1;
+                self.pictures.left_out_at_ms = Some(now.wall_ms);
             }
             self.sound(shown, slot);
             self.passed += 1;
         }
         // The rules go by the time of the slots. A thread that was woken late would else end a fade before the slots
         // that it missed, because only the next tick tells of them.
-        let began_ms = *self.began_ms.get_or_insert(now.run_ms);
-        let now = Now { run_ms: began_ms + self.passed * 100 / 3, ..now };
+        let now = Now { run_ms: began.run_ms + self.passed * 100 / 3, ..now };
+        let (sources, maker, out, pictures) = (&self.sources, &self.maker, &self.out, self.pictures);
+        let counted = Counted { sources, maker, out, since_ms: began.wall_ms, pictures };
         for _ in 0..REQUESTS {
             let Ok(request) = self.requests.try_recv() else { break };
-            self.desk.serve(request, now, || self.sources.inputs());
+            self.desk.serve(request, now, &counted);
         }
         if let Some((run, is_connected)) = self.out.air.news() {
             self.desk.hear(News::Connected { run, is_connected }, now);
@@ -213,8 +266,9 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
             self.desk.hear(News::Recorded { run, file }, now);
         }
         if self.out.room.has_changed().unwrap_or_default() {
-            let hours = *self.out.room.borrow_and_update();
-            self.desk.hear(News::Room(hours), now);
+            let room = *self.out.room.borrow_and_update();
+            let hours = |room: Room| hours(room.left, self.out.bits);
+            self.desk.hear(News::Room(room.map(hours)), now);
         }
         if self.out.finished.has_changed().unwrap_or_default()
             && let Some(path) = self.out.finished.borrow_and_update().clone()
@@ -249,7 +303,9 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         let is_key = is_wanted || self.since_key >= KEY;
         self.since_key = if is_key { 1 } else { self.since_key + 1 };
         let goes_out = slot.later(self.out.late);
-        self.maker.make(self.first + self.passed as i64, goes_out, pictures, shown, preview, is_key)
+        self.maker.make(self.first + self.passed as i64, goes_out, pictures, shown, preview, is_key)?;
+        self.pictures.made += 1;
+        Ok(())
     }
 
     fn sound(&mut self, shown: Shown<SourceId>, slot: Slot) {

@@ -5,5 +5,5 @@ mod judge;
 mod message;
 mod offer;
 
-pub use message::{Answer, Message};
+pub use message::{Answer, Message, Room};
 pub use offer::{Told, offer};

@@ -2,10 +2,12 @@
 
 use jiff::tz::TimeZone;
 use st_api::{
-    Command, OnAir, OnArgs, PictureInput, Resends, Signal, SoundInput, SourceId, State, Switch, Writing,
+    Command, NdiOutput, OnAir, OnArgs, Outputs, PictureInput, PicturesMade, Resends, Signal, SoundInput,
+    SourceId, State, Switch, Writing,
 };
 use st_core::{Now, Setup, Streamer, Wanted};
-use st_sim::{Missing, Pretended, World};
+use st_desk::Counts;
+use st_sim::{Missing, Pretended, Trouble, World};
 
 struct Bench {
     streamer: Streamer,
@@ -181,7 +183,7 @@ fn the_pictures_of_the_strih_are_counted() {
     bench.pretend(Pretended::Signal(SourceId::Post, Signal::Lost)).wait(1_000);
     assert_eq!(counts(&bench), (Signal::Ok, 150, 120, 60, 30, Some(30)), "POST does not come from the strih");
     let three = Pretended::Missing(Missing { pictures: 3, ..Missing::default() });
-    bench.pretend(three).wait(1_000);
+    bench.pretend(three.clone()).wait(1_000);
     assert_eq!(counts(&bench), (Signal::Ok, 177, 147, 63, 30, Some(33)), "those are three of the thirty");
     bench.pretend(three).pretend(Pretended::Signal(SourceId::Pro, Signal::Late)).wait(1_000);
     assert_eq!(counts(&bench), (Signal::Late, 204, 147, 93, 57, Some(36)));
@@ -210,4 +212,53 @@ fn the_sound_of_the_strih_is_counted() {
     bench.pretend(Pretended::Missing(off)).wait(1_000);
     assert_eq!(counts(&bench), (Signal::Off, 8_940, 48_960));
     assert_eq!(bench.picture().lost, Some(0));
+}
+
+#[test]
+fn what_goes_out_is_counted() {
+    /// 19.32 Mbit.
+    const SECOND: u64 = 2_415_000;
+    let mut bench = Bench::new();
+    let outputs = |bench: &Bench| -> Outputs { bench.world.outputs() };
+    let new = outputs(&bench);
+    assert_eq!(new.since_ms, 1_798_560_000_000);
+    assert_eq!((new.broadcast.width, new.broadcast.height, new.broadcast.bytes), (3840, 2160, 0));
+    assert_eq!(
+        (new.recording.bytes, new.recording.free_bytes),
+        (None, Some(40 * 3600 * SECOND + 5_000_000_000))
+    );
+    let ndi = NdiOutput { name: "STREAM-SNV (stream)".into(), signal: Signal::Ok, receivers: 2, error: None };
+    assert_eq!(new.ndi, Some(ndi.clone()));
+
+    bench.wait(1_000);
+    let well = PicturesMade { made: 30, takes_ms: Some(21), ..PicturesMade::default() };
+    assert_eq!((outputs(&bench).pictures, outputs(&bench).broadcast.bytes), (well, 0), "nobody takes it yet");
+    bench.broadcast(true).wait(300).record(true).wait(2_000);
+    let now = outputs(&bench);
+    // The step in which restreamer takes it is in it too.
+    let step = SECOND / 10;
+    assert_eq!((now.broadcast.bytes, now.recording.bytes), (2 * SECOND + step, Some(2 * SECOND)));
+    bench.pretend(Pretended::Disk(false)).wait(1_000).pretend(Pretended::Disk(true)).wait(1_000);
+    let now = outputs(&bench);
+    assert_eq!(
+        (now.broadcast.bytes, now.recording.bytes),
+        (4 * SECOND + step, Some(SECOND)),
+        "it is a new file"
+    );
+    bench.record(false);
+    assert_eq!(outputs(&bench).recording.bytes, None);
+
+    let before = outputs(&bench).pictures;
+    let lost = NdiOutput { signal: Signal::Lost, error: Some("no nstack".into()), ..ndi };
+    let trouble = Trouble { late: 4, left_out: 3, ndi: Some(Some(lost.clone())) };
+    bench.pretend(Pretended::Trouble(trouble)).wait(1_000);
+    let now = outputs(&bench);
+    let (made, wall_ms) = (before.made + 27, bench.now.wall_ms);
+    let pictures = PicturesMade { made, late: 4, left_out: 3, left_out_at_ms: Some(wall_ms - 900), ..before };
+    assert_eq!((now.pictures, now.ndi), (pictures, Some(lost.clone())));
+    bench.pretend(Pretended::Trouble(Trouble::default())).pretend(Pretended::Room(2)).wait(1_000);
+    let now = outputs(&bench);
+    assert_eq!((now.ndi, now.recording.free_bytes), (Some(lost), Some(2 * 3600 * SECOND + 5_000_000_000)));
+    bench.pretend(Pretended::Trouble(Trouble { ndi: Some(None), ..Trouble::default() }));
+    assert_eq!(outputs(&bench).ndi, None);
 }

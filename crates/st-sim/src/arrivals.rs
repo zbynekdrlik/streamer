@@ -141,6 +141,7 @@ impl Arrivals {
     }
 }
 
-fn place(now: Now) -> u64 {
+/// The place on the grid at this time.
+pub(crate) fn place(now: Now) -> u64 {
     now.run_ms * PLACES / 1000
 }

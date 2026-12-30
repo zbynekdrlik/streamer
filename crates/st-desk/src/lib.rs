@@ -8,5 +8,5 @@ mod desk;
 mod memory;
 
 pub use clock::Clock;
-pub use desk::Desk;
+pub use desk::{Counts, Desk};
 pub use memory::{Memory, Remembered};

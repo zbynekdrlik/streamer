@@ -362,8 +362,13 @@ impl Streamer {
         let on = self.air.wanted.on;
         let came = |source| self.switch.program == source && program != source;
         let has_begun = on && air == Whose::Nobodys;
-        let has_ended =
-            !on && (air == Whose::Peoples || air == Whose::Tests && self.tape_is() == Whose::Tests);
+        let has_ended = !on
+            && match air {
+                Whose::Nobodys => false,
+                Whose::Tests if program == SourceId::Test => self.tape_is() == Whose::Tests,
+                // Who began it need not be a person any more, after a restart with other settings.
+                _ => true,
+            };
         if on && came(SourceId::Pro) || has_begun && self.switch.program == SourceId::Pro {
             self.tape.begin(None, self.now);
         }

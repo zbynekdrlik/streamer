@@ -37,7 +37,7 @@ Nothing here knows OBS. That one is stopped before the other starts, and that ne
   - `--strih strih-snv` and `--listen ADDRESS:PORT`, which computer sends the program and where its JPEG XS comes;
   - `--hold-ms`, how long a picture waits for what is sent again; `--latency-ms`, how long after it was captured a picture goes out; `--sound-ms`, how long after it was heard the sound goes out. These three make picture and sound fit, and they are different in each house;
   - `--dante IFACE` and `--dante-name NAME`, the network card and the name of the Dante device;
-  - `--hears LEFT RIGHT`, the two channels that it hears, each as `CHANNEL@DEVICE` and in quotes when there is a space in it: `--hears "STREAM master L@soundgrid-pp" "STREAM master R@soundgrid-pp"`. What Dante Controller sets is kept and counts more. Without this it hears nothing until Dante Controller says what.
+  - `--hears LEFT RIGHT`, the two channels that it hears, each as `CHANNEL@DEVICE` and in quotes when there is a space in it: `--hears "STREAM master L@soundgrid-pp" "STREAM master R@soundgrid-pp"`. Another source that Dante Controller sets is kept and counts more, also when this option changes later; what is only taken away there comes back at the next start. Without this it hears nothing until Dante Controller says what.
 
   `streamer-engine --help` has the rest.
 - **`~/.config/streamer/out.env`**, needed. `FOLDER=` is where the recordings go. It is not made, because its disk may be away: then the recording waits for it. `OPTIONS=--keep-free-gb 20` when something else than 5 GB has to stay free.

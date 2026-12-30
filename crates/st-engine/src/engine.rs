@@ -44,16 +44,13 @@ pub trait Sources {
     /// The sound of a slot. Silence where there is none.
     fn sound(&mut self, source: SourceId, slot: Slot) -> [Frame; PICTURE];
 
-    /// How the sound of the strih comes.
-    fn heard(&self) -> Signal;
-
     /// From this slot on the sound of the strih goes out so long after it was heard.
     fn goes_after(&mut self, sound_ms: u32, slot: Slot);
 
     /// Whether PRE and POST have an address. One without has no picture.
     fn has_pages(&mut self, there: [bool; 2]);
 
-    /// What has come from the strih until now.
+    /// What has come from the strih until now, and how. It is asked for every slot that gets a picture.
     fn inputs(&self) -> Inputs;
 }
 
@@ -328,7 +325,8 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         for source in SourceId::ALL {
             self.desk.hear(News::Signal(source, self.sources.signal(source)), now);
         }
-        self.desk.hear(News::Sound(self.sources.heard()), now);
+        let sound = self.sources.inputs().sound.map_or(Signal::Off, |it| it.signal);
+        self.desk.hear(News::Sound(sound), now);
         self.sound(shown, tick.slot);
         self.passed += 1;
         Ok(tick.missed.saturating_sub(afterwards))

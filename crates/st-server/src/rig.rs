@@ -406,4 +406,16 @@ mod tests {
         }
         assert_eq!(of(vec![]), ["Nedá sa zistiť, ako bežia programy streamera"]);
     }
+
+    #[test]
+    fn it_is_said_once_why_ndi_does_not_go() {
+        let of = |id, state| {
+            let program = Program { id, state, since_ms: None, restarts: 0 };
+            beside(&[program], Some(None))
+        };
+        assert_eq!(of(ProgramId::Ndi, Runs::Runs), ["NDI neodpovedá"]);
+        assert_eq!(of(ProgramId::Ndi, Runs::Off), ["Program pre NDI (streamer-ndi.service) nebeží"]);
+        let both = of(ProgramId::Pages, Runs::Off);
+        assert_eq!(both.len(), 2, "that is another one: {both:?}");
+    }
 }

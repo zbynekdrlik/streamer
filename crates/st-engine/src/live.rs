@@ -84,10 +84,6 @@ impl<P: Clone + Send + 'static> Sources for Live<P> {
         }
     }
 
-    fn heard(&self) -> Signal {
-        self.dante.signal()
-    }
-
     fn goes_after(&mut self, sound_ms: u32, slot: Slot) {
         self.dante.goes_after(sound_ms, slot);
     }

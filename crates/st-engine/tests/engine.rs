@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use st_api::{
     AlertCode, Ask, BroadcastSent, Inputs, OnAir, Outcome, Outputs, PicturesMade, RecordingWritten, Settings,
-    Signal, SourceId, State, StreamerApi, Writing,
+    Signal, SoundInput, SourceId, State, StreamerApi, Writing,
 };
 use st_beside::pages::Wants;
 use st_beside::reel::Room;
@@ -99,10 +99,6 @@ impl Sources for Shared {
         std::array::from_fn(|n| [(0.5 * (TAU * look(source).1 * n as f64 / PICTURE as f64).sin()) as f32; 2])
     }
 
-    fn heard(&self) -> Signal {
-        if self.0.lock().unwrap().is_silent { Signal::Lost } else { Signal::Ok }
-    }
-
     fn goes_after(&mut self, sound_ms: u32, slot: Slot) {
         self.0.lock().unwrap().delays.push((sound_ms, slot.0));
     }
@@ -112,7 +108,9 @@ impl Sources for Shared {
     }
 
     fn inputs(&self) -> Inputs {
-        Inputs { since_ms: 7, picture: None, sound: None }
+        let signal = if self.0.lock().unwrap().is_silent { Signal::Lost } else { Signal::Ok };
+        let sound = SoundInput { signal, delay_ms: 147, packets: 1, lost: 2, gaps: 3, underruns: 4 };
+        Inputs { since_ms: 7, picture: None, sound: Some(sound) }
     }
 }
 

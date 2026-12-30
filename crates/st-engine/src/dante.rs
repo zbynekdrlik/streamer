@@ -106,11 +106,6 @@ impl Dante {
         }
     }
 
-    /// How it comes.
-    pub fn signal(&self) -> Signal {
-        self.input().signal
-    }
-
     /// What has come until now.
     pub fn input(&self) -> SoundInput {
         counted(self.timing, self.taped.comes(), self.taped.counts(), &self.watch)

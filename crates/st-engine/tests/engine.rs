@@ -156,6 +156,8 @@ struct Bench {
     slot: u64,
     /// Slots since the start, also those that were missed.
     passed: u64,
+    /// So many of them have only their sound, as the engine says.
+    left_out: u64,
     /// So much later than its slot it is woken.
     late_ms: u64,
     /// What was made until now.
@@ -203,6 +205,7 @@ impl Bench {
             sounds,
             slot: FIRST,
             passed: 0,
+            left_out: 0,
             late_ms: 0,
             pictures: Vec::new(),
             sound: Vec::new(),
@@ -215,7 +218,7 @@ impl Bench {
         self.passed += missed + 1;
         let run_ms = self.passed * 100 / 3 + self.late_ms;
         let now = Now { wall_ms: 1_000 + run_ms, run_ms };
-        self.engine.beat(Tick { slot: Slot(self.slot), missed }, now).unwrap();
+        self.left_out += self.engine.beat(Tick { slot: Slot(self.slot), missed }, now).unwrap();
         self.slot += 1;
         while let Some(packet) = self.queue.take().now_or_never() {
             match packet {
@@ -471,17 +474,52 @@ fn a_cut_ends_a_fade_and_another_one_begins_anew() {
     assert!(is_right && greys.len() == 11, "{greys:?}, not {expected:?}");
 }
 
+/// The sources still have the pictures of a short stall.
 #[test]
-fn slots_that_were_missed_have_sound_but_no_picture() {
+fn slots_that_were_missed_are_made_afterwards() {
     let mut bench = Bench::new();
     bench.beats(4);
     let _pro = bench.ask("program", json!({"source": "pro", "kind": "fade"}));
     bench.beat(0);
-    bench.beat(3);
-    bench.beats(14);
+    bench.beat(6);
+    bench.beats(11);
+    let seen = bench.seen();
+    assert_eq!(seen.iter().map(|(n, _)| *n).collect::<Vec<_>>(), (0..23).collect::<Vec<_>>());
+    // The fade goes on with the time.
+    let is_right = |(n, grey): &(u64, i32)| grey.abs_diff(60 + 8 * (n.clamp(&4, &19) - 4) as i32) <= 1;
+    assert!(seen.iter().all(is_right), "{seen:?}");
+    let rig = bench.rig.0.lock().unwrap();
+    assert_eq!(rig.asked(SourceId::Pro), (FIRST..FIRST + 23).collect::<Vec<_>>());
+    assert_eq!(rig.made, (FIRST + LATE..FIRST + LATE + 23).collect::<Vec<_>>());
+    drop(rig);
+    let is_key: Vec<_> = bench.pictures.iter().map(|picture| picture.is_key).collect();
+    assert_eq!(is_key.iter().filter(|is_key| **is_key).count(), 1);
+}
+
+/// When its pictures take longer than their slots, it would be later and later, and so would the sound.
+#[test]
+fn a_computer_that_is_too_slow_does_not_run_after_what_it_missed() {
+    let mut bench = Bench::new();
+    // Only a beat that missed fewer slots than the one before makes them afterwards, or the first one of a stall.
+    [0, 2, 2, 1, 1, 0, 1].into_iter().for_each(|missed| bench.beat(missed));
+    let numbers: Vec<_> = bench.seen().iter().map(|(n, _)| *n).collect();
+    assert_eq!((&numbers[..], bench.left_out), (&[0, 1, 2, 3, 6, 7, 8, 10, 11, 12, 13][..], 3));
+    let sound: Vec<_> = bench.rig.0.lock().unwrap().sound.iter().map(|it| it.1 - FIRST).collect();
+    assert_eq!(sound, (0..14).collect::<Vec<_>>());
+}
+
+#[test]
+fn slots_that_were_missed_long_ago_have_sound_but_no_picture() {
+    let mut bench = Bench::new();
+    bench.beats(4);
+    let _pro = bench.ask("program", json!({"source": "pro", "kind": "fade"}));
+    bench.beat(0);
+    bench.beat(9);
+    bench.beats(8);
     let seen = bench.seen();
     let numbers: Vec<_> = seen.iter().map(|(n, _)| *n).collect();
     assert_eq!(numbers, (0..5).chain(8..23).collect::<Vec<_>>());
+    assert_eq!(bench.left_out, 3);
     let made: Vec<_> = bench.rig.0.lock().unwrap().made.iter().map(|slot| slot - FIRST - LATE).collect();
     assert_eq!(made, numbers);
     // The fade goes on with the time and not with the pictures.
@@ -506,7 +544,9 @@ fn the_sound_has_no_leap_when_a_fade_ends_in_a_stall() {
     bench.beats(5);
     bench.beat(12);
     bench.beats(5);
-    assert_eq!(bench.seen()[9..11], [(21, 180), (22, 180)]);
+    let numbers: Vec<_> = bench.seen()[7..12].iter().map(|(n, _)| *n).collect();
+    assert_eq!(numbers, [7, 8, 15, 16, 17]);
+    assert!(bench.seen()[14..].iter().all(|(_, grey)| grey.abs_diff(180) <= 1));
     let pro = bench.heard(SourceId::Pro);
     assert!(pro.len() >= 25);
     for (n, pro) in pro.into_iter().enumerate() {
@@ -542,11 +582,13 @@ fn what_is_asked_for_in_a_stall_is_done_after_it() {
     let _pro = bench.ask("program", json!({"source": "pro", "kind": "fade"}));
     bench.beat(8);
     bench.beats(3);
-    let expected = [(3, 60), (12, 60), (13, 68), (14, 76), (15, 84)];
+    // The last ones of the stall are made as well, and nothing has changed in them yet.
+    let still = [3, 6, 7, 8, 9, 10, 11, 12].map(|n| (n, 60));
+    let expected = [&still[..], &[(13, 68), (14, 76), (15, 84)]].concat();
     let seen = bench.seen().split_off(3);
     let is_right =
-        seen.iter().zip(expected).all(|(it, right)| it.0 == right.0 && (it.1 - right.1).abs() <= 1);
-    assert!(is_right && seen.len() == 5, "{seen:?}, not {expected:?}");
+        seen.iter().zip(&expected).all(|(it, right)| it.0 == right.0 && (it.1 - right.1).abs() <= 1);
+    assert!(is_right && seen.len() == expected.len(), "{seen:?}, not {expected:?}");
     for (n, pro) in bench.heard(SourceId::Pro).into_iter().enumerate() {
         let share = ((n as f64 - 11.5) / 15.0).max(0.0);
         assert!((pro - share).abs() < 0.04, "{n}: {pro}, not {share}");
@@ -580,10 +622,10 @@ fn a_key_picture_comes_every_two_seconds_and_when_it_is_wanted() {
         bench.pictures.iter().filter(|it| it.is_key).map(|it| it.slot as u64 - FIRST).collect()
     };
     assert_eq!(keys(&bench), [0, 60, 120, 130, 190]);
-    // Two seconds are over in the time that was missed.
+    // Two seconds are over in the time that was missed: the first one that is made after that.
     bench.beat(58);
     bench.beat(0);
-    assert_eq!(keys(&bench), [0, 60, 120, 130, 190, 258]);
+    assert_eq!(keys(&bench), [0, 60, 120, 130, 190, 252]);
 }
 
 #[test]

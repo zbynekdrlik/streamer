@@ -16,7 +16,7 @@ mod strih;
 
 pub use card::OnCard;
 pub use dante::{Channel, Dante, Timing, device};
-pub use engine::{Engine, Maker, Out, Pictures, Sources, Way, hours};
+pub use engine::{CATCHES_UP, Engine, Maker, Out, Pictures, Sources, Way, hours};
 pub use keeper::Keeper;
 pub use live::Live;
 pub use marker::{Need, Twin};

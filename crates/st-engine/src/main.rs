@@ -18,8 +18,8 @@ use st_card::{Both, Encoder, Held, Offer, Shelf};
 use st_core::{News, Setup};
 use st_desk::{Clock, Desk};
 use st_engine::{
-    Channel, Dante, Engine, Keeper, Line, Live, Need, OnCard, Out, Pages, Painter, Strih, Timing, Way,
-    device, hours,
+    CATCHES_UP, Channel, Dante, Engine, Keeper, Line, Live, Need, OnCard, Out, Pages, Painter, Strih, Timing,
+    Way, device, hours,
 };
 use st_picture::{Picture, Size};
 use st_send::{Queue, Restreamer};
@@ -36,6 +36,9 @@ const RATE: u32 = 30;
 /// In each shelf, besides those that wait for their turn: what the encoder, the small picture and the one for the network
 /// hold, what is shown, and what comes just now.
 const HELD: usize = Encoder::HOLDS + Offer::HOLDS + Painter::<Held>::HOLDS + 4;
+
+/// Of the strih's pictures so many more wait while the engine catches up.
+const LATER: usize = CATCHES_UP as usize;
 
 /// The name of the small picture, where `streamer-view` finds it.
 const PAGE: &str = "streamer/page";
@@ -137,7 +140,8 @@ fn main() -> anyhow::Result<()> {
     let line =
         Line { from: args.strih, listen: args.listen, hold_ms: args.hold_ms, latency_ms: args.latency_ms };
     let need = Need::default();
-    let mut keeper = Keeper::new(both.card(), size, waiting + HELD, grid, args.latency_ms, need.clone())?;
+    let rooms = waiting + LATER + HELD;
+    let mut keeper = Keeper::new(both.card(), size, rooms, grid, args.latency_ms, need.clone())?;
     let strih = Strih::start(line, grid, move |arrived| keeper.keep(arrived))?;
     let timing = Timing { picture_ms: args.latency_ms, sound_ms: args.sound_ms };
     let device = device(args.dante_name, args.keep.join("dante.toml"), args.dante_rate, &args.hears);
@@ -212,13 +216,15 @@ fn main() -> anyhow::Result<()> {
     let mut life = Life::begins();
     info!("the engine runs");
     while !ends.load(Ordering::Relaxed) {
-        if tick.missed > 0 {
-            warn!("{} pictures were left out, there was no time for them", tick.missed);
-        }
-        if let Err(e) = engine.beat(tick, clock.now()) {
-            error!("{e:#}");
-            // Without the usual end: letting go of a card that hangs can take for ever. systemd starts it again.
-            std::process::exit(1);
+        match engine.beat(tick, clock.now()) {
+            Ok(0) if tick.missed > 0 => info!("{} pictures were made after their time", tick.missed),
+            Ok(0) => {}
+            Ok(left_out) => warn!("{left_out} pictures were left out, there was no time for them"),
+            Err(e) => {
+                error!("{e:#}");
+                // Without the usual end: letting go of a card that hangs can take for ever. systemd starts it again.
+                std::process::exit(1);
+            }
         }
         if sender.is_finished() {
             error!("nobody sends the broadcast any more");

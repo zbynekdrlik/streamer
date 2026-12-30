@@ -16,6 +16,10 @@ use crate::shown::{Shown, Watcher};
 /// A key picture comes at least every two seconds.
 const KEY: u64 = 60;
 
+/// So many slots that were missed get their picture afterwards, 0.2 s. Another program that opens the card can hold up
+/// everybody for half of that. Whoever keeps pictures until their turn has to have room for so many more.
+pub const CATCHES_UP: u64 = 6;
+
 /// So many requests are answered in a slot at most. The others wait for the next one, so that a flood of them does not
 /// hold up the broadcast.
 const REQUESTS: usize = 16;
@@ -136,6 +140,8 @@ pub struct Engine<S, M> {
     passed: u64,
     /// Pictures since the last key picture.
     since_key: u64,
+    /// So many slots were missed before the last one.
+    missed: u64,
 }
 
 impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
@@ -163,6 +169,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
             began_ms: None,
             passed: 0,
             since_key: KEY,
+            missed: 0,
         })
     }
 
@@ -171,14 +178,25 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         self.aac.config()
     }
 
-    /// Makes one slot of the broadcast. Those that were missed before it get their sound, but no picture.
-    pub fn beat(&mut self, tick: Tick, now: Now) -> anyhow::Result<()> {
+    /// Makes one slot of the broadcast, and before it those that were missed. Says how many of them have only their sound,
+    /// because there was no time for their pictures.
+    pub fn beat(&mut self, tick: Tick, now: Now) -> anyhow::Result<u64> {
+        // On a computer that is too slow, the pictures of missed slots only make it miss more. So it goes on with them
+        // only as long as that gets better.
+        let gets_better = self.missed == 0 || tick.missed < self.missed;
+        let afterwards = if gets_better { CATCHES_UP } else { 0 };
+        self.missed = tick.missed;
         // They are over, so neither the time nor a command from after them changes anything in them.
         for missed in (1..=tick.missed).rev() {
             let shown = self.watcher.next(self.desk.state());
-            self.sound(shown, tick.slot.back(missed));
+            let slot = tick.slot.back(missed);
+            if missed <= afterwards {
+                self.picture(shown, slot)?;
+            } else {
+                self.since_key += 1;
+            }
+            self.sound(shown, slot);
             self.passed += 1;
-            self.since_key += 1;
         }
         // The rules go by the time of the slots. A thread that was woken late would else end a fade before the slots
         // that it missed, because only the next tick tells of them.
@@ -208,13 +226,16 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         self.out.air.want(broadcast.on.then_some(broadcast.run));
         self.out.reel.want(recording.on.then_some(recording.run));
         let shown = self.watcher.next(self.desk.state());
-        self.picture(shown, tick.slot, now)?;
+        self.picture(shown, tick.slot)?;
+        for source in SourceId::ALL {
+            self.desk.hear(News::Signal(source, self.sources.signal(source)), now);
+        }
         self.sound(shown, tick.slot);
         self.passed += 1;
-        Ok(())
+        Ok(tick.missed.saturating_sub(afterwards))
     }
 
-    fn picture(&mut self, shown: Shown<SourceId>, slot: Slot, now: Now) -> anyhow::Result<()> {
+    fn picture(&mut self, shown: Shown<SourceId>, slot: Slot) -> anyhow::Result<()> {
         let st_api::State { program, preview, .. } = *self.desk.state();
         // TEST is work that nobody needs in a service, and a page shows its picture only then as well. While it fades
         // away the preview can be another one.
@@ -223,9 +244,6 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
             SourceId::ALL
                 .map(|source| is_there(source).then(|| self.sources.picture(source, slot)).flatten()),
         );
-        for source in SourceId::ALL {
-            self.desk.hear(News::Signal(source, self.sources.signal(source)), now);
-        }
         // Both are asked, because each says it once.
         let is_wanted = self.out.air.queue.wants_key() | self.out.reel.queue.wants_key();
         let is_key = is_wanted || self.since_key >= KEY;

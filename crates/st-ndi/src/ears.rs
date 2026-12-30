@@ -7,8 +7,9 @@ use st_beside::sound::Heard;
 
 use crate::{Broadcast, Task, follow};
 
-/// So long after its slot began the sound may still come. Then it is silent.
-const WAITS: Duration = Duration::from_millis(200);
+/// So long after its slot began the sound may still come. Then it is silent. After a stall of 0.2 s the engine first makes
+/// the pictures that it missed.
+const WAITS: Duration = Duration::from_millis(400);
 /// So much is kept for a network that is held up: three seconds.
 const KEEPS: usize = 90;
 

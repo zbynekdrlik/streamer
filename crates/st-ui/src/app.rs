@@ -1,6 +1,5 @@
 //! Draws the page.
 
-mod asks;
 mod control;
 mod film;
 mod settings;

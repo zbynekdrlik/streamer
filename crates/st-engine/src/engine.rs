@@ -50,7 +50,7 @@ pub trait Sources {
     /// Whether PRE and POST have an address. One without has no picture.
     fn has_pages(&mut self, there: [bool; 2]);
 
-    /// What has come from the strih until now.
+    /// What has come from the strih until now, and how. It is asked for every slot that gets a picture.
     fn inputs(&self) -> Inputs;
 }
 
@@ -271,6 +271,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         let afterwards = if gets_better { CATCHES_UP } else { 0 };
         self.missed = tick.missed;
         let began = *self.began.get_or_insert(now);
+        let left_out = self.pictures.left_out;
         // They are over, so neither the time nor a command from after them changes anything in them.
         for missed in (1..=tick.missed).rev() {
             let shown = self.watcher.next(self.desk.state());
@@ -294,6 +295,9 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         for _ in 0..REQUESTS {
             let Ok(request) = self.requests.try_recv() else { break };
             self.desk.serve(request, now, &counted);
+        }
+        if self.pictures.left_out > left_out {
+            self.desk.hear(News::LeftOut, now);
         }
         if let Some((run, is_connected)) = self.out.air.news() {
             self.desk.hear(News::Connected { run, is_connected }, now);
@@ -321,6 +325,8 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         for source in SourceId::ALL {
             self.desk.hear(News::Signal(source, self.sources.signal(source)), now);
         }
+        let sound = self.sources.inputs().sound.map_or(Signal::Off, |it| it.signal);
+        self.desk.hear(News::Sound(sound), now);
         self.sound(shown, tick.slot);
         self.passed += 1;
         Ok(tick.missed.saturating_sub(afterwards))

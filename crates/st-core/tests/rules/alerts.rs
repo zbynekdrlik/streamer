@@ -26,6 +26,72 @@ fn a_missing_picture_is_told_where_somebody_would_see_it() {
     assert_eq!(texts, ["PRE nemá obraz (vysiela sa)", "PRO nemá obraz (je v náhľade)"]);
 }
 
+/// PRE and POST have their own sound.
+#[test]
+fn sound_that_does_not_come_is_told_where_somebody_would_miss_it() {
+    let mut bench = Bench::new();
+    let told = |bench: &Bench| bench.state().alerts.iter().map(|it| it.text.clone()).collect::<Vec<_>>();
+    for signal in [Signal::Lost, Signal::Late, Signal::Off] {
+        bench.hear(News::Sound(signal));
+        assert_eq!(alerts(&bench), [(AlertCode::NoSound, Some(Pro))]);
+        assert_eq!(told(&bench), ["PRO nemá zvuk (je v náhľade)"]);
+    }
+    bench.deck(&cut_to(Pro));
+    assert_eq!(told(&bench), ["PRO nemá zvuk (vysiela sa)"]);
+    bench.deck(&cut_to(Post)).deck(&preview(Pre));
+    assert_eq!(alerts(&bench), [], "PRO is neither on the air nor next");
+    bench.deck(&preview(Pro)).hear(News::Sound(Signal::Ok));
+    assert_eq!(alerts(&bench), []);
+}
+
+/// The bar of the page, the icon and dcontroller have room for one.
+#[test]
+fn what_the_viewers_do_not_get_is_told_first() {
+    let mut bench = Bench::with(Wanted { preview: Pro, is_forgotten: true, ..Wanted::default() });
+    bench.hear(News::Signal(Pre, Signal::Lost)).hear(News::Signal(Pro, Signal::Lost));
+    bench.hear(News::Sound(Signal::Lost)).hear(News::Room(Some(0))).hear(News::LeftOut);
+    bench.wait(1_000).hear(News::LeftOut);
+    let before = [
+        (AlertCode::Forgotten, None),
+        (AlertCode::NoPicture, Some(Pre)),
+        (AlertCode::PicturesMissing, None),
+        (AlertCode::NoPicture, Some(Pro)),
+        (AlertCode::NoSound, Some(Pro)),
+        (AlertCode::DiskLow, None),
+    ];
+    assert_eq!(alerts(&bench), before);
+    bench.deck(&broadcast(true)).deck(&record(true)).connected(true).connected(false).recorded(None);
+    let down = [(AlertCode::BroadcastDown, None), (AlertCode::RecordingFailed, None)];
+    assert_eq!(alerts(&bench), [&down[..], &before[1..]].concat());
+}
+
+#[test]
+fn pictures_that_are_missing_again_and_again_are_told_for_a_minute() {
+    let missing = [(AlertCode::PicturesMissing, None)];
+    let mut bench = Bench::new();
+    bench.hear(News::LeftOut);
+    assert_eq!(alerts(&bench), [], "once is over before anybody reads it");
+    bench.wait(60_000).hear(News::LeftOut);
+    assert_eq!(alerts(&bench), [], "the one before is long over");
+    bench.wait(59_999).hear(News::LeftOut);
+    assert_eq!(alerts(&bench), missing);
+    assert_eq!(bench.state().alerts[0].text, "Počítač nestíha, opakovane chýbajú obrazy");
+    assert_eq!(alerts(bench.wait(59_999)), missing);
+    assert_eq!(alerts(bench.wait(1)), []);
+}
+
+/// The engine makes up for one stall in steps. It goes on without an end where each picture is left out, and that is no
+/// single stall any more.
+#[test]
+fn one_stall_is_no_alert() {
+    let mut bench = Bench::new();
+    for _ in 0..4 {
+        assert_eq!(alerts(bench.hear(News::LeftOut)), []);
+        bench.wait(333);
+    }
+    assert_eq!(alerts(bench.hear(News::LeftOut)), [(AlertCode::PicturesMissing, None)]);
+}
+
 #[test]
 fn an_outage_and_a_recording_that_fails_are_told() {
     let mut bench = Bench::new();

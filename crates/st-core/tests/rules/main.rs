@@ -40,6 +40,7 @@ impl Bench {
         for source in SourceId::ALL {
             streamer.hear(News::Signal(source, Signal::Ok), now);
         }
+        streamer.hear(News::Sound(Signal::Ok), now);
         Self { streamer, now }
     }
 

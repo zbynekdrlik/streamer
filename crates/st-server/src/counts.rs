@@ -5,7 +5,7 @@ use aide::axum::routing::get_with;
 use aide::transform::TransformOperation;
 use axum::Json;
 use axum::extract::State as Shared;
-use st_api::{Ask, Computer, Failed, Inputs, Outputs, StreamerApi};
+use st_api::{Ask, Computer, Failed, Inputs, NdiOutput, Outputs, StreamerApi};
 use wstack_state::Link;
 
 use crate::{Ndi, Pulse};
@@ -28,6 +28,22 @@ impl Counts {
             .api_route("/computer", get_with(computer, |op| say(op, "How the computer and its programs are")))
             .with_state(self)
     }
+
+    pub(crate) async fn outputs(&self) -> Result<Outputs, Failed> {
+        let mut outputs: Outputs = self.link.ask(Ask::Outputs).await?;
+        if let Some(ndi) = &self.ndi {
+            outputs.ndi = ndi.now();
+        }
+        Ok(outputs)
+    }
+
+    /// How NDI goes, and none in it when it is gone. None while nobody knows it.
+    pub(crate) async fn ndi(&self) -> Option<Option<NdiOutput>> {
+        match &self.ndi {
+            Some(ndi) => ndi.now().map(Some).or_else(|| ndi.is_gone().then_some(None)),
+            None => self.outputs().await.ok().map(|it| it.ndi),
+        }
+    }
 }
 
 async fn inputs(Shared(counts): Shared<Counts>) -> Result<Json<Inputs>, Failed> {
@@ -35,11 +51,7 @@ async fn inputs(Shared(counts): Shared<Counts>) -> Result<Json<Inputs>, Failed> 
 }
 
 async fn outputs(Shared(counts): Shared<Counts>) -> Result<Json<Outputs>, Failed> {
-    let mut outputs: Outputs = counts.link.ask(Ask::Outputs).await?;
-    if let Some(ndi) = counts.ndi {
-        outputs.ndi = ndi.now();
-    }
-    Ok(Json(outputs))
+    counts.outputs().await.map(Json)
 }
 
 async fn computer(Shared(counts): Shared<Counts>) -> Json<Computer> {

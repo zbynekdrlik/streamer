@@ -47,7 +47,7 @@ pub struct Engine {
 pub fn router(version: &str, identity: Identity, engine: Engine, beside: Router) -> Router {
     let Engine { link, ears, eyes, ndi, pulse } = engine;
     let counts = Counts { link: link.clone(), ndi, pulse };
-    let beside = beside.merge(rig::routes(version, identity, link.clone())).merge(page::routes());
+    let beside = beside.merge(rig::routes(version, identity, counts.clone())).merge(page::routes());
     let door = Door::new(link).domains(DOMAINS);
     let about = Info {
         title: "streamer".into(),

@@ -2,8 +2,8 @@
 
 use jiff::tz::TimeZone;
 use st_api::{
-    Command, NdiOutput, OnAir, OnArgs, Outputs, PictureInput, PicturesMade, Resends, Settings, Signal,
-    SoundInput, SourceId, State, Switch, Writing,
+    AlertCode, Command, NdiOutput, OnAir, OnArgs, Outputs, PictureInput, PicturesMade, PreviewArgs, Resends,
+    Settings, Signal, SoundInput, SourceId, State, Switch, Writing,
 };
 use st_core::{News, Now, Setup, Streamer, Wanted};
 use st_desk::Counts;
@@ -211,6 +211,21 @@ fn the_pictures_of_the_strih_are_counted() {
     bench.pretend(three).pretend(Pretended::Signal(SourceId::Pro, Signal::Late)).wait(1_000);
     assert_eq!(counts(&bench), (Signal::Late, 204, 147, 93, 57, Some(36)));
     assert_eq!((bench.sound().lost, bench.sound().signal), (0, Signal::Ok));
+}
+
+#[test]
+fn silence_and_pictures_that_are_missing_again_are_told() {
+    let mut bench = Bench::new();
+    let told = |bench: &Bench| bench.state().alerts.iter().map(|it| it.code).collect::<Vec<_>>();
+    let pro = Command::Preview(PreviewArgs { source: SourceId::Pro });
+    bench.streamer.apply(&pro, "deck", bench.now).unwrap();
+    let sound = |signal| Pretended::Missing(Missing { sound: Some(signal), ..Missing::default() });
+    assert_eq!(told(bench.pretend(sound(Signal::Lost))), [AlertCode::NoSound]);
+    assert_eq!(told(bench.pretend(sound(Signal::Ok))), []);
+    let left_out = Pretended::Trouble(Trouble { left_out: 1, ..Trouble::default() });
+    assert_eq!(told(bench.pretend(left_out.clone()).wait(2_000)), []);
+    assert_eq!(told(bench.pretend(left_out).wait(2_000)), [AlertCode::PicturesMissing]);
+    assert_eq!(told(bench.wait(60_000)), []);
 }
 
 #[test]

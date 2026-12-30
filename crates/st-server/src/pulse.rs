@@ -19,8 +19,12 @@ const FRESH: Duration = Duration::from_millis(900);
 const STALE: Duration = Duration::from_secs(5);
 /// The time between these two.
 const BETWEEN: Duration = Duration::from_millis(200);
-/// systemd and the driver of the graphics card answer at once. After this they hang.
+/// systemd answers at once. After this it hangs. dcontroller and the icon wait two seconds for a status with it.
+const SYSTEMD: Duration = Duration::from_secs(1);
+/// The same for the driver of the graphics card, for which only the page asks.
 const PATIENCE: Duration = Duration::from_secs(2);
+/// One that ended by itself twice within this time ends again and again, for as long after the last time.
+const MINUTE: Duration = Duration::from_secs(60);
 
 /// Looks how the computer is, when somebody asks. A copy is the same one.
 #[derive(Clone)]
@@ -28,17 +32,38 @@ pub struct Pulse(Source);
 
 #[derive(Clone)]
 enum Source {
-    Here(Arc<Mutex<Here>>),
+    Here(Arc<Here>),
     Pretended(watch::Receiver<Computer>),
 }
 
-/// This computer.
+/// This computer. How it is and how its programs run are asked for apart: a graphics card that hangs holds nobody up who
+/// asks only for the programs.
 #[derive(Default)]
 struct Here {
-    last: Option<(Instant, Computer)>,
-    loads: Loads,
+    programs: Mutex<Programs>,
+    computer: Mutex<Busy>,
+}
+
+#[derive(Default)]
+struct Programs {
+    last: Option<(Instant, Vec<Program>)>,
+    ends: Vec<Ends>,
     /// Nobody knows how the programs run, and that is in the log.
     is_told: bool,
+}
+
+/// When a program ended by itself.
+struct Ends {
+    id: ProgramId,
+    last: Instant,
+    /// Until then it ends again and again.
+    until: Option<Instant>,
+}
+
+#[derive(Default)]
+struct Busy {
+    last: Option<(Instant, [Load; 2])>,
+    loads: Loads,
 }
 
 /// How busy and how hot it is. A thread of its own asks, because the driver of the graphics card can hang, and then it
@@ -63,24 +88,63 @@ impl Pulse {
         Self(Source::Pretended(computer))
     }
 
+    /// One whose graphics card never answers.
+    #[cfg(test)]
+    pub(crate) async fn stuck() -> Self {
+        let here = Here::default();
+        std::mem::forget(here.computer.lock().await);
+        Self(Source::Here(Arc::new(here)))
+    }
+
     pub(crate) async fn now(&self) -> Computer {
         match &self.0 {
-            Source::Here(here) => here.lock().await.now().await,
+            Source::Here(here) => here.now().await,
             Source::Pretended(computer) => computer.borrow().clone(),
+        }
+    }
+
+    /// Only how the programs run. None are known when systemd does not say it.
+    pub(crate) async fn programs(&self) -> Vec<Program> {
+        match &self.0 {
+            Source::Here(here) => here.programs.lock().await.now().await,
+            Source::Pretended(computer) => computer.borrow().programs.clone(),
         }
     }
 }
 
 impl Here {
-    async fn now(&mut self) -> Computer {
+    async fn now(&self) -> Computer {
+        let programs = async { self.programs.lock().await.now().await };
+        let loads = async { self.computer.lock().await.now().await };
+        let (programs, [processor, card]) = tokio::join!(programs, loads);
+        Computer { processor, card, programs }
+    }
+}
+
+impl Busy {
+    async fn now(&mut self) -> [Load; 2] {
+        if let Some((at, last)) = self.last
+            && at.elapsed() < FRESH
+        {
+            return last;
+        }
+        let is_stale = is_stale(self.last.map(|(at, _)| at.elapsed()));
+        let loads = self.loads.now(is_stale).await;
+        let now = [loads.processor, loads.card].map(load);
+        self.last = Some((Instant::now(), now));
+        now
+    }
+}
+
+impl Programs {
+    async fn now(&mut self) -> Vec<Program> {
         if let Some((at, last)) = &self.last
             && at.elapsed() < FRESH
         {
             return last.clone();
         }
-        let is_stale = is_stale(self.last.as_ref().map(|(at, _)| at.elapsed()));
-        let (said, loads) = tokio::join!(timeout(PATIENCE, ask()), self.loads.now(is_stale));
-        let programs = match said.unwrap_or_else(|_| Err(Error::other("it hangs"))) {
+        let said = timeout(SYSTEMD, ask()).await;
+        let mut now = match said.unwrap_or_else(|_| Err(Error::other("it hangs"))) {
             Ok(said) => {
                 if std::mem::take(&mut self.is_told) {
                     info!("systemd says again how the programs run");
@@ -94,9 +158,34 @@ impl Here {
                 Vec::new()
             }
         };
-        let now = Computer { processor: load(loads.processor), card: load(loads.card), programs };
+        self.remember(&mut now);
         self.last = Some((Instant::now(), now.clone()));
         now
+    }
+
+    /// One that ends again and again runs between two of its ends, and is not well for that.
+    fn remember(&mut self, now: &mut [Program]) {
+        let at = Instant::now();
+        // After a longer time nobody knows when it was.
+        let last = self.last.as_ref().filter(|(before, _)| at - *before < MINUTE);
+        let last = last.map(|(_, programs)| &programs[..]).unwrap_or_default();
+        for program in now {
+            let was = last.iter().find(|it| it.id == program.id).map_or(program.restarts, |it| it.restarts);
+            let known = self.ends.iter().position(|it| it.id == program.id).map(|n| self.ends.swap_remove(n));
+            let ends = match (program.restarts.saturating_sub(was), known) {
+                (0, None) => continue,
+                (0, Some(known)) => known,
+                (new, known) => {
+                    let is_again = new > 1 || known.is_some_and(|it| at - it.last < MINUTE);
+                    Ends { id: program.id, last: at, until: is_again.then(|| at + MINUTE) }
+                }
+            };
+            let is_failing = ends.until.is_some_and(|until| at < until);
+            if is_failing && matches!(program.state, Runs::Runs | Runs::Starts) {
+                (program.state, program.since_ms) = (Runs::Fails, None);
+            }
+            self.ends.push(ends);
+        }
     }
 }
 
@@ -153,7 +242,7 @@ fn load(it: rig_computer::Load) -> Load {
     Load { percent: it.percent, celsius: it.celsius }
 }
 
-fn unit(program: ProgramId) -> &'static str {
+pub(crate) fn unit(program: ProgramId) -> &'static str {
     match program {
         ProgramId::Engine => "streamer-engine.service",
         ProgramId::Out => "streamer-out.service",
@@ -261,15 +350,63 @@ mod tests {
                 since_ms: None,
                 restarts: 77,
             }],
-            ..Computer::default()
+            processor: Load { percent: Some(177), celsius: None },
+            card: Load::default(),
         };
-        let mut here = Here { last: Some((Instant::now(), known.clone())), is_told: true, ..Here::default() };
+        let here = Here {
+            programs: Mutex::new(Programs {
+                last: Some((Instant::now(), known.programs.clone())),
+                is_told: true,
+                ..Programs::default()
+            }),
+            computer: Mutex::new(Busy {
+                last: Some((Instant::now(), [known.processor, known.card])),
+                ..Busy::default()
+            }),
+        };
         tokio::time::advance(Duration::from_millis(899)).await;
         assert_eq!(here.now().await, known);
         tokio::time::advance(Duration::from_millis(1)).await;
-        assert_ne!(here.now().await, known);
-        // Whatever systemd said, that is the newest now.
-        assert_eq!(here.last.as_ref().map(|(at, _)| *at), Some(Instant::now()));
+        let asked = Instant::now();
+        let now = here.now().await;
+        assert_ne!((&now.programs, now.processor), (&known.programs, known.processor));
+        // Whatever systemd and the computer said, that is the newest now.
+        assert!(here.programs.lock().await.last.as_ref().is_some_and(|(at, _)| *at >= asked));
+        assert!(here.computer.lock().await.last.is_some_and(|(at, _)| at >= asked));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_that_ends_again_and_again_fails_also_while_it_runs() {
+        let mut programs = Programs::default();
+        let mut look = async |after_s: u64, state: Runs, restarts: u32| {
+            tokio::time::advance(Duration::from_secs(after_s)).await;
+            let other = Program { id: ProgramId::Out, state: Runs::Runs, since_ms: Some(1), restarts: 0 };
+            let mut now = [Program { id: ProgramId::Pages, state, since_ms: Some(7), restarts }, other];
+            programs.remember(&mut now);
+            programs.last = Some((Instant::now(), now.into()));
+            assert_eq!(now[1], other);
+            (now[0].state, now[0].since_ms)
+        };
+        let (runs, fails) = ((Runs::Runs, Some(7)), (Runs::Fails, None));
+        assert_eq!(look(0, Runs::Runs, 5).await, runs, "nobody knows when that was");
+        assert_eq!(look(59, Runs::Runs, 6).await, runs, "once is over");
+        assert_eq!(look(59, Runs::Runs, 7).await, fails);
+        assert_eq!(look(0, Runs::Starts, 7).await, fails);
+        assert_eq!(look(0, Runs::Off, 7).await, (Runs::Off, Some(7)), "somebody stopped it");
+        assert_eq!(look(59, Runs::Runs, 7).await, fails);
+        assert_eq!(look(1, Runs::Runs, 7).await, runs, "the last one was a minute ago");
+        assert_eq!(look(60, Runs::Runs, 9).await, runs, "nobody knows when that was either");
+        assert_eq!(look(1, Runs::Runs, 11).await, fails, "twice between two looks");
+        assert_eq!(look(1, Runs::Runs, 0).await, fails, "it was started by hand");
+        assert_eq!(look(59, Runs::Runs, 0).await, runs);
+        // It hangs after each start until its watchdog ends it.
+        assert_eq!(look(33, Runs::Runs, 1).await, runs);
+        for restarts in 2..5 {
+            assert_eq!(look(33, Runs::Runs, restarts).await, fails);
+            assert_eq!(look(0, Runs::Runs, restarts).await, fails);
+        }
+        assert_eq!(look(30, Runs::Runs, 4).await, fails);
+        assert_eq!(look(30, Runs::Runs, 5).await, runs, "a minute after the last one");
     }
 
     /// A computer in a folder: how long its cores were busy and how long idle, and a hot sensor of the processor.
@@ -311,7 +448,8 @@ mod tests {
         assert_eq!(load(first.card), Load { percent: Some(41), celsius: None });
         folder.cores(130, 170);
         assert_eq!(loads.now(false).await.processor.percent, Some(30));
-        let mut here = Here { loads: folder.loads(), ..Here::default() };
+        let busy = Mutex::new(Busy { loads: folder.loads(), ..Busy::default() });
+        let here = Here { computer: busy, ..Here::default() };
         assert_eq!(here.now().await.card.percent, Some(41));
         // After a pause only what happens between two looks counts, and here that is nothing.
         folder.cores(930, 170);
@@ -323,10 +461,9 @@ mod tests {
     #[tokio::test]
     async fn whoever_asks_for_the_first_time_or_after_a_pause_hears_how_busy_it_is() {
         // The real one, on which something happens all the time.
-        let mut here = Here::default();
+        let here = Here::default();
         assert!(here.now().await.processor.percent.is_some());
-        let (at, _) = here.last.as_mut().unwrap();
-        *at -= STALE + FRESH;
+        here.computer.lock().await.last.as_mut().unwrap().0 -= STALE + FRESH;
         let asked = Instant::now();
         assert!(here.now().await.processor.percent.is_some());
         assert!(asked.elapsed() >= BETWEEN);

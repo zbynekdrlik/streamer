@@ -44,6 +44,8 @@ pub struct World {
     absent: Vec<SourceId>,
     /// Those of which streamer has not heard yet how they are.
     news: Vec<SourceId>,
+    /// As streamer heard last how the sound of the strih comes.
+    heard: Option<Signal>,
     arrivals: Arrivals,
     departures: Departures,
     computer: Computer,
@@ -78,6 +80,7 @@ impl World {
             signals: SourceId::ALL.map(|source| (source, Signal::Ok)).into(),
             absent: vec![],
             news: SourceId::ALL.into(),
+            heard: None,
             arrivals: Arrivals::new(box_name, now),
             departures: Departures::new(box_name, now),
             computer: well(now.wall_ms),
@@ -129,13 +132,15 @@ impl World {
         };
         let mut news: Vec<_> =
             take(&mut self.news).into_iter().map(|source| News::Signal(source, signal(source))).collect();
+        let sound = self.arrivals.sound;
+        news.extend((self.heard.replace(sound) != Some(sound)).then_some(News::Sound(sound)));
         news.extend(self.broadcast(wanted, now.run_ms));
         news.extend(self.record(wanted, now.wall_ms).into_iter().flatten());
         let is_heard = std::mem::replace(&mut self.room.1, true);
         news.extend((!is_heard).then_some(News::Room(Some(self.room.0))));
         let is_connected = self.broadcast.is_some_and(|air| air.is_connected);
         let file = self.recording.as_ref().and_then(|recording| recording.file.as_deref());
-        self.departures.follow(now, is_connected, file);
+        news.extend(self.departures.follow(now, is_connected, file).then_some(News::LeftOut));
         news
     }
 

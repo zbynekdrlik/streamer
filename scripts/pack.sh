@@ -15,11 +15,11 @@ if [ -e "$to" ]; then
 fi
 
 scripts/build-ui.sh
-cargo build --release --locked -p st-engine -p st-out -p st-view
+cargo build --release --locked -p st-engine -p st-ndi -p st-out -p st-view
 cargo build --release --locked -p st-server --features ui
 cargo build --release --locked -p st-tray --features gtk
 mkdir -p "$to"/{bin,systemd}
-install -m 755 "${CARGO_TARGET_DIR:-target}"/release/streamer-{engine,out,server,tray,view} "$to/bin/"
+install -m 755 "${CARGO_TARGET_DIR:-target}"/release/streamer-{engine,ndi,out,server,tray,view} "$to/bin/"
 scripts/pack-pages.sh "$to/pages"
 # The simulator is not for a stream computer.
 find systemd -type f ! -name '*-sim.service' -exec install -m 644 -t "$to/systemd" {} +

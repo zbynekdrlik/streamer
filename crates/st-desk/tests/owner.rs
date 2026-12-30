@@ -54,13 +54,17 @@ fn open(folder: Option<PathBuf>) -> io::Result<Desk> {
 }
 
 fn open_with(settings: Settings, folder: Option<PathBuf>) -> io::Result<Desk> {
+    open_at(settings, folder, at(0))
+}
+
+fn open_at(settings: Settings, folder: Option<PathBuf>, now: Now) -> io::Result<Desk> {
     let setup = Setup {
         version: "1.2.3".into(),
         box_name: "stream-test".into(),
         settings,
         people: vec!["companion".into()],
     };
-    Desk::open(setup, folder, at(0))
+    Desk::open(setup, folder, now)
 }
 
 fn folder() -> (TempDir, PathBuf) {
@@ -215,6 +219,50 @@ fn a_new_start_goes_on_with_what_was_wanted() {
     drop(desk);
     let desk = open(Some(path)).unwrap();
     assert_eq!((desk.state().program, has(desk.state(), AlertCode::Forgotten)), (SourceId::Post, false));
+}
+
+/// What was on the air at the last service, PRO too, does not come back days later by itself.
+#[tokio::test]
+async fn a_start_long_after_the_end_begins_anew() {
+    const MINUTE: u64 = 60_000;
+    const HOUR: u64 = 60 * MINUTE;
+    let (_folder, path) = folder();
+    let wall = |wall_ms| Now { wall_ms, run_ms: 0 };
+    let start = |now| open_at(usual(), Some(path.clone()), now).unwrap();
+    let is_on = |desk: &Desk| {
+        let state = desk.state();
+        assert!(!has(state, AlertCode::Forgotten));
+        (state.program, state.preview, state.broadcast.on, state.recording.on)
+    };
+    let service = (SourceId::Pro, SourceId::Pre, true, true);
+    let mut desk = start(wall(20 * HOUR));
+    assert_eq!(save(&mut desk, 1000, 400).await, Changed::Done);
+    ask(&mut desk, program("pro"), DECK, wall(20 * HOUR));
+    ask(&mut desk, broadcast(true), DECK, wall(20 * HOUR));
+    // Nobody does anything for four hours.
+    desk.step(Now { wall_ms: 20 * HOUR, run_ms: 5_000 });
+    desk.step(Now { wall_ms: 24 * HOUR + MINUTE - 1, run_ms: 4 * HOUR });
+    assert_eq!(is_on(&desk), service);
+    drop(desk);
+
+    assert_eq!(is_on(&start(wall(25 * HOUR))), service, "a repair in the middle of a service");
+    assert_eq!(is_on(&start(wall(HOUR))), service, "somebody has put the clock back");
+    let desk = start(wall(25 * HOUR + 1));
+    assert_eq!(is_on(&desk), (SourceId::Pre, SourceId::Post, false, false));
+    assert_eq!(desk.settings().fade_ms, 400, "those hold for good");
+}
+
+/// 0.15.1 did not say when it ran.
+#[test]
+fn a_file_that_does_not_say_when_is_an_old_one() {
+    let (_folder, path) = folder();
+    fs::create_dir_all(&path).unwrap();
+    let kept = json!({"program": "pro", "preview": "test", "broadcast": {"on": true, "run": 3}});
+    fs::write(path.join("wanted.json"), kept.to_string()).unwrap();
+    let now = Now { wall_ms: 1_798_646_400_000, run_ms: 0 };
+    let desk = open_at(usual(), Some(path), now).unwrap();
+    assert_eq!((desk.state().program, desk.state().broadcast.on), (SourceId::Pre, false));
+    assert!(!has(desk.state(), AlertCode::Forgotten));
 }
 
 #[tokio::test]

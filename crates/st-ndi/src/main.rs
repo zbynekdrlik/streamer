@@ -66,8 +66,6 @@ fn main() -> anyhow::Result<()> {
     // The first port of NDI is its: receivers remember it.
     let mut outputs = Outputs::new(Arc::new(broadcast), Arc::clone(&ndi) as _, rate, &[OUTPUT]);
     let ended = send(&mut outputs, args.name, &end);
-    // What it ends for has nothing to do with nstack.
-    start_mark::take_back();
     outputs.end(Instant::now() + PATIENCE);
     ended
 }
@@ -95,6 +93,7 @@ fn end() -> anyhow::Result<Receiver<()>> {
     tokio::spawn(async move {
         let [end, interrupt] = &mut asked;
         tokio::select! { _ = end.recv() => {}, _ = interrupt.recv() => {} }
+        // The mark of an nstack that hangs stays, else the next start would hang at once.
         start_mark::take_back();
         let _ = to.send(());
     });

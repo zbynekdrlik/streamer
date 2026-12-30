@@ -372,7 +372,7 @@ fn heard(config: &[u8], sound: &[st_send::Sound], source: SourceId) -> Vec<f64> 
 fn everybody_hears_the_settings_first_and_when_they_change() {
     let mut bench = Bench::new();
     bench.beats(3);
-    assert_eq!(bench.rig.0.lock().unwrap().delays, [(55, FIRST)]);
+    assert_eq!(bench.rig.0.lock().unwrap().delays, [(65, FIRST)]);
     assert_eq!(
         (*bench.free.borrow_and_update(), bench.pages.borrow_and_update().clone()),
         (5_000_000_000, Wants::default())
@@ -382,7 +382,7 @@ fn everybody_hears_the_settings_first_and_when_they_change() {
     let _same = bench.ask("settings", set);
     bench.beats(3);
     // The slot of the command has it already.
-    assert_eq!(bench.rig.0.lock().unwrap().delays, [(55, FIRST), (300, FIRST + 3)]);
+    assert_eq!(bench.rig.0.lock().unwrap().delays, [(65, FIRST), (300, FIRST + 3)]);
     assert_eq!(*bench.free.borrow_and_update(), 20_000_000_000);
     let wants = |reloads| Wants { addresses: ["http://a/".into(), "http://b/".into()], reloads };
     assert_eq!(*bench.pages.borrow_and_update(), wants([0, 0]));

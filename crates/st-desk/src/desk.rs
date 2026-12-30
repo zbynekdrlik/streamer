@@ -50,7 +50,9 @@ struct Usable(SettingsArgs);
 impl TryFrom<SettingsArgs> for Usable {
     type Error = Refused;
 
-    fn try_from(settings: SettingsArgs) -> Result<Self, Refused> {
+    fn try_from(mut settings: SettingsArgs) -> Result<Self, Refused> {
+        // Until 0.15.0 the smallest one was 55.
+        settings.sound_ms = settings.sound_ms.map(|it| it.max(*Settings::SOUND_MS.start()));
         check(&settings).map(|()| Self(settings))
     }
 }

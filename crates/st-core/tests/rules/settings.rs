@@ -53,7 +53,7 @@ fn what_cannot_be_is_refused_and_changes_nothing() {
         ("fadeMs", |n| SettingsArgs { fade_ms: Some(n), ..NONE }, 0, 10_000),
         ("tailMs", |n| SettingsArgs { tail_ms: Some(n), ..NONE }, 0, 600_000),
         ("keepFreeGb", |n| SettingsArgs { keep_free_gb: Some(n), ..NONE }, 1, 10_000),
-        ("soundMs", |n| SettingsArgs { sound_ms: Some(n), ..NONE }, 55, 9000),
+        ("soundMs", |n| SettingsArgs { sound_ms: Some(n), ..NONE }, 65, 9000),
     ];
     for (field, args, least, most) in numbers {
         for value in least.checked_sub(1).into_iter().chain([most + 1]) {
@@ -125,7 +125,7 @@ fn a_tool_sets_nothing_during_a_service() {
     for command in [&other, &reload(Pre)] {
         assert_eq!(bench.ask(TOOL, command), Err(Refused::PeopleOnly));
     }
-    assert_eq!((bench.streamer.settings().sound_ms, bench.streamer.reloads()), (55, [1, 0]));
+    assert_eq!((bench.streamer.settings().sound_ms, bench.streamer.reloads()), (65, [1, 0]));
     bench.ask(TOOL, &set(&address)).expect("that is no change");
     for client in [DECK, PAGE] {
         bench.ask(client, &other).unwrap();

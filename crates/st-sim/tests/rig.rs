@@ -82,7 +82,7 @@ async fn settings(address: SocketAddr) -> (Value, String) {
 /// All of them, with a fade of this length.
 fn config(fade_ms: impl Into<Value>) -> Value {
     json!({
-        "version": 2, "fadeMs": fade_ms.into(), "pre": "http://a/pre", "post": "http://a/post", "tailMs": 30_000, "keepFreeGb": 5, "soundMs": 55,
+        "version": 2, "fadeMs": fade_ms.into(), "pre": "http://a/pre", "post": "http://a/post", "tailMs": 30_000, "keepFreeGb": 5, "soundMs": 65,
     })
 }
 
@@ -331,7 +331,7 @@ async fn wrong_settings_are_refused_with_the_field() {
         (config(-1), "fadeMs"),
         (other("tailMs", 600_001), "tailMs"),
         (other("keepFreeGb", 0), "keepFreeGb"),
-        (other("soundMs", 54), "soundMs"),
+        (other("soundMs", 64), "soundMs"),
         (other("pre", "presenter"), "pre"),
         (other("post", "ftp://a/"), "post"),
         (short, "soundMs"),

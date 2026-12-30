@@ -144,7 +144,7 @@ mod tests {
     }
 
     fn comes(live: &Live<()>, n: u64) {
-        live.dante.tape.write(TIMING.begin(Slot(FIRST.0 + n)), &part(n));
+        live.dante.tape.write(TIMING.heard(Slot(FIRST.0 + n)), &part(n));
     }
 
     #[test]

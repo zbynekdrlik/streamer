@@ -34,7 +34,7 @@ fn mixes(folder: &Path, hears: &Arc<Tape>, sends: &Arc<Tape>) -> Taped {
         .network_rate(NETWORK)
         // As streamer's. Another one would be made to fit in whole blocks.
         .network_latency_ns(1_000_000)
-        .receive_buffer_ns(12_041_666)
+        .receive_buffer_ns(22_041_666)
         .ports(Ports { arc: 4441, cmc: 8801, flows: 4456 })
         .process_id(1)
         .subscribe(1, "PGM L", "streamer-test")
@@ -99,8 +99,8 @@ fn whoever_mixes_hears_the_program_again_at_its_time() {
             break;
         }
     }
-    // As long as it waits here, and 13.04 ms on each of the two ways.
-    let expected = (147.0 + 150.0 + 2.0 * 13.04) * 48.0;
+    // As long as it waits here, and 23.04 ms on each of the two ways, of which 10 ms are not on top on the way here.
+    let expected = (147.0 + 150.0 + 2.0 * 23.04 - 10.0) * 48.0;
     assert!(
         seen.len() == 30 && seen.iter().all(|late| (late - expected).abs() < 3.0),
         "{seen:?}, not {expected}"

@@ -208,7 +208,7 @@ curl -X POST http://<streamer>/api/v1/take -H 'x-client: companion' -H 'content-
 | `pre`, `post` | an address with `http://` or `https://`, or empty | the web page that is PRE or POST. Another address closes the page that was there: its last picture stays, without sound, until the new one is drawn, also with an empty address between them. An empty one is no page: the picture is black, and `signal` is `off` |
 | `tailMs` | 0 to 600,000 | how long the [recording](#recording) goes on after POST came on the air or the broadcast ended. An end that is known already does not move |
 | `keepFreeGb` | 1 to 10,000 | so many GB of the disk stay free of recordings |
-| `soundMs` | 55 to 9000 | how long after it was heard the sound of the strih goes out. More makes it later against the picture |
+| `soundMs` | 65 to 9000 | how long after it was heard the sound of the strih goes out. More makes it later against the picture |
 
 What nobody has changed is as the computer says it, in the options of `streamer-engine`.
 

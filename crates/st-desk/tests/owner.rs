@@ -302,13 +302,25 @@ fn a_page_is_loaded_anew_only_when_somebody_asks_for_it() {
 fn it_does_not_start_with_options_that_cannot_be() {
     let wrong = [
         Settings { fade_ms: 10_001, ..usual() },
-        Settings { sound_ms: 54, ..usual() },
+        Settings { sound_ms: 64, ..usual() },
         Settings { pre: "presenter".into(), ..usual() },
     ];
     for settings in wrong {
         let refused = open_with(settings, None).err().unwrap();
         assert_eq!(refused.kind(), io::ErrorKind::InvalidInput, "{refused}");
     }
+}
+
+/// Until 0.15.0 the sound could go out 55 ms after it was heard.
+#[test]
+fn a_delay_that_is_too_short_by_now_does_not_take_the_other_settings_along() {
+    let (_folder, path) = folder();
+    let before = json!({"soundMs": 55, "post": "http://post/", "tailMs": 7000});
+    fs::create_dir_all(&path).unwrap();
+    fs::write(path.join("settings.json"), before.to_string()).unwrap();
+    let desk = open(Some(path)).unwrap();
+    let expected = Settings { sound_ms: 65, post: "http://post/".into(), tail_ms: 7000, ..usual() };
+    assert_eq!(*desk.settings(), expected);
 }
 
 /// Then a newer streamer can come with another length.

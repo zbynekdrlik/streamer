@@ -221,7 +221,7 @@ async fn a_setting_holds_at_once() {
     let (status, answer) = post(address, "/settings", json!({"soundMs": 10})).await;
     assert_eq!((status, &answer["error"]["code"]), (400, &json!("bad_request")), "{answer}");
     let message = answer["error"]["message"].as_str().unwrap();
-    assert!(["soundMs", "10", "55", "9000"].iter().all(|word| message.contains(word)), "{message}");
+    assert!(["soundMs", "10", "65", "9000"].iter().all(|word| message.contains(word)), "{message}");
 }
 
 #[tokio::test]

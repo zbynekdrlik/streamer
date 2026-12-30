@@ -3,6 +3,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use clap::Parser;
+use st_api::Settings;
 use st_core::Setup;
 use st_server::{Ears, Engine, Eyes, Identity, Pulse};
 use tracing_subscriber::EnvFilter;
@@ -23,6 +24,12 @@ struct Args {
     /// How long a fade takes in ms, until the settings say something else.
     #[arg(long, default_value_t = 2000)]
     fade_ms: u32,
+    /// The address of the page that is PRE, until the settings say another one. Nobody opens it.
+    #[arg(long, default_value = "http://presenter.lan/stream/pre")]
+    pre: String,
+    /// The same for POST.
+    #[arg(long, default_value = "http://presenter.lan/stream/post")]
+    post: String,
     /// The folder for what is on and for the settings. Without it a new start begins from the beginning.
     #[arg(long)]
     keep: Option<PathBuf>,
@@ -46,7 +53,7 @@ async fn main() -> anyhow::Result<()> {
     let setup = Setup {
         version: version.into(),
         box_name: args.box_name,
-        fade_ms: args.fade_ms,
+        settings: Settings { fade_ms: args.fade_ms, pre: args.pre, post: args.post, ..Settings::default() },
         people: args.people,
     };
     let simulator = st_sim::start(setup, args.keep)?;
@@ -58,7 +65,8 @@ async fn main() -> anyhow::Result<()> {
         ndi: None,
         pulse: Pulse::pretended(simulator.computer),
     };
-    let router = st_server::router(version, identity, engine, st_sim::control(simulator.pretend));
+    let router =
+        st_server::router(version, identity, engine, st_sim::control(simulator.pretend, simulator.pages));
     st_server::run(args.listen, router).await?;
     Ok(())
 }

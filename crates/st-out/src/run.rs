@@ -9,7 +9,7 @@ use st_beside::{connected, hear, say};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
-use tokio::time::sleep;
+use tokio::time::timeout;
 use tracing::{error, info, warn};
 
 use crate::space::Disk;
@@ -32,11 +32,11 @@ pub async fn run<D: Disk>(socket: &Path, mut writer: Writer<D>, ends: impl Futur
         info!("the engine is there");
         let (from, mut to) = engine.into_split();
         let (note, notes) = unbounded_channel();
-        let room = writer.room();
+        let (room, changed) = (writer.room(), writer.room_changed());
         let why = tokio::select! {
             why = listen(from, &mut writer, &note) => why,
             why = tell(&mut to, notes, &mut finished) => why,
-            never = look(room, &note) => match never {},
+            never = look(room, changed, &note) => match never {},
             () = &mut ends => return close(writer, to, finished).await,
         };
         warn!("the engine is gone: {why}");
@@ -95,9 +95,10 @@ async fn tell(
     }
 }
 
-/// Asks again and again how it stands with the disk. Nobody waits for it but this.
+/// Asks again and again how it stands with the disk, and at once after `changed`. Nobody waits for it but this.
 async fn look(
     room: impl Fn() -> Answer + Send + Clone + 'static,
+    changed: impl AsyncFn(),
     note: &UnboundedSender<Answer>,
 ) -> Infallible {
     loop {
@@ -110,17 +111,18 @@ async fn look(
         if let Ok(room) = told.await {
             let _ = note.send(room);
         }
-        sleep(ROOM).await;
+        let _ = timeout(ROOM, changed()).await;
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::future::pending;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
 
     use tokio::runtime::Builder;
-    use tokio::time::{Instant, timeout};
+    use tokio::time::{Instant, sleep, timeout};
 
     use st_beside::reel::Room;
 
@@ -136,10 +138,22 @@ mod tests {
         let asks = move || Answer::Room(room(left.fetch_add(1, Ordering::Relaxed)));
         let (note, mut notes) = unbounded_channel();
         let began = Instant::now();
-        tokio::spawn(async move { look(asks, &note).await });
+        tokio::spawn(async move { look(asks, pending::<()>, &note).await });
         for n in 0..3 {
             assert_eq!(notes.recv().await, Some(Answer::Room(room(n))));
             assert_eq!(began.elapsed().as_secs(), 2 * n);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_room_is_said_at_once_when_it_is_another_one() {
+        let (note, mut notes) = unbounded_channel();
+        let changes = async || sleep(Duration::from_millis(300)).await;
+        let began = Instant::now();
+        tokio::spawn(async move { look(|| Answer::Room(room(1)), changes, &note).await });
+        for n in 0..3 {
+            notes.recv().await.unwrap();
+            assert_eq!(began.elapsed().as_millis(), 300 * n);
         }
     }
 
@@ -153,7 +167,8 @@ mod tests {
         };
         let (note, mut notes) = unbounded_channel();
         let runtime = Builder::new_current_thread().enable_all().build().unwrap();
-        let looks = runtime.block_on(async { timeout(Duration::from_millis(50), look(asks, &note)).await });
+        let looks = runtime
+            .block_on(async { timeout(Duration::from_millis(50), look(asks, pending::<()>, &note)).await });
         assert!(looks.is_err() && notes.try_recv().is_err());
         drop(runtime);
         drop(goes_on);

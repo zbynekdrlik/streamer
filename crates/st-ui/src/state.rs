@@ -3,11 +3,12 @@
 use std::cmp::Ordering;
 
 use st_api::{
-    AlertCode, Computer, Inputs, Load, OnAir, Outputs, PictureInput, Program, ProgramId, Runs, Signal,
-    SourceId, State, Writing,
+    AlertCode, Computer, Inputs, Load, OnAir, Outputs, PictureInput, Program, ProgramId, Runs, Settings,
+    Signal, SourceId, State, Writing,
 };
 
 use crate::control::{Mood, signal};
+use crate::settings::short;
 use crate::words;
 
 /// One line. What is empty is not shown.
@@ -185,11 +186,18 @@ pub fn arrives(state: &State, inputs: Option<&Inputs>, missing_ms: Option<u64>) 
     let about = "z Dante, v programe spolu s obrazom";
     let heard = Fact::new(mood, "Zvuk", says).about(about).more(more);
 
-    let page = |name, source| {
-        let (mood, says) = comes(signal(state, source));
-        Fact::new(mood, name, says).told(no_picture(source))
+    let page = |name, source, address: fn(&Settings) -> &String| {
+        let address = state.settings.as_ref().map(|it| short(address(it)));
+        // Somebody wanted none, and that is no trouble.
+        let (mood, says) = match address {
+            Some("") => (Mood::Off, "bez adresy"),
+            _ => comes(signal(state, source)),
+        };
+        Fact::new(mood, name, says).about(address.unwrap_or_default()).told(no_picture(source))
     };
-    vec![from_strih, heard, page("Stránka PRE", SourceId::Pre), page("Stránka POST", SourceId::Post)]
+    let pre = page("Stránka PRE", SourceId::Pre, |it| &it.pre);
+    let post = page("Stránka POST", SourceId::Post, |it| &it.post);
+    vec![from_strih, heard, pre, post]
 }
 
 /// The last answers about what goes out, so that it is known how much of it goes in a second.
@@ -376,8 +384,11 @@ fn disk(state: &State, outputs: Option<&Outputs>) -> Fact {
         None => Fact::new(Mood::Off, name, UNKNOWN),
         Some(0) if free == Some(None) => Fact::new(Mood::Bad, name, "chýba").told(is_low),
         Some(hours) => {
+            let kept = state.settings.as_ref().map(|it| u64::from(it.keep_free_gb) * 1_000_000_000);
+            let is_full = free.flatten().zip(kept).is_some_and(|(free, kept)| free <= kept);
             let about = free.flatten().map(|free| format!("{} voľných", words::size(free)));
-            Fact::new(if is_low { Mood::Bad } else { Mood::Good }, name, words::fits(hours))
+            let says = if is_full { "plný".into() } else { words::fits(hours) };
+            Fact::new(if is_low { Mood::Bad } else { Mood::Good }, name, says)
                 .about(about.unwrap_or_default())
                 .told(is_low)
         }

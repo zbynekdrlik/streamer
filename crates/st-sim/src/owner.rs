@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::tz::TimeZone;
-use st_api::{Computer, StreamerApi};
+use st_api::{Computer, Settings, StreamerApi};
+use st_beside::pages::Wants;
 use st_beside::sound::{Sounds, sounds};
 use st_core::{News, Setup};
 use st_desk::{Clock, Desk};
@@ -31,6 +32,13 @@ pub struct Simulator {
     pub sounds: Sounds,
     /// How the computer is.
     pub computer: watch::Receiver<Computer>,
+    /// Which pages would be drawn.
+    pub pages: watch::Receiver<Wants>,
+}
+
+fn wants(desk: &Desk) -> Wants {
+    let Settings { pre, post, .. } = desk.settings();
+    Wants { addresses: [pre.clone(), post.clone()], reloads: desk.reloads() }
 }
 
 /// Starts it. What is wanted and the settings are kept in `folder`, or nowhere without one. Has to be called inside of tokio.
@@ -43,8 +51,17 @@ pub fn start(setup: Setup, folder: Option<PathBuf>) -> io::Result<Simulator> {
     let (pretend, pretended) = mpsc::channel(8);
     let sounds = sounds();
     let (tell, computer) = watch::channel(world.computer().clone());
-    tokio::spawn(own(desk, world, clock, requests, pretended, sounds.clone(), tell));
-    Ok(Simulator { link, pretend, sounds, computer })
+    let (draw, pages) = watch::channel(wants(&desk));
+    let shown = Shown { sounds: sounds.clone(), computer: tell, pages: draw };
+    tokio::spawn(own(desk, world, clock, requests, pretended, shown));
+    Ok(Simulator { link, pretend, sounds, computer, pages })
+}
+
+/// What there is beside the state, see [`Simulator`].
+struct Shown {
+    sounds: Sounds,
+    computer: watch::Sender<Computer>,
+    pages: watch::Sender<Wants>,
 }
 
 async fn own(
@@ -53,8 +70,7 @@ async fn own(
     clock: Clock,
     mut requests: mpsc::Receiver<Request<StreamerApi>>,
     mut pretended: mpsc::Receiver<Pretended>,
-    sounds: Sounds,
-    computer: watch::Sender<Computer>,
+    shown: Shown,
 ) {
     let mut pictures = interval(PICTURE);
     pictures.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -63,21 +79,25 @@ async fn own(
         tokio::select! {
             _ = pictures.tick() => {
                 slot += 1;
-                if sounds.receiver_count() > 0 {
-                    let _ = sounds.send(Arc::new(tones::heard(desk.state(), slot)));
+                if shown.sounds.receiver_count() > 0 {
+                    let _ = shown.sounds.send(Arc::new(tones::heard(desk.state(), slot)));
                 }
             }
             request = requests.recv() => match request {
-                Some(request) => desk.serve(request, clock.now(), &world),
+                Some(request) => {
+                    desk.serve(request, clock.now(), &world);
+                    shown.pages.send_replace(wants(&desk));
+                }
                 None => return,
             },
             Some(what) = pretended.recv() => {
                 world.pretend(what);
-                computer.send_replace(world.computer().clone());
+                shown.computer.send_replace(world.computer().clone());
             }
         }
         let now = clock.now();
         desk.step(now);
+        world.pages(wants(&desk).addresses.map(|address| !address.is_empty()));
         for news in world.follow(&desk.wanted(), now) {
             desk.hear(news, now);
         }

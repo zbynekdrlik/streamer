@@ -251,28 +251,14 @@ test('what goes wrong is told where it happens', async ({ page, streamer }) => {
 });
 
 test('without a connection the page says so, and it comes back by itself', async ({ page, press, streamer }) => {
-  let cutOff = () => {};
-  let isCut = false;
-  await page.routeWebSocket(/\/api\/v1\/ws$/, (socket) => {
-    if (isCut) {
-      void socket.close();
-      return;
-    }
-    const server = socket.connectToServer();
-    cutOff = () => {
-      isCut = true;
-      void socket.close();
-      void server.close();
-    };
-  });
   await streamer.command('broadcast', { on: true });
   // The recording of PRO ends by itself half a minute after POST.
   for (const source of ['pro', 'post']) await streamer.command('program', { source, kind: 'cut' });
-  await page.reload();
+  const way = await Way.of(page);
   await expect(page.locator('.on-air')).toHaveText('NAŽIVO');
   const lines = ['Vysielanie', 'Záznam'].map((name) => page.getByRole('group', { name }));
   for (const line of lines) await expect(line.locator('time')).not.toBeEmpty();
-  cutOff();
+  way.cut();
   await expect(page.getByRole('alert').first()).toHaveText('Bez spojenia so streamerom');
   // Nobody knows whether the viewers still see it.
   await expect(page.locator('.on-air')).toHaveCount(0);
@@ -283,7 +269,7 @@ test('without a connection the page says so, and it comes back by itself', async
   }
   await press(cut(page));
   await expect(page.locator('.ws-message')).toContainText('Najprv sa pozri');
-  isCut = false;
+  way.mend();
   await expect(page.getByRole('alert').first()).toHaveText('Všetko ide');
   await expect(page.locator('.on-air')).toHaveText('NAŽIVO');
   // What was pressed meanwhile is not done later.

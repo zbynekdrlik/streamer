@@ -3,17 +3,18 @@
 use std::path::Path;
 use std::process::{Child, Command};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse};
 use axum::routing::get;
-use st_beside::pages::{Message, Page, serve};
+use st_beside::pages::{Message, Page, Wants, serve};
 use tempfile::TempDir;
 use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::sync::watch;
 use tokio::time::timeout;
 
 /// Each second it is white for a tenth of one, and one can hear it.
@@ -32,6 +33,7 @@ const FLASHES: &str = "<body style='margin:0;background:black'><script>
 
 /// It stands still.
 const GREY: &str = "<body style='margin:0;background:#808080'>";
+const WHITE: &str = "<body style='margin:0;background:white'>";
 
 /// Chromium takes its time on a loaded computer.
 const SOON: Duration = Duration::from_secs(60);
@@ -40,7 +42,7 @@ const SOON: Duration = Duration::from_secs(60);
 struct Program(Child);
 
 impl Program {
-    fn start(socket: &Path, store: &Path, server: &str) -> Self {
+    fn start(socket: &Path, store: &Path) -> Self {
         let mut program = match std::env::var_os("STREAMER_PAGES") {
             Some(of_archive) => {
                 let mut program = Command::new(of_archive);
@@ -51,7 +53,6 @@ impl Program {
             None => Command::new(env!("CARGO_BIN_EXE_streamer-pages")),
         };
         program.arg(socket).arg("--store").arg(store);
-        program.args(["--pre", &format!("{server}/flashes"), "--post", &format!("{server}/grey")]);
         Self(program.spawn().unwrap())
     }
 
@@ -84,6 +85,20 @@ impl Engine {
         let hears = async { while self.next().await != (Message::Lives { works: wanted }) {} };
         timeout(SOON, hears).await.unwrap_or_else(|_| panic!("it does not say {wanted:?}"));
     }
+
+    /// Until POST is as bright as this.
+    async fn sees(&mut self, wanted: u8) {
+        let sees = async {
+            loop {
+                if let Message::Picture { page: Page::Post, planes, .. } = self.next().await
+                    && middle(&planes) == wanted
+                {
+                    break;
+                }
+            }
+        };
+        timeout(SOON, sees).await.unwrap_or_else(|_| panic!("POST does not become {wanted}"));
+    }
 }
 
 /// The brightness in the middle.
@@ -93,16 +108,22 @@ fn middle(planes: &[u8]) -> u8 {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn both_pages_are_seen_and_heard_and_come_again_after_a_crash() {
+async fn both_pages_are_seen_and_heard_and_come_again_after_a_crash_or_with_another_address() {
     let is_broken = Arc::new(AtomicBool::new(false));
-    let page = |html: &'static str| {
-        let is_broken = Arc::clone(&is_broken);
-        get(async move || match is_broken.load(Ordering::Relaxed) {
-            true => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-            false => Html(html).into_response(),
+    // How often PRE and POST were asked for.
+    let asked = Arc::new([AtomicU32::new(0), AtomicU32::new(0)]);
+    let page = |n: usize, html: &'static str| {
+        let (is_broken, asked) = (Arc::clone(&is_broken), Arc::clone(&asked));
+        get(async move || {
+            asked[n].fetch_add(1, Ordering::Relaxed);
+            match is_broken.load(Ordering::Relaxed) {
+                true => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+                false => Html(html).into_response(),
+            }
         })
     };
-    let site = Router::new().route("/flashes", page(FLASHES)).route("/grey", page(GREY));
+    let site = Router::new().route("/flashes", page(0, FLASHES));
+    let site = site.route("/grey", page(1, GREY)).route("/white", page(1, WHITE));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, site).await });
@@ -111,9 +132,14 @@ async fn both_pages_are_seen_and_heard_and_come_again_after_a_crash() {
     let path = folder.path().join("pages.sock");
     let (tell, heard) = unbounded_channel();
     let socket = UnixListener::bind(&path).unwrap();
-    tokio::spawn(serve(socket, move |message| drop(tell.send(message))));
+    let pages = |post: &str, reloads| Wants {
+        addresses: [format!("{server}/flashes"), format!("{server}/{post}")],
+        reloads,
+    };
+    let (wants, wanted) = watch::channel(pages("grey", [0, 0]));
+    tokio::spawn(serve(socket, wanted, move |message| drop(tell.send(message))));
     let mut engine = Engine(heard);
-    let program = Program::start(&path, &folder.path().join("store"), &server);
+    let program = Program::start(&path, &folder.path().join("store"));
 
     // Four flashes, and where their sound begins. What belongs together comes at nearly the same time, in any order.
     let (mut flashes, mut tones) = (Vec::new(), Vec::new());
@@ -166,4 +192,24 @@ async fn both_pages_are_seen_and_heard_and_come_again_after_a_crash() {
     engine.hears_that([false, false]).await;
     is_broken.store(false, Ordering::Relaxed);
     engine.hears_that([true, true]).await;
+
+    // Another address, and the same one anew: PRE goes on meanwhile.
+    let times = || [0, 1].map(|n: usize| asked[n].load(Ordering::Relaxed));
+    let [pre, post] = times();
+    wants.send(pages("white", [0, 0])).unwrap();
+    engine.sees(235).await;
+    assert_eq!(times(), [pre, post + 1]);
+    wants.send(pages("white", [0, 1])).unwrap();
+    let again = async {
+        while times() != [pre, post + 2] {
+            engine.next().await;
+        }
+    };
+    timeout(SOON, again).await.expect("it is not loaded anew");
+    engine.hears_that([true, true]).await;
+    // Without an address there is no page.
+    wants
+        .send(Wants { addresses: [pages("", [0, 1]).addresses[0].clone(), String::new()], reloads: [0, 1] })
+        .unwrap();
+    engine.hears_that([true, false]).await;
 }

@@ -2,7 +2,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use grid_source::{Slot, Tick};
-use st_api::{BroadcastSent, Inputs, Outputs, PicturesMade, RecordingWritten, Signal, SourceId, StreamerApi};
+use st_api::{
+    BroadcastSent, Inputs, Outputs, PicturesMade, RecordingWritten, Settings, Signal, SourceId, StreamerApi,
+};
+use st_beside::pages::Wants;
 use st_beside::reel::Room;
 use st_beside::sound::{Heard, Sounds};
 use st_core::{News, Now, Wanted};
@@ -41,6 +44,12 @@ pub trait Sources {
     /// The sound of a slot. Silence where there is none.
     fn sound(&mut self, source: SourceId, slot: Slot) -> [Frame; PICTURE];
 
+    /// From this slot on the sound of the strih goes out so long after it was heard.
+    fn goes_after(&mut self, sound_ms: u32, slot: Slot);
+
+    /// Whether PRE and POST have an address. One without has no picture.
+    fn has_pages(&mut self, there: [bool; 2]);
+
     /// What has come from the strih until now.
     fn inputs(&self) -> Inputs;
 }
@@ -63,8 +72,17 @@ impl<T: Clone> Way<T> {
     }
 
     fn want(&self, run: Option<u64>) {
-        self.wanted.send_if_modified(|last| std::mem::replace(last, run) != run);
+        tell(&self.wanted, run);
     }
+}
+
+/// Only what is new.
+fn tell<T: PartialEq>(to: &watch::Sender<T>, now: T) {
+    to.send_if_modified(|last| {
+        let is_new = *last != now;
+        *last = now;
+        is_new
+    });
 }
 
 /// How many whole hours of a broadcast with so many bits a second are in so many bytes.
@@ -83,6 +101,10 @@ pub struct Out {
     pub room: watch::Receiver<Option<Room>>,
     /// The whole path of the last file that is complete.
     pub finished: watch::Receiver<Option<String>>,
+    /// How many bytes of that disk stay free, for `st_beside::reel::offer`. See [`keeps_free`].
+    pub free: watch::Sender<u64>,
+    /// Which pages PRE and POST are, for `st_beside::pages::serve`. See [`wants`].
+    pub pages: watch::Sender<Wants>,
     /// `st_beside::serve` is at its other end.
     pub sounds: Sounds,
     /// So many slots after its own one what a slot has goes out. Whoever takes it live is told of that one.
@@ -98,6 +120,17 @@ impl Out {
     pub fn queues(&self) -> [Arc<Queue>; 2] {
         [Arc::clone(&self.air.queue), Arc::clone(&self.reel.queue)]
     }
+}
+
+/// What the settings say of the disk of the recordings.
+pub fn keeps_free(desk: &Desk) -> u64 {
+    u64::from(desk.settings().keep_free_gb) * 1_000_000_000
+}
+
+/// What the settings say of PRE and POST.
+pub fn wants(desk: &Desk) -> Wants {
+    let Settings { pre, post, .. } = desk.settings();
+    Wants { addresses: [pre.clone(), post.clone()], reloads: desk.reloads() }
 }
 
 /// What each source has in a slot, in the order of [`SourceId::ALL`].
@@ -189,6 +222,8 @@ pub struct Engine<S, M> {
     /// So many slots were missed before the last one.
     missed: u64,
     pictures: PicturesMade,
+    /// The settings that everybody was told, and how many times both pages were to be loaded anew.
+    settled: Option<(Settings, [u32; 2])>,
 }
 
 impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
@@ -218,6 +253,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
             since_key: KEY,
             missed: 0,
             pictures: PicturesMade::default(),
+            settled: None,
         })
     }
 
@@ -276,6 +312,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
             self.desk.hear(News::Finished(path), now);
         }
         self.desk.step(now);
+        self.settle(tick.slot);
         let Wanted { broadcast, recording, .. } = self.desk.wanted();
         self.out.air.want(broadcast.on.then_some(broadcast.run));
         self.out.reel.want(recording.on.then_some(recording.run));
@@ -287,6 +324,19 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         self.sound(shown, tick.slot);
         self.passed += 1;
         Ok(tick.missed.saturating_sub(afterwards))
+    }
+
+    /// Tells everybody the settings when they are other ones than before. They hold from this slot on.
+    fn settle(&mut self, slot: Slot) {
+        let (settings, reloads) = (self.desk.settings(), self.desk.reloads());
+        if self.settled.as_ref().is_some_and(|(before, times)| before == settings && *times == reloads) {
+            return;
+        }
+        self.sources.goes_after(settings.sound_ms, slot);
+        self.sources.has_pages([&settings.pre, &settings.post].map(|address| !address.is_empty()));
+        tell(&self.out.free, keeps_free(&self.desk));
+        tell(&self.out.pages, wants(&self.desk));
+        self.settled = Some((settings.clone(), reloads));
     }
 
     fn picture(&mut self, shown: Shown<SourceId>, slot: Slot) -> anyhow::Result<()> {

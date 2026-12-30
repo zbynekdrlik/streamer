@@ -1,10 +1,11 @@
 //! The page of streamer in a browser, on a computer, a tablet and a phone. A client of API v1 like any other.
 //!
-//! What it shows and what it asks for are plain rules with tests of their own ([`control`], [`state`], [`words`]). `app` only draws
+//! What it shows and what it asks for are plain rules with tests of their own ([`control`], [`state`], [`settings`], [`words`]). `app` only draws
 //! them. The connection, the live picture, the player of the sound and the look are wstack's.
 
 mod app;
 pub mod control;
+pub mod settings;
 pub mod state;
 pub mod words;
 

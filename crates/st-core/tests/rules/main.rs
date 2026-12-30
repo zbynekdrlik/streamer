@@ -6,9 +6,11 @@ mod cuts;
 mod people;
 mod recording;
 mod restart;
+mod settings;
 
 use st_api::{
-    Command, OnArgs, PreviewArgs, ProgramArgs, Signal, SourceId, State, Switch, TakeArgs, TransitionKind,
+    Command, OnArgs, PreviewArgs, ProgramArgs, Settings, Signal, SourceId, State, Switch, TakeArgs,
+    TransitionKind,
 };
 use st_core::{Done, News, Now, Refused, Setup, Streamer, Wanted};
 
@@ -89,7 +91,7 @@ pub(crate) fn setup() -> Setup {
     Setup {
         version: "0.1.0".into(),
         box_name: "stream-snv".into(),
-        fade_ms: 2000,
+        settings: Settings { fade_ms: 2000, ..Settings::default() },
         people: vec![DECK.into(), PAGE.into()],
     }
 }

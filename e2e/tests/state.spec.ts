@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Page } from '@playwright/test';
 
-import { expect, test } from '../streamer.ts';
+import { expect, test, Way } from '../streamer.ts';
 
 const group = (page: Page, name: string) => page.getByRole('region', { name });
 /** The line that begins with this. */
@@ -19,8 +19,8 @@ test('Stav says what comes, what goes out and how the computer is', async ({ pag
   await expect(group(page, 'Prichádza').getByRole('heading')).toHaveText(/^Prichádzaod štartu o \d+:\d\d$/);
   await expect(line(page, 'Prichádza', 'Obraz zo strihu')).toHaveText(/oneskorenie 0,\d sidenič sa nestratilo$/);
   await expect(line(page, 'Prichádza', 'Zvuk')).toHaveText(/idenič sa nestratilo$/);
-  await expect(line(page, 'Prichádza', 'Stránka PRE')).toHaveText('Stránka PREide');
-  await expect(line(page, 'Prichádza', 'Stránka POST')).toHaveText('Stránka POSTide');
+  await expect(line(page, 'Prichádza', 'Stránka PRE')).toHaveText('Stránka PREpresenter.lan/stream/preide');
+  await expect(line(page, 'Prichádza', 'Stránka POST')).toHaveText('Stránka POSTpresenter.lan/stream/postide');
 
   await expect(line(page, 'Odchádza', 'Vysielanie')).toHaveText(/do restreamera, 3840 × 2160(1[6-9]|2\d),\d Mbit\/sod \d+:\d\d$/);
   await expect(line(page, 'Odchádza', 'Záznam')).toHaveText('Záznamnenahráva sa');
@@ -54,7 +54,7 @@ test('what is wrong is seen there', async ({ page, press, streamer }) => {
     card: {},
     programs: [{ id: 'engine', ...program }, { id: 'pages', state: 'fails', restarts: 3 }],
   });
-  await expect(line(page, 'Prichádza', 'Stránka POST')).toHaveText('Stránka POSTneprichádza');
+  await expect(line(page, 'Prichádza', 'Stránka POST')).toHaveText('Stránka POSTpresenter.lan/stream/postneprichádza');
   await expect(line(page, 'Odchádza', 'NDI')).toHaveText('NDIneodpovedá');
   await expect(line(page, 'Odchádza', 'Obrazy načas')).toHaveText(/chýbal 1 obraznaposledy o \d+:\d\d$/);
   await expect(line(page, 'Počítač', 'Procesor')).toHaveText('Procesor97 %71 °C');
@@ -167,24 +167,13 @@ test('whoever is at the notice stays there when it changes', async ({ page, stre
 });
 
 test('without a connection Stav calls nothing well but what the computer says itself', async ({ page, press, streamer }) => {
-  let cutOff = () => {};
-  let isCut = false;
-  await page.routeWebSocket(/\/api\/v1\/ws$/, (socket) => {
-    if (isCut) return void socket.close();
-    const server = socket.connectToServer();
-    cutOff = () => {
-      isCut = true;
-      void socket.close();
-      void server.close();
-    };
-  });
   await streamer.command('broadcast', { on: true });
   await streamer.command('program', { source: 'pro', kind: 'cut' });
-  await page.reload();
+  const way = await Way.of(page);
   await press(link(page, 'Stav'));
   const picture = line(page, 'Prichádza', 'Obraz zo strihu');
   await expect(picture.locator('i')).toHaveClass('dot');
-  cutOff();
+  way.cut();
   await expect(page.getByRole('alert').first()).toHaveText('Bez spojenia so streamerom');
   for (const [name, old, sure] of [['Prichádza', 4, 0], ['Odchádza', 4, 0], ['Počítač', 2, 2], ['Programy', 0, 4]] as const) {
     await expect(group(page, name).locator('.fact.old > i.none')).toHaveCount(old);
@@ -195,7 +184,7 @@ test('without a connection Stav calls nothing well but what the computer says it
 
   // Meanwhile the picture is lost. Nobody told the page when.
   await streamer.signal('pro', 'lost');
-  isCut = false;
+  way.mend();
   await expect(picture).toHaveText(/v programe stojí posledný obraz, zvuk ide ďalejneprichádza$/, { timeout: 15_000 });
   await expect(picture.locator('i')).toHaveClass('dot bad');
   await page.waitForTimeout(1100);

@@ -12,9 +12,10 @@ use openh264::formats::{YUVSlices, YUVSource};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use st_api::{
-    Ask, BroadcastSent, Inputs, OnAir, Outcome, Outputs, PicturesMade, RecordingWritten, Signal, SourceId,
-    State, StreamerApi, Writing,
+    Ask, BroadcastSent, Inputs, OnAir, Outcome, Outputs, PicturesMade, RecordingWritten, Settings, Signal,
+    SourceId, State, StreamerApi, Writing,
 };
+use st_beside::pages::Wants;
 use st_beside::reel::Room;
 use st_beside::sound::{Sounds, sounds};
 use st_core::{Now, Setup};
@@ -62,6 +63,10 @@ struct Rig {
     made: Vec<u64>,
     /// How long one is said to take.
     takes_us: Option<u64>,
+    /// How long after it was heard the sound goes out, and from which slot on.
+    delays: Vec<(u32, u64)>,
+    /// Whether PRE and POST have an address.
+    pages: Vec<[bool; 2]>,
 }
 
 impl Rig {
@@ -90,6 +95,14 @@ impl Sources for Shared {
     fn sound(&mut self, source: SourceId, slot: Slot) -> [Frame; PICTURE] {
         self.0.lock().unwrap().sound.push((source, slot.0));
         std::array::from_fn(|n| [(0.5 * (TAU * look(source).1 * n as f64 / PICTURE as f64).sin()) as f32; 2])
+    }
+
+    fn goes_after(&mut self, sound_ms: u32, slot: Slot) {
+        self.0.lock().unwrap().delays.push((sound_ms, slot.0));
+    }
+
+    fn has_pages(&mut self, there: [bool; 2]) {
+        self.0.lock().unwrap().pages.push(there);
     }
 
     fn inputs(&self) -> Inputs {
@@ -165,6 +178,8 @@ struct Bench {
     tell_file: watch::Sender<Option<(u64, Option<String>)>>,
     room: watch::Sender<Option<Room>>,
     finished: watch::Sender<Option<String>>,
+    free: watch::Receiver<u64>,
+    pages: watch::Receiver<Wants>,
     sounds: Sounds,
     slot: u64,
     /// Slots since the start, also those that were missed.
@@ -183,7 +198,7 @@ impl Bench {
         let setup = Setup {
             version: "1.2.3".into(),
             box_name: "stream-test".into(),
-            fade_ms: 500,
+            settings: Settings { fade_ms: 500, ..Settings::default() },
             people: vec!["companion".into()],
         };
         let desk = Desk::open(setup, None, Now { wall_ms: 1_000, run_ms: 0 }).unwrap();
@@ -198,11 +213,14 @@ impl Bench {
         let reel_way = Way { queue: Arc::clone(&reel), wanted: want, told };
         let (room, told) = watch::channel(None);
         let (finished, complete) = watch::channel(None);
+        let ((stays, free), (want, pages)) = (watch::channel(0), watch::channel(Wants::default()));
         let out = Out {
             air,
             reel: reel_way,
             room: told,
             finished: complete,
+            free: stays,
+            pages: want,
             sounds: sounds.clone(),
             late: LATE,
             size: (2 * WIDTH as u32, 2 * HEIGHT as u32),
@@ -223,6 +241,8 @@ impl Bench {
             tell_file,
             room,
             finished,
+            free,
+            pages,
             sounds,
             slot: FIRST,
             passed: 0,
@@ -328,6 +348,32 @@ fn heard(config: &[u8], sound: &[st_send::Sound], source: SourceId) -> Vec<f64> 
         swing * 2.0 / PICTURE as f64 / 0.5
     };
     all[before as usize..].as_chunks::<PICTURE>().0.iter().map(strength).collect()
+}
+
+#[test]
+fn everybody_hears_the_settings_first_and_when_they_change() {
+    let mut bench = Bench::new();
+    bench.beats(3);
+    assert_eq!(bench.rig.0.lock().unwrap().delays, [(55, FIRST)]);
+    assert_eq!(
+        (*bench.free.borrow_and_update(), bench.pages.borrow_and_update().clone()),
+        (5_000_000_000, Wants::default())
+    );
+    let set = json!({"soundMs": 300, "keepFreeGb": 20, "pre": "http://a/", "post": "http://b/"});
+    let _done = bench.ask("settings", set.clone());
+    let _same = bench.ask("settings", set);
+    bench.beats(3);
+    // The slot of the command has it already.
+    assert_eq!(bench.rig.0.lock().unwrap().delays, [(55, FIRST), (300, FIRST + 3)]);
+    assert_eq!(*bench.free.borrow_and_update(), 20_000_000_000);
+    let wants = |reloads| Wants { addresses: ["http://a/".into(), "http://b/".into()], reloads };
+    assert_eq!(*bench.pages.borrow_and_update(), wants([0, 0]));
+    assert_eq!(bench.rig.0.lock().unwrap().pages, [[false; 2], [true; 2]]);
+    let _again = bench.ask("reload", json!({"source": "post"}));
+    bench.beats(1);
+    assert_eq!(*bench.pages.borrow_and_update(), wants([0, 1]));
+    bench.beats(2);
+    assert!(!bench.pages.has_changed().unwrap() && !bench.free.has_changed().unwrap());
 }
 
 #[test]

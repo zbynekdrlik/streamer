@@ -65,7 +65,7 @@ impl Watcher {
 
 #[cfg(test)]
 mod tests {
-    use st_api::{Transition, TransitionKind};
+    use st_api::{Settings, Transition, TransitionKind};
     use st_core::{Now, Setup};
     use st_desk::Desk;
 
@@ -74,7 +74,12 @@ mod tests {
     /// Between two pictures the rules can end a fade a little later than its last slot, because they go by the time.
     #[test]
     fn a_fade_has_as_many_slots_as_its_length() {
-        let setup = Setup { version: "1".into(), box_name: "box".into(), fade_ms: 0, people: Vec::new() };
+        let setup = Setup {
+            version: "1".into(),
+            box_name: "box".into(),
+            settings: Settings { fade_ms: 0, ..Settings::default() },
+            people: Vec::new(),
+        };
         let mut state = Desk::open(setup, None, Now { wall_ms: 0, run_ms: 0 }).unwrap().state().clone();
         state.program = SourceId::Post;
         let from = Some(SourceId::Pre);

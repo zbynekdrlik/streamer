@@ -41,7 +41,9 @@ async fn a_recording_with_holes_is_told_once() {
     let (wanted, wants) = watch::channel(None);
     let queue = Arc::<Queue>::default();
     let theirs = Arc::clone(&queue);
-    tokio::spawn(async move { offer(socket, &[0x11, 0x90], &theirs, wants, |_| {}).await });
+    tokio::spawn(
+        async move { offer(socket, &[0x11, 0x90], &theirs, wants, watch::channel(0).1, |_| {}).await },
+    );
     let mut out = UnixStream::connect(path).await.unwrap();
     for (run, pictures, missing) in [(1, 3, 0), (2, 70, 10)] {
         wanted.send(Some(run)).unwrap();

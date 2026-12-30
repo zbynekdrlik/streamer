@@ -1,10 +1,12 @@
 use std::path::{PathBuf, absolute};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 use std::{fs, io};
 
 use recording_file::{Begun, Folder, Room};
 use st_beside::reel;
+use tokio::sync::Notify;
 
 use crate::Error;
 use crate::coming::Coming;
@@ -46,15 +48,31 @@ impl Disk for Folder {
 pub struct Space<D> {
     disk: D,
     /// So many bytes.
-    kept: u64,
+    kept: AtomicU64,
+    /// Another amount is to stay free, and so the room is another one.
+    pub changed: Notify,
     room: Mutex<Room>,
     /// The name of the file that is written now.
     written: Mutex<Option<String>>,
 }
 
 impl<D: Disk> Space<D> {
-    pub fn new(disk: D, kept: u64) -> Self {
-        Self { disk, kept, room: Mutex::default(), written: Mutex::default() }
+    /// Nothing has to stay free until somebody says it.
+    pub fn new(disk: D) -> Self {
+        Self {
+            disk,
+            kept: AtomicU64::default(),
+            changed: Notify::new(),
+            room: Mutex::default(),
+            written: Mutex::default(),
+        }
+    }
+
+    /// So many bytes stay free from now on.
+    pub fn keep(&self, bytes: u64) {
+        if self.kept.swap(bytes, Ordering::Relaxed) != bytes {
+            self.changed.notify_one();
+        }
     }
 
     /// Begins a file without waiting for it.
@@ -77,7 +95,8 @@ impl<D: Disk> Space<D> {
         let written = self.written.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let free = self.disk.left().ok();
         let file = written.and_then(|name| self.disk.length(&name).ok());
-        reel::Room { left: free.unwrap_or(0).saturating_sub(self.kept), free, file }
+        let kept = self.kept.load(Ordering::Relaxed);
+        reel::Room { left: free.unwrap_or(0).saturating_sub(kept), free, file }
     }
 
     /// The whole path of a file with this name.
@@ -90,7 +109,7 @@ impl<D: Disk> Space<D> {
     pub fn check(&self) -> Result<(), Error> {
         let left = self.disk.left()?;
         let mut room = self.room.lock().unwrap_or_else(PoisonError::into_inner);
-        *room = room.then(left, self.kept);
+        *room = room.then(left, self.kept.load(Ordering::Relaxed));
         match *room {
             Room::Full(left) => Err(Error::Full(left)),
             Room::Away | Room::Free(_) => Ok(()),

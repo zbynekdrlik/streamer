@@ -6,6 +6,7 @@
 mod broadcast;
 mod recording;
 mod refused;
+mod settings;
 mod streamer;
 mod switch;
 mod time;
@@ -13,5 +14,6 @@ mod time;
 pub use broadcast::WantedBroadcast;
 pub use recording::WantedRecording;
 pub use refused::Refused;
-pub use streamer::{Done, News, Setup, Streamer, Wanted, check};
+pub use settings::check;
+pub use streamer::{Done, News, Setup, Streamer, Wanted};
 pub use time::Now;

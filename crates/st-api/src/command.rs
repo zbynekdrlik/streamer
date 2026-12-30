@@ -1,7 +1,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{SourceId, TransitionKind};
+use crate::{SettingsArgs, SourceId, TransitionKind};
 
 /// The longest fade streamer accepts.
 pub const MAX_FADE_MS: u32 = 10_000;
@@ -20,6 +20,10 @@ pub enum Command {
     Broadcast(OnArgs),
     /// Begins or ends the recording by hand.
     Recording(OnArgs),
+    /// Changes the settings that it names, and they hold at once.
+    Settings(SettingsArgs),
+    /// Loads the page that is PRE or POST anew. The old one is seen until the new one is there.
+    Reload(ReloadArgs),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -44,6 +48,11 @@ pub struct ProgramArgs {
     /// The length of a fade; without it the one from the settings.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub duration_ms: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ReloadArgs {
+    pub source: SourceId,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

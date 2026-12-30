@@ -84,6 +84,14 @@ impl<P: Clone + Send + 'static> Sources for Live<P> {
         }
     }
 
+    fn goes_after(&mut self, sound_ms: u32, slot: Slot) {
+        self.dante.goes_after(sound_ms, slot);
+    }
+
+    fn has_pages(&mut self, there: [bool; 2]) {
+        self.pages.are(there);
+    }
+
     fn inputs(&self) -> Inputs {
         let (picture, sound) = (Some(self.strih.input()), Some(self.dante.input()));
         Inputs { since_ms: self.since_ms, picture, sound }
@@ -148,6 +156,18 @@ mod tests {
         assert_eq!(sources.map(|it| live.picture(it, FIRST).is_some()), [true, false, true, false, false]);
         let signals = [Signal::Ok, Signal::Off, Signal::Ok, Signal::Off, Signal::Off];
         assert_eq!(sources.map(|it| live.signal(it)), signals);
+        // Somebody takes the address of PRE away.
+        live.has_pages([false, true]);
+        assert_eq!(live.signal(SourceId::Pre), Signal::Off);
+        assert_eq!(live.signal(SourceId::Post), Signal::Ok);
+    }
+
+    #[test]
+    fn the_sound_of_the_strih_waits_as_long_as_it_is_told() {
+        let mut live = live();
+        assert_eq!(live.inputs().sound.unwrap().delay_ms, 147);
+        live.goes_after(300, FIRST);
+        assert_eq!(live.inputs().sound.unwrap().delay_ms, 300);
     }
 
     #[test]

@@ -1,8 +1,8 @@
 use st_api::SourceId::{Post, Pre, Pro, Unknown};
-use st_api::{AlertCode, MAX_FADE_MS, OnAir};
-use st_core::{Setup, Streamer, Wanted};
+use st_api::{AlertCode, Command, OnAir, SettingsArgs};
+use st_core::Wanted;
 
-use crate::{Bench, DECK, broadcast, cut_to, fade_to, record, setup};
+use crate::{Bench, DECK, broadcast, cut_to, record};
 
 /// What a restart finds on the disk.
 fn stored(bench: &Bench) -> Wanted {
@@ -38,6 +38,29 @@ fn an_end_that_was_set_holds_over_a_restart() {
     let mut wrong = Bench::at(stored(&bench), set - 3_600_000);
     assert!(wrong.wait(29_999).state().recording.on);
     assert!(!wrong.wait(1).state().recording.on);
+}
+
+/// How long the next one goes on is another thing.
+#[test]
+fn an_end_that_was_set_holds_with_other_settings() {
+    let mut bench = Bench::new();
+    let tail = |ms| Command::Settings(SettingsArgs { tail_ms: Some(ms), ..SettingsArgs::default() });
+    bench.deck(&tail(120_000)).deck(&broadcast(true)).deck(&cut_to(Pro)).deck(&cut_to(Post));
+    let set = bench.now.wall_ms;
+    bench.wait(20_000).deck(&tail(10_000));
+    // The one that goes on has the usual settings.
+    let mut again = Bench::at(stored(&bench), set + 40_000);
+    assert!(again.wait(79_999).state().recording.on);
+    assert!(!again.wait(1).state().recording.on);
+    // Nothing of it holds for the next one.
+    bench.deck(&cut_to(Pro));
+    assert_eq!(bench.streamer.wanted().recording.tail_ms, None);
+    // An older one did not say how long it was.
+    let mut older = stored(&bench);
+    (older.recording.ends_at_ms, older.recording.tail_ms) = (Some(set + 50_000), None);
+    let mut older = Bench::at(older, set);
+    assert!(older.wait(49_999).state().recording.on);
+    assert!(!older.wait(1).state().recording.on);
 }
 
 #[test]
@@ -81,14 +104,4 @@ fn a_file_that_makes_no_sense_gives_the_usual_start() {
     for text in ["{}", r#"{"program":"post"}"#, r#"{"preview":"post"}"#] {
         assert!(serde_json::from_str::<Wanted>(text).is_err(), "it does not say what was on: {text}");
     }
-}
-
-/// A wrong number in the settings must not make every fade fail.
-#[test]
-fn a_fade_that_is_too_long_in_the_settings_is_as_long_as_can_be() {
-    let bench = Bench::new();
-    let mut streamer = Streamer::new(Setup { fade_ms: 20_000, ..setup() }, Wanted::default(), bench.now);
-    assert_eq!(streamer.state().fade_ms, MAX_FADE_MS);
-    streamer.apply(&fade_to(Pro), DECK, bench.now).unwrap();
-    assert_eq!(streamer.state().transition.duration_ms, MAX_FADE_MS);
 }

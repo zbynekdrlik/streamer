@@ -7,9 +7,8 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=notify
-# OPTIONS=--pre ADDRESS --post ADDRESS
-EnvironmentFile=%h/.config/streamer/pages.env
-ExecStart=%h/.local/lib/streamer/pages/streamer-pages %t/streamer/pages.sock --store %h/.local/state/streamer-pages $OPTIONS
+# The engine says which pages they are.
+ExecStart=%h/.local/lib/streamer/pages/streamer-pages %t/streamer/pages.sock --store %h/.local/state/streamer-pages
 WatchdogSec=10
 TimeoutStopSec=5
 Restart=always

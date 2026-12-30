@@ -81,6 +81,9 @@ impl Desk {
             Remembered::Kept(wanted) if ended_ms.is_none_or(is_same_service) => wanted,
             Remembered::Kept(old) => {
                 info!(program = ?old.program, broadcast = old.broadcast.on, "what was on is too long ago, it begins anew");
+                if let Some(Err(e)) = kept.as_ref().map(|kept| kept.wanted.forget()) {
+                    warn!("what was on stays on the disk until something new is written: {e}");
+                }
                 Wanted::default()
             }
             Remembered::Nothing => Wanted::default(),

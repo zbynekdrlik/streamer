@@ -50,6 +50,7 @@ pub struct Memory<T> {
     waits: Option<(u64, u64)>,
     /// The last sign of life before this start.
     ended_ms: Option<u64>,
+    path: PathBuf,
 }
 
 #[derive(Debug)]
@@ -62,7 +63,7 @@ struct Job<T> {
 struct OnDisk {
     /// The number of what is there.
     number: AtomicU64,
-    /// The last write failed.
+    /// The last write failed, or the last sign of life.
     is_failing: AtomicBool,
 }
 
@@ -78,17 +79,23 @@ impl<T: Clone + PartialEq + Serialize + DeserializeOwned + Send + 'static> Memor
         let (to, jobs) = channel();
         let (ends, ended) = channel();
         let disk = Arc::<OnDisk>::default();
-        let there = Arc::clone(&disk);
+        let (there, file) = (Arc::clone(&disk), path.clone());
         thread::Builder::new().name("memory".into()).spawn(move || {
-            keep(&path, &jobs, &there, sign);
+            keep(&file, &jobs, &there, sign);
             drop::<Sender<()>>(ends);
         })?;
-        Ok((Self { to: Some(to), ended, disk, newest: (0, None), waits: None, ended_ms }, remembered))
+        Ok((Self { to: Some(to), ended, disk, newest: (0, None), waits: None, ended_ms, path }, remembered))
     }
 
     /// When the one before this one ended, in ms since 1970, a minute more or less. None when nobody knows it.
     pub fn ended_ms(&self) -> Option<u64> {
         self.ended_ms
+    }
+
+    /// Takes away what was there at the start, because it does not hold any more. Else it would get the signs of life of
+    /// this one for as long as the disk does not take the new one.
+    pub fn forget(&self) -> io::Result<()> {
+        fs::remove_file(&self.path)
     }
 
     /// Takes the newest value. The same again does not go to the disk.
@@ -185,9 +192,12 @@ fn last_sign(path: &Path) -> Option<u64> {
     u64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()
 }
 
-/// Where this fails the next start sees it too, and goes by it.
-fn give_sign(path: &Path) {
-    let _ = File::open(path).and_then(|file| file.set_modified(SystemTime::now()));
+/// Gives the file the present time. Without a file there is nothing to say.
+fn give_sign(path: &Path) -> io::Result<()> {
+    match File::open(path).and_then(|file| file.set_modified(SystemTime::now())) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        done => done,
+    }
 }
 
 fn keep<T: Serialize>(path: &Path, jobs: &Receiver<Job<T>>, disk: &OnDisk, sign: Duration) {
@@ -195,7 +205,14 @@ fn keep<T: Serialize>(path: &Path, jobs: &Receiver<Job<T>>, disk: &OnDisk, sign:
         let mut job = match jobs.recv_timeout(sign) {
             Ok(job) => job,
             Err(RecvTimeoutError::Timeout) => {
-                give_sign(path);
+                let sign = give_sign(path);
+                match (disk.is_failing.swap(sign.is_err(), Ordering::Relaxed), sign) {
+                    (false, Err(e)) => {
+                        error!("{} takes no time, it is tried again and again: {e}", path.display())
+                    }
+                    (true, Ok(())) => info!("{} takes the time again", path.display()),
+                    _ => {}
+                }
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => return,
@@ -220,7 +237,8 @@ fn keep<T: Serialize>(path: &Path, jobs: &Receiver<Job<T>>, disk: &OnDisk, sign:
             }
             match jobs.recv_timeout(AGAIN) {
                 Ok(newer) => job = newer,
-                Err(RecvTimeoutError::Timeout) => give_sign(path),
+                // That the disk fails is told already.
+                Err(RecvTimeoutError::Timeout) => drop(give_sign(path)),
                 Err(RecvTimeoutError::Disconnected) => is_end = true,
             }
         }

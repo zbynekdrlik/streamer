@@ -249,12 +249,13 @@ mod tests {
         assert!(told(&["a@b", "b@b", "c@b"]).is_err() && told(&["L@"]).is_err());
     }
 
+    /// A packet that got lost counts until then when it is sent again: 1 ms and 22.04 ms, as with OBS.
     #[test]
-    fn the_sound_comes_at_the_same_time_whether_it_also_sends() {
+    fn what_got_lost_has_as_long_to_come_again_whether_it_also_sends() {
         let hears = device("stream-snv-streamer".into(), "dante.toml".into(), 96_000, &[]);
         let sends = hears.clone().tx(["PGM L", "PGM R"]);
         for device in [hears, sends] {
-            assert_eq!(device.device().unwrap().latency_ns, 13_041_666);
+            assert_eq!(device.device().unwrap().latency_ns, 23_041_666);
         }
     }
 

@@ -18,16 +18,16 @@ As the user of the desktop, without root:
 3. Copy `systemd/*` to `~/.config/systemd/user/`, then `systemctl --user daemon-reload`.
 4. `systemctl --user enable` the seven services. This starts none of them: they belong to `streamer.target`.
 
-A new version is the same, from 1 to 4, and then `systemctl --user try-restart streamer.target`. It does nothing when streamer is off; `restart` would start it beside OBS. When streamer is on, the broadcast is interrupted for as long as the engine starts. Do 2 to 4 and the restart without a pause: parts of different versions need not understand each other. The way back to an older version is the same from step 2 on.
+A new version is the same, from 1 to 4, and then `systemctl --user try-restart streamer.target`. It does nothing when streamer is off; `restart` would start it beside OBS. When streamer is on, the broadcast is interrupted for as long as the engine starts. Do 2 to 4 and the restart without a pause: parts of different versions need not understand each other. The way back to an older version is the same from step 2 on; a service that it does not have is disabled first (`streamer-ndi` before 0.10.0), else systemd tries to start it for ever.
 
 ## streamer or OBS
 
-Both want the port of the strih's program, the Dante device and the encoder, so only one of them runs.
+Both want the port of the strih's program, the Dante device, the encoder and the port of NDI, so only one of them runs.
 
 - `systemctl --user enable --now streamer.target` starts streamer, also after the next start of the computer.
 - `systemctl --user disable --now streamer.target` stops all of it. Nothing answers at its port then, and its icon is gone from the bar.
 
-Nothing here knows OBS. That one is stopped before the other starts, and that neither starts beside the other, is said on the computer, in drop-ins: for `streamer-engine.service`, and for `streamer.target` too, because only the end of the target ends all seven.
+Nothing here knows OBS. That one is stopped before the other starts, and that neither starts beside the other, is said on the computer, in drop-ins: for `streamer-engine.service`; for `streamer-ndi.service`, which has the name and the port 5961 of OBS's NDI, and would send a black picture beside it; and for `streamer.target`, because only its end ends all seven.
 
 ## What belongs to the computer and is not in the archive
 

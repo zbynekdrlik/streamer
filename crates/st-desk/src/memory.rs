@@ -229,6 +229,8 @@ fn keep<T: Serialize>(path: &Path, jobs: &Receiver<Job<T>>, disk: &OnDisk, sign:
 
 #[cfg(test)]
 mod tests {
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
     use std::time::Instant;
 
@@ -296,6 +298,29 @@ mod tests {
             let memory: Memory<Wanted> = Memory::open(path.clone()).unwrap().0;
             assert_eq!(memory.ended_ms(), Some(1_000_000));
         }
+    }
+
+    /// Else a start on a disk that is whole again would take a service that went on for one from long ago.
+    #[test]
+    fn a_disk_that_takes_no_sign_is_told() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("wanted.json");
+        let at = Now { wall_ms: 0, run_ms: 0 };
+        let mut memory = Memory::open_with(path.clone(), Duration::from_millis(20)).unwrap().0;
+        let mut until = |what, is_told| {
+            let began = Instant::now();
+            while memory.is_behind(at) != is_told {
+                assert!(began.elapsed() < Duration::from_secs(10), "not so after 10 s: {what}");
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        thread::sleep(Duration::from_millis(100));
+        until("without a file there is nothing to tell", false);
+        fs::write(&path, "{}").unwrap();
+        fs::set_permissions(&path, Permissions::from_mode(0o000)).unwrap();
+        until("told", true);
+        fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
+        until("over", false);
     }
 
     /// On a disk that can only be read each file would seem to be from long ago. Here it is one of another user.

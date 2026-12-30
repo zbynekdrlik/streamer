@@ -246,12 +246,11 @@ async fn a_start_long_after_the_end_begins_anew() {
 
     assert_eq!(is_on(&start(ENDED + HOUR)), service, "a repair in the middle of a service");
     assert_eq!(is_on(&start(ENDED - HOUR)), service, "somebody has put the clock back");
-    for _ in 0..2 {
-        // It ends before its first picture.
-        let desk = start(ENDED + HOUR + 1);
-        assert_eq!(is_on(&desk), (SourceId::Pre, SourceId::Post, false, false));
-        assert_eq!(desk.settings().fade_ms, 400, "those hold for good");
-    }
+    let desk = start(ENDED + HOUR + 1);
+    assert_eq!(is_on(&desk), (SourceId::Pre, SourceId::Post, false, false));
+    assert_eq!(desk.settings().fade_ms, 400, "those hold for good");
+    let is_there = path.join("wanted.json").exists();
+    assert!(!is_there, "on a disk that takes nothing new the next sign of life would make it young again");
 }
 
 #[tokio::test]

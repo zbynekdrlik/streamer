@@ -6,10 +6,11 @@ on:
   pull_request:
     branches: [main]
 
-# A newer push to the same branch or PR takes the place of the older run. A run on main finishes.
+# A newer push to the same PR takes the place of the older run. On main each one has a group of its own and finishes:
+# every version there gets its release.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -131,6 +132,180 @@ jobs:
           name: page-in-browsers
           path: e2e/playwright-report/
           retention-days: 7
+
+  # The program that draws PRE and POST, with the real Chromium. The other jobs do without it: it has hundreds of
+  # megabytes.
+  pages:
+    name: The pages with Chromium
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CEF_PATH: /home/runner/cef
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Which Chromium
+        id: cef
+        run: |
+          set -euo pipefail
+          version=$(sed -n '/^name = "cef"$/{n;s/^version = "\(.*\)"$/\1/p}' Cargo.lock)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.CEF_PATH }}
+          key: cef-${{ runner.os }}-${{ steps.cef.outputs.version }}
+      # With the first three it is built, the others are what Chromium needs.
+      - name: Packages
+        run: >-
+          sudo apt-get update -q && sudo apt-get install -y -q nasm cmake ninja-build
+          libasound2t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcups2t64 libgbm1 libnss3 libpango-1.0-0 libcairo2
+          libxcomposite1 libxdamage1 libxfixes3 libxkbcommon0 libxrandr2
+      # Its build puts the files of Chromium beside the programs. The cache keeps that it was built, but not them.
+      - name: The files of Chromium are put there again
+        run: cargo clean -p cef-dll-sys
+      - name: Clippy
+        run: cargo clippy --locked -p st-pages --features chromium --all-targets -- -D warnings
+      - name: Chromium draws and plays pages
+        run: cargo test --locked -p st-pages --features chromium --test chromium
+
+  # The icon in the bar, which needs GTK, on a screen without a monitor.
+  icon:
+    name: The icon in the bar
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Packages
+        run: sudo apt-get update -q && sudo apt-get install -y -q libgtk-3-dev libayatana-appindicator3-1 xvfb dbus
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --locked -p st-tray --features gtk --all-targets -- -D warnings
+      - name: It says how streamer is
+        run: cargo test --locked -p st-tray --features gtk --test icon
+
+  # What streamer sends, in the version of restreamer that runs on the stream computers.
+  intake:
+    name: The broadcast in restreamer's intake
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: crates/st-intake
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/st-intake
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      # Without `--locked`: the versions of st-send and st-sound in its Cargo.lock are the ones of an older streamer. All
+      # others stay as they are there.
+      - name: Format and Clippy
+        run: |
+          set -euo pipefail
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+      - name: It arrives as it was sent
+        run: cargo nextest run
+
+  # What is installed on a stream computer. Made for every pull request too, so that a release cannot fail for the first
+  # time on main.
+  package:
+    name: The archive for a stream computer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CEF_PATH: /home/runner/cef
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@0.22.1
+      - name: Which Chromium
+        id: cef
+        run: |
+          set -euo pipefail
+          version=$(sed -n '/^name = "cef"$/{n;s/^version = "\(.*\)"$/\1/p}' Cargo.lock)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ env.CEF_PATH }}
+          key: cef-${{ runner.os }}-${{ steps.cef.outputs.version }}
+      # With the first four it is built, the others are what Chromium and the icon need.
+      - name: Packages
+        run: >-
+          sudo apt-get update -q && sudo apt-get install -y -q nasm cmake ninja-build libgtk-3-dev
+          libasound2t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcups2t64 libgbm1 libnss3 libpango-1.0-0 libcairo2
+          libxcomposite1 libxdamage1 libxfixes3 libxkbcommon0 libxrandr2
+          libayatana-appindicator3-1
+      # Its build puts the files of Chromium beside the programs. The cache keeps that it was built, but not them.
+      - name: The files of Chromium are put there again
+        run: cargo clean --release -p cef-dll-sys
+      - name: The archive
+        run: scripts/pack.sh "$RUNNER_TEMP/pack"
+      - name: It can be installed
+        run: scripts/check-pack.sh "$RUNNER_TEMP/pack"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive
+          path: ${{ runner.temp }}/pack/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  # mediabox pins a release by its number and the sum of its bytes, so what is published never changes.
+  release:
+    name: Release
+    if: github.event_name == 'push'
+    needs: [test, coverage, page, pages, icon, intake, deny, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: archive
+          path: pack
+      - name: The archive with this version as its number
+        working-directory: pack
+        run: |
+          set -euo pipefail
+          sha256sum --check --strict SHA256SUMS
+          archive=$(ls streamer-v*-linux-amd64.tar.zst)
+          tag=${archive#streamer-}
+          tag=${tag%-linux-amd64.tar.zst}
+          at=$(git ls-remote "$GITHUB_SERVER_URL/$GH_REPO" "refs/tags/$tag" | cut -f 1)
+          [ "${at:-$GITHUB_SHA}" = "$GITHUB_SHA" ] || { echo "$tag is $at: raise the version" >&2; exit 1; }
+          # A run that is started again finds its own release. One that broke off left only a draft.
+          is_draft=$(gh release list --limit 100 --json tagName,isDraft \
+            --jq ".[] | select(.tagName == \"$tag\") | .isDraft")
+          case $is_draft in
+            true) gh release delete "$tag" --yes ;;
+            false) echo "$tag is there already"; exit 0 ;;
+          esac
+          gh release create "$tag" --target "$GITHUB_SHA" --title "streamer $tag" \
+            --notes "How it is installed: https://github.com/$GH_REPO/blob/$GITHUB_SHA/docs/INSTALL.md" \
+            "$archive" SHA256SUMS
 
   deny:
     name: cargo deny

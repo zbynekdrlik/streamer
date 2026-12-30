@@ -1,4 +1,5 @@
-use std::io::{Error, Result};
+use std::io::{Error, ErrorKind, Result};
+use std::pin::pin;
 use std::time::Duration;
 
 use st_send::Queue;
@@ -8,8 +9,8 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep, timeout};
 use tracing::{info, warn};
 
-use super::Message;
 use super::judge::{News, judge};
+use super::{Answer, Message};
 use crate::wire::accept;
 use crate::{hear, say};
 
@@ -20,22 +21,33 @@ const TAKES: Duration = Duration::from_secs(10);
 /// again would spoil the broadcast with them.
 const PAUSE: Duration = Duration::from_secs(1);
 
+/// What the engine hears of `streamer-out`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Told {
+    /// The file into which the recording with this number is written, or none while it is not written.
+    File(u64, Option<String>),
+    /// So many bytes can still be recorded. None while nobody is there who knows.
+    Room(Option<u64>),
+    /// The file at this path is complete.
+    Finished(String),
+}
+
 /// Gives what comes out of the queue to `streamer-out` for as long as a recording is wanted.
 ///
-/// `wanted` has the number of the recording, or none. `tell` hears the number and the file that is written, or none
-/// while it is not written. `config` is what the encoder of the sound says of itself. It returns when nobody can want
-/// anything any more.
+/// `wanted` has the number of the recording, or none. `config` is what the encoder of the sound says of itself. It returns
+/// when nobody can want anything any more.
 pub async fn offer(
     socket: UnixListener,
     config: &[u8],
     queue: &Queue,
     wanted: watch::Receiver<Option<u64>>,
-    tell: impl FnMut(u64, Option<String>),
+    tell: impl Fn(Told),
 ) {
     let (note, news) = mpsc::channel(8);
+    let file = |run, name| tell(Told::File(run, name));
     tokio::select! {
-        () = serve(socket, config, queue, wanted.clone(), note) => {}
-        never = judge(wanted, news, tell) => match never {},
+        () = serve(socket, config, queue, wanted.clone(), note, &tell) => {}
+        never = judge(wanted, news, file) => match never {},
     }
 }
 
@@ -46,6 +58,7 @@ async fn serve(
     queue: &Queue,
     mut wanted: watch::Receiver<Option<u64>>,
     note: mpsc::Sender<News>,
+    tell: impl Fn(Told),
 ) {
     let mut end = wanted.clone();
     loop {
@@ -54,11 +67,19 @@ async fn serve(
             _ = end.wait_for(|_| false) => return,
         };
         let (from, to) = connection.into_split();
+        let mut hears = pin!(listen(from, &note, &tell));
         let ended = tokio::select! {
-            ended = give(to, config, queue, &mut wanted) => ended,
-            ended = listen(from, &note) => ended,
+            ended = give(to, config, queue, &mut wanted) => {
+                // What it said before it hung up is still there. One that takes nothing any more did not hang up.
+                if ended.as_ref().is_err_and(|e| e.kind() != ErrorKind::Other) {
+                    let _ = timeout(PAUSE, &mut hears).await;
+                }
+                ended
+            }
+            ended = &mut hears => ended,
         };
         queue.close();
+        tell(Told::Room(None));
         match ended {
             Ok(()) => return,
             Err(e) => warn!("streamer-out is gone: {e}"),
@@ -112,9 +133,13 @@ async fn put(to: &mut OwnedWriteHalf, message: &Message) -> Result<()> {
 }
 
 /// Until it hangs up.
-async fn listen(mut from: OwnedReadHalf, note: &mpsc::Sender<News>) -> Result<()> {
+async fn listen(mut from: OwnedReadHalf, note: &mpsc::Sender<News>, tell: impl Fn(Told)) -> Result<()> {
     while let Some(answer) = hear(&mut from).await? {
-        let _ = note.send(News::Said(answer)).await;
+        match answer {
+            Answer::File { run, name } => drop(note.send(News::Said(run, name)).await),
+            Answer::Room(left) => tell(Told::Room(Some(left))),
+            Answer::Finished(path) => tell(Told::Finished(path)),
+        }
     }
     Err(Error::other("it hung up"))
 }

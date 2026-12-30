@@ -3,9 +3,9 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use anyhow::Context;
-use axum::Router;
+use axum::{Extension, Router};
 use clap::Parser;
-use st_server::{Ears, Engine, Eyes, Identity};
+use st_server::{Ears, Engine, Eyes, Identity, Secure, Site};
 use tokio::runtime::Runtime;
 use tracing_subscriber::EnvFilter;
 use wstack_state::Link;
@@ -31,6 +31,19 @@ struct Args {
     /// The file that says which computer of the rig this is.
     #[arg(long, default_value = "/etc/mediabox/machine.json")]
     machine: PathBuf,
+    /// The public name of the page. It is served there over HTTPS too: a browser on another computer plays the live
+    /// picture and the sound only then. Without a name behind it the page is served as without this, and that is told.
+    #[arg(long, requires_all = ["token", "certificate"], num_args = 0..=1, default_missing_value = "")]
+    site: Option<String>,
+    /// The address to listen at for the public name.
+    #[arg(long, default_value = "0.0.0.0:443")]
+    secure: SocketAddr,
+    /// The file with the token of Cloudflare, with which the certificate for the public name is got.
+    #[arg(long)]
+    token: Option<PathBuf>,
+    /// The folder where that certificate is kept.
+    #[arg(long)]
+    certificate: Option<PathBuf>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -48,7 +61,19 @@ fn main() -> anyhow::Result<()> {
         let eyes = args.view.as_deref().map_or_else(Eyes::shut, Eyes::to);
         let engine = Engine { link: Link::to(args.link), ears: Ears::to(args.sounds), eyes };
         let router = st_server::router(env!("CARGO_PKG_VERSION"), identity, engine, Router::new());
-        st_server::run(args.listen, router).await
+        let site = args.site.zip(args.token).zip(args.certificate);
+        let Some(((name, token), certificate)) = site else {
+            return st_server::run(args.listen, router).await;
+        };
+        let secure = Secure::default();
+        let router = router.layer(Extension(secure.clone()));
+        let site = Site { name, address: args.secure, token, certificate };
+        tokio::select! {
+            // The address of the Stream Deck comes first.
+            biased;
+            ended = st_server::run(args.listen, router.clone()) => ended,
+            never = secure.serve(site, router) => match never {},
+        }
     })?;
     Ok(())
 }

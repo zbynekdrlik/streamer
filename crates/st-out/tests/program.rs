@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Played, files, has_index, read};
-use st_beside::reel::offer;
+use st_beside::reel::{Told, offer};
 use st_send::{Packet, Queue};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -49,6 +49,10 @@ struct Engine {
     made: u64,
     wanted: watch::Sender<Option<u64>>,
     told: mpsc::UnboundedReceiver<(u64, Option<String>)>,
+    /// How much can still be recorded.
+    room: mpsc::UnboundedReceiver<Option<u64>>,
+    /// The files that are complete.
+    finished: mpsc::UnboundedReceiver<String>,
     offers: JoinHandle<()>,
 }
 
@@ -59,12 +63,17 @@ impl Engine {
         let socket = UnixListener::bind(socket).unwrap();
         let (played, queue) = (Played::new(), Arc::new(Queue::default()));
         let ((wanted, wants), (tell, told)) = (watch::channel(None), mpsc::unbounded_channel());
+        let ((left, room), (complete, finished)) = (mpsc::unbounded_channel(), mpsc::unbounded_channel());
         let (config, theirs) = (played.config(), Arc::clone(&queue));
         let offers = tokio::spawn(async move {
-            let tell = |run, file| drop(tell.send((run, file)));
+            let tell = |now| match now {
+                Told::File(run, file) => drop(tell.send((run, file))),
+                Told::Room(bytes) => drop(left.send(bytes)),
+                Told::Finished(path) => drop(complete.send(path)),
+            };
             offer(socket, &config, &theirs, wants, tell).await;
         });
-        Self { played, queue, made: 0, wanted, told, offers }
+        Self { played, queue, made: 0, wanted, told, room, finished, offers }
     }
 
     /// Makes picture after picture until a file is begun, and gives its name.
@@ -76,6 +85,16 @@ impl Engine {
             }
         }
         panic!("no file is begun");
+    }
+
+    /// How much fits, which is said without a recording too.
+    async fn hears_room(&mut self) -> u64 {
+        timeout(SOON, self.room.recv()).await.expect("it is not said").unwrap().expect("nobody is there")
+    }
+
+    /// The next file that is complete.
+    async fn hears_finished(&mut self) -> String {
+        timeout(SOON, self.finished.recv()).await.expect("it is not said").unwrap()
     }
 
     async fn goes_on(&mut self, slots: usize) {
@@ -111,6 +130,7 @@ async fn a_recording_goes_on_after_a_crash_of_the_program() {
     let folder = folder();
     let mut engine = Engine::start(folder.path());
     let mut out = Out::start(folder.path(), folder.path());
+    assert!(engine.hears_room().await > 1_000_000);
     engine.wanted.send(Some(1)).unwrap();
     let first = engine.begins().await;
     let first = folder.path().join(first);
@@ -146,9 +166,15 @@ async fn a_file_is_whole_when_the_engine_is_gone_and_when_the_program_ends() {
         let mut engine = Engine::start(folder.path());
         engine.wanted.send(Some(run)).unwrap();
         names.push(engine.begins().await);
+        if let [.., last, _] = &names[..] {
+            // The one before was gone when it was complete.
+            assert_eq!(engine.hears_finished().await, folder.path().join(last).to_str().unwrap());
+        }
         engine.goes_on(40).await;
         if run == 2 {
             out.stop();
+            let last = folder.path().join(&names[2]);
+            assert_eq!(engine.hears_finished().await, last.to_str().unwrap(), "it ends without a word");
         }
         engine.offers.abort();
         let _ = timeout(SOON, engine.offers).await;
@@ -174,6 +200,7 @@ async fn a_folder_that_is_not_there_is_said_and_not_made() {
     let away = folder.path().join("disk");
     let _out = Out::start(folder.path(), &away);
     let mut engine = Engine::start(folder.path());
+    assert_eq!(engine.hears_room().await, 0, "nothing fits where there is no disk");
     engine.wanted.send(Some(3)).unwrap();
     engine.goes_on(1).await;
     let said = async {

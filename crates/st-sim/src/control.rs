@@ -47,6 +47,11 @@ struct WorksBody {
     works: bool,
 }
 
+#[derive(Deserialize)]
+struct RoomBody {
+    hours: u32,
+}
+
 pub fn router(control: Control) -> Router {
     let signal = async |State(control): State<Control>, Path(source), Json(body): Json<SignalBody>| {
         // One that is not known here would be forgotten without a word.
@@ -74,11 +79,15 @@ pub fn router(control: Control) -> Router {
     let disk = async |State(control): State<Control>, Json(body): Json<WorksBody>| {
         pretend(&control, Pretended::Disk(body.works)).await
     };
+    let room = async |State(control): State<Control>, Json(body): Json<RoomBody>| {
+        pretend(&control, Pretended::Room(body.hours)).await
+    };
     Router::new()
         .route("/sim/sources/{id}/signal", put(signal))
         .route("/sim/inputs", put(inputs))
         .route("/sim/restreamer", put(restreamer))
         .route("/sim/disk", put(disk))
+        .route("/sim/disk/room", put(room))
         .with_state(control)
 }
 

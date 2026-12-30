@@ -2,6 +2,8 @@
 
 [graph]
 all-features = true
+# A stream computer, and the page in a browser. What the icon needs on Windows is never built.
+targets = ["x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"]
 
 [advisories]
 # By default only what is asked for directly is looked at.
@@ -23,6 +25,21 @@ exceptions = [
     { crate = "pixelforge", allow = ["MIT", "BSD-2-Clause"] },
     # The encoder of Opus itself, for listening, inside of wstack-listen.
     { crate = "opusic-sys", allow = ["BSD-3-Clause"] },
+    # Encrypts the page under its public name, and knows whom to trust when its certificate is got.
+    { crate = "ring", allow = ["ISC"] },
+    { crate = "rustls-webpki", allow = ["ISC"] },
+    { crate = "untrusted", allow = ["ISC"] },
+    { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+    # They download and unpack Chromium while `streamer-pages` is built. Nothing of them is in a program.
+    { crate = "aws-lc-rs", allow = ["ISC"] },
+    { crate = "aws-lc-sys", allow = ["ISC", "BSD-3-Clause"] },
+    { crate = "libbz2-rs-sys", allow = ["bzip2-1.0.6"] },
+    { crate = "sha1_smol", allow = ["BSD-3-Clause"] },
+    { crate = "subtle", allow = ["BSD-3-Clause"] },
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+    # Of the icon: one finds the folder for its picture and is used as it comes, the other only builds GTK's part.
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+    { crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] },
     # Of Leptos, for the page. Both ask for nothing in a program that is not given away as source.
     { crate = "base16", allow = ["CC0-1.0"] },
     { crate = "xxhash-rust", allow = ["BSL-1.0"] },

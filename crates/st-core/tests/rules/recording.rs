@@ -221,3 +221,17 @@ fn the_state_says_what_is_really_written() {
     bench.deck(&record(true)).hear(News::Recorded { run, file: Some("b.mkv".into()) });
     assert_eq!(written(&bench), (Writing::Starting, None), "that was the one before");
 }
+
+#[test]
+fn the_last_whole_file_is_said_until_the_next_one_is_whole() {
+    let mut bench = Bench::new();
+    let finished = |bench: &Bench| bench.state().recording.finished.clone();
+    assert_eq!(finished(&bench), None);
+    bench.deck(&record(true)).recorded(Some("a.mkv")).deck(&record(false));
+    assert_eq!(finished(&bench), None, "its end is not on the disk yet");
+    bench.hear(News::Finished("/disk/a.mkv".into()));
+    bench.deck(&record(true)).recorded(Some("b.mkv"));
+    assert_eq!(finished(&bench).unwrap(), "/disk/a.mkv");
+    bench.hear(News::Finished("/disk/b.mkv".into()));
+    assert_eq!(finished(&bench).unwrap(), "/disk/b.mkv");
+}

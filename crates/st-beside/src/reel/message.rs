@@ -16,16 +16,20 @@ pub enum Message {
     End,
 }
 
-/// What `streamer-out` says about the recording with this number: the name of the file that it writes, or none when it
-/// cannot write one.
+/// What `streamer-out` says.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Answer {
-    pub run: u64,
-    pub file: Option<String>,
+pub enum Answer {
+    /// The name of the file into which it writes the recording with this number, or none when it cannot write one.
+    File { run: u64, name: Option<String> },
+    /// So many bytes can still be recorded. It says it again and again, also while nothing is recorded.
+    Room(u64),
+    /// The file at this path is complete.
+    Finished(String),
 }
 
-/// In bytes. A disk takes no longer name.
+/// In bytes. A disk takes no longer name, and Linux no longer path.
 const LONGEST_NAME: usize = 255;
+const LONGEST_PATH: usize = 4096;
 
 const BEGIN: u8 = 1;
 const PICTURE: u8 = 2;
@@ -34,6 +38,8 @@ const SOUND: u8 = 4;
 const END: u8 = 5;
 const WRITES: u8 = 6;
 const FAILS: u8 = 7;
+const ROOM: u8 = 8;
+const FINISHED: u8 = 9;
 
 fn bytes(kind: u8, number: [u8; 8], data: &[u8]) -> Vec<u8> {
     [&[kind], &number[..], data].concat()
@@ -71,18 +77,30 @@ impl Said for Message {
 
 impl Said for Answer {
     fn to_bytes(&self) -> Vec<u8> {
-        let kind = if self.file.is_some() { WRITES } else { FAILS };
-        bytes(kind, self.run.to_be_bytes(), self.file.as_deref().unwrap_or_default().as_bytes())
+        match self {
+            Self::File { run, name: Some(name) } => bytes(WRITES, run.to_be_bytes(), name.as_bytes()),
+            Self::File { run, name: None } => bytes(FAILS, run.to_be_bytes(), &[]),
+            Self::Room(left) => bytes(ROOM, left.to_be_bytes(), &[]),
+            Self::Finished(path) => [&[FINISHED], path.as_bytes()].concat(),
+        }
     }
 
     fn from_bytes(kind: u8, rest: &[u8]) -> Option<Self> {
-        let (run, name) = rest.split_first_chunk()?;
-        let file = match kind {
-            WRITES if name.len() <= LONGEST_NAME => Some(String::from_utf8(name.to_vec()).ok()?),
-            FAILS => None,
+        if kind == FINISHED {
+            return (rest.len() <= LONGEST_PATH)
+                .then(|| String::from_utf8(rest.to_vec()).ok())?
+                .map(Self::Finished);
+        }
+        let (number, name) = rest.split_first_chunk()?;
+        let number = u64::from_be_bytes(*number);
+        Some(match kind {
+            WRITES if name.len() <= LONGEST_NAME => {
+                Self::File { run: number, name: Some(String::from_utf8(name.to_vec()).ok()?) }
+            }
+            FAILS => Self::File { run: number, name: None },
+            ROOM => Self::Room(number),
             _ => return None,
-        };
-        Some(Self { run: u64::from_be_bytes(*run), file })
+        })
     }
 }
 
@@ -109,8 +127,12 @@ mod tests {
         ] {
             assert_eq!(heard(&message.to_bytes()), Some(message));
         }
-        for file in [Some("2026-12-31 17-00-05.mkv".to_owned()), None] {
-            let answer = Answer { run: 3, file };
+        for answer in [
+            Answer::File { run: 3, name: Some("2026-12-31 17-00-05.mkv".into()) },
+            Answer::File { run: 3, name: None },
+            Answer::Room(1 << 40),
+            Answer::Finished("/disk/2026-12-31 17-00-05 ž.mkv".into()),
+        ] {
             assert_eq!(heard(&answer.to_bytes()), Some(answer));
         }
     }
@@ -128,6 +150,9 @@ mod tests {
         let long = |length: usize| [&[WRITES, 0, 0, 0, 0, 0, 0, 0, 1][..], &vec![b'a'; length]].concat();
         assert!(heard::<Answer>(&long(255)).is_some(), "the longest name of a file");
         assert_eq!(heard::<Answer>(&long(256)), None);
+        let long = |length: usize| [&[FINISHED][..], &vec![b'a'; length]].concat();
+        assert!(heard::<Answer>(&long(4096)).is_some(), "the longest path");
+        assert_eq!([heard::<Answer>(&long(4097)), heard(&[FINISHED, 0xff])], [None, None]);
         let no_text = [WRITES, 0, 0, 0, 0, 0, 0, 0, 1, 0xff];
         let of_the_engine = [PICTURE, 0, 0, 0, 0, 0, 0, 0, 1];
         assert_eq!([heard::<Answer>(&no_text), heard(&of_the_engine)], [None, None]);

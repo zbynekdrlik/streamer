@@ -83,8 +83,43 @@ test('both levels are seen, and they fall when it is silent', async ({ page, str
   expect(await high(program!)).toBeGreaterThan(20);
 });
 
+test('a page whose program does not come says so and tries it again', async ({ browser, streamer }) => {
+  const page = await browser.newPage();
+  let isCut = true;
+  await page.route('**/*.wasm', (route) => (isCut ? route.abort() : route.continue()));
+  await page.goto(streamer.address);
+  const failed = page.getByText('Stránka sa nenačítala');
+  await expect(failed).toBeVisible();
+  await expect(page.getByText('Načítavam')).toBeHidden();
+  isCut = false;
+  await page.getByRole('button', { name: 'Skúsiť znova' }).click();
+  await expect(page.getByRole('region', { name: 'Program' })).toBeVisible();
+  await expect(failed).toHaveCount(0);
+  await page.close();
+});
+
 test('without a live picture the page says so', async ({ page }) => {
   const program = page.getByRole('region', { name: 'Program' });
   await expect(program.getByRole('note')).toHaveText('Tento streamer nedáva živý obraz');
   await expect(program.locator('.stands-for')).toHaveText('PRE');
+});
+
+test('it can be installed on a phone', async ({ page, streamer }) => {
+  // Behind Cloudflare's login the manifest is given only to somebody who is signed in.
+  const link = page.locator('link[rel=manifest]');
+  await expect(link).toHaveAttribute('crossorigin', 'use-credentials');
+  const answer = await page.request.get(streamer.address + (await link.getAttribute('href')));
+  const manifest = await answer.json();
+  // That Chrome installs it like this was tried by hand: in the browser of a test it has nothing against any manifest.
+  expect(manifest).toMatchObject({ name: 'streamer', start_url: '/', display: 'standalone' });
+  expect(manifest.icons.length).toBeGreaterThan(1);
+  for (const { src, sizes } of manifest.icons) {
+    const size = await page.evaluate(async (src) => {
+      const image = new Image();
+      image.src = src;
+      await image.decode();
+      return `${image.naturalWidth}x${image.naturalHeight}`;
+    }, src);
+    expect(size, src).toBe(sizes);
+  }
 });

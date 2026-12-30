@@ -6,7 +6,8 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-tokio.workspace = true
+rml_rtmp.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
 tracing.workspace = true
 
 [dev-dependencies]

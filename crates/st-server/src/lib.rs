@@ -4,6 +4,7 @@
 mod commands;
 mod ears;
 mod eyes;
+mod https;
 mod page;
 mod rig;
 mod run;
@@ -15,6 +16,7 @@ use wstack_state::{Door, Link};
 
 pub use ears::Ears;
 pub use eyes::Eyes;
+pub use https::{Secure, Site};
 pub use rig::Identity;
 pub use run::{run, serve};
 

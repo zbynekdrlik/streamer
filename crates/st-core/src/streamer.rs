@@ -65,6 +65,12 @@ pub enum News {
         run: u64,
         file: Option<String>,
     },
+    /// The address and the port to which every broadcast goes.
+    GoesTo(String),
+    /// This file is complete. The path is a whole one.
+    Finished(String),
+    /// So many whole hours of a recording still fit on the disk. None while nobody knows it.
+    Room(Option<u32>),
     /// Whether what is wanted gets to the disk.
     Kept(bool),
     /// The settings on the disk cannot be used.
@@ -161,6 +167,9 @@ impl Streamer {
             }
             News::Connected { run, is_connected } => self.air.set_connected(run, is_connected),
             News::Recorded { run, file } => self.tape.set_file(run, file),
+            News::GoesTo(address) => self.air.to = Some(address),
+            News::Finished(path) => self.tape.finished = Some(path),
+            News::Room(hours) => self.tape.fits_hours = hours,
             News::Kept(is_kept) => self.is_kept = is_kept,
             News::SettingsLost => self.are_settings_lost = true,
         }
@@ -373,6 +382,9 @@ struct Faults {
     are_settings_lost: bool,
 }
 
+/// The longest service, that of the last evening of the year, takes seven hours.
+const FEW_HOURS: u32 = 8;
+
 fn alerts(state: &State, faults: Faults) -> Vec<Alert> {
     let mut alerts = Vec::new();
     if faults.is_forgotten {
@@ -393,6 +405,13 @@ fn alerts(state: &State, faults: Faults) -> Vec<Alert> {
     if state.recording.state == Writing::Failed {
         let text = "Nahrávanie nejde, streamer to skúša znova".into();
         alerts.push(Alert { code: AlertCode::RecordingFailed, source: None, text });
+    }
+    if let Some(hours) = state.recording.fits_hours.filter(|hours| *hours < FEW_HOURS) {
+        let text = match hours {
+            0 => "Na záznam ostáva menej než hodina, disk je skoro plný alebo chýba".into(),
+            _ => format!("Na záznam ostáva miesto už len na {hours} h"),
+        };
+        alerts.push(Alert { code: AlertCode::DiskLow, source: None, text });
     }
     if faults.is_unkept {
         let text =

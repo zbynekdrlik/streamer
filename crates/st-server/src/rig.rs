@@ -12,14 +12,17 @@ use axum::http::header::{CONTENT_TYPE, ETAG, IF_MATCH};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use rig_service::{CONTRACT, Machine, PowerState, etag, if_match_allows, machine_from_json};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use st_api::{AlertCode, Ask, Changed, ErrorCode, Failed, MAX_FADE_MS, Settings, State, StreamerApi};
 use tokio::time::timeout;
 use tracing::{info, warn};
+use wstack_https::Https;
 use wstack_state::{Code, Link, OneLine, Who};
+
+use crate::https::{Secure, trouble};
 
 /// The version of what the settings mean. dcontroller keeps them with a scene, and puts them back only in the same one.
 const SHAPE: u32 = 1;
@@ -87,6 +90,9 @@ struct Status {
     machine: Option<Machine>,
     state: PowerState,
     switchable: bool,
+    /// The page under its public name, when it has one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    https: Option<Https>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -107,7 +113,7 @@ impl Health {
     }
 }
 
-async fn status(Shared(rig): Shared<App>) -> Json<Status> {
+async fn status(Shared(rig): Shared<App>, secure: Option<Extension<Secure>>) -> Json<Status> {
     let (mut health, mut problems) = match rig.link.watch().await {
         Ok(watch) => look(&watch.state),
         Err(failed) => (Health::Bad, vec![format!("Streamer neodpovedá: {}", failed.error.message)]),
@@ -120,6 +126,12 @@ async fn status(Shared(rig): Shared<App>) -> Json<Status> {
             None
         }
     };
+    let https = secure.map(|Extension(secure)| secure.now());
+    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    if let Some(trouble) = https.as_ref().and_then(|https| trouble(https, since.as_secs())) {
+        health = health.max(Health::Warn);
+        problems.push(trouble);
+    }
     Json(Status {
         app: "streamer",
         version: rig.version.clone(),
@@ -131,6 +143,7 @@ async fn status(Shared(rig): Shared<App>) -> Json<Status> {
         state: PowerState::On,
         // One command of mediabox changes between OBS and streamer. Without both the house has no broadcast.
         switchable: false,
+        https,
     })
 }
 

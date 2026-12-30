@@ -36,8 +36,8 @@ The exact description is made from the code and served by streamer itself: a pag
     { "id": "post", "name": "POST", "signal": "ok" },
     { "id": "test", "name": "TEST", "signal": "off" }
   ],
-  "broadcast": { "on": true, "by": "companion", "sinceMs": 1797931800000, "state": "retrying" },
-  "recording": { "on": true, "sinceMs": 1797932100000, "endsAtMs": 1797932542033, "state": "writing", "file": "2026-12-22 10-00-00.mkv" },
+  "broadcast": { "on": true, "by": "companion", "sinceMs": 1797931800000, "state": "retrying", "to": "127.0.0.1:1234" },
+  "recording": { "on": true, "sinceMs": 1797932100000, "endsAtMs": 1797932542033, "state": "writing", "file": "2026-12-22 10-00-00.mkv", "fitsHours": 61, "finished": "/recordings/2026-12-21 09-31-07.mkv" },
   "alerts": [ { "code": "broadcast_down", "text": "Vysielanie nejde von, streamer sa pripája znova" } ]
 }
 ```
@@ -46,9 +46,9 @@ The exact description is made from the code and served by streamer itself: a pag
 - `rev` grows by one with each change and begins at 0 when streamer starts anew. A client that connects takes the state it gets, whatever its number.
 - `program` goes out, `preview` goes out next. They are never the same. During a fade `program` is the new source from the first picture on, and `transition.from` the one that fades away.
 - `signal` is `ok`, `late` (pictures come, but too late for their place), `lost` (they stopped), or `off` (none since the start). With `late` and `lost` the last picture stays.
-- **`broadcast`: `on` is what was asked for, `state` what is.** `on: false` is a wanted end, and `by` says who wanted it. `on: true` with a `state` other than `live` is no end: `connecting` was not live yet, `retrying` is an outage, and streamer connects again by itself.
-- `recording.state` is `off`, `starting` (nothing is in the file yet), `writing`, with the name of the `file`, or `failed` (streamer tries again by itself). `by` is missing when streamer began or ended it by its own rule. `sinceMs` says since when it is on, `endsAtMs` when it ends by itself.
-- `alerts` are for the operator, in Slovak. Their codes: `no_picture` (of what is on the air or in the preview), `broadcast_down` (an outage, or 10 s without restreamer taking it), `recording_failed`, `forgotten` (streamer does not know what was on before its start; until a person does something, also over another start), `not_kept` (what is wanted, or a saved setting, does not get to the disk, so a restart would not go on with it), `settings_lost` (the settings on the disk are damaged; the usual ones hold until somebody saves some, also over another start).
+- **`broadcast`: `on` is what was asked for, `state` what is.** `on: false` is a wanted end, and `by` says who wanted it. `on: true` with a `state` other than `live` is no end: `connecting` was not live yet, `retrying` is an outage, and streamer connects again by itself. `to` is the address and the port of the restreamer that gets every broadcast, never its key. With `127.0.0.1` it is the one on this computer.
+- `recording.state` is `off`, `starting` (nothing is in the file yet), `writing`, with the name of the `file`, or `failed` (streamer tries again by itself). `by` is missing when streamer began or ended it by its own rule. `sinceMs` says since when it is on, `endsAtMs` when it ends by itself. `fitsHours` is how many whole hours the disk still takes, also while nothing is recorded; it is missing while nobody knows it. `finished` is the whole path of the last file that is complete, on the disk of this computer. It comes a moment after the end of the recording, stays until the next file is complete, and is missing after a new start of streamer.
+- `alerts` are for the operator, in Slovak. Their codes: `no_picture` (of what is on the air or in the preview), `broadcast_down` (an outage, or 10 s without restreamer taking it), `recording_failed`, `disk_low` (less than 8 hours of a recording fit on the disk), `forgotten` (streamer does not know what was on before its start; until a person does something, also over another start), `not_kept` (what is wanted, or a saved setting, does not get to the disk, so a restart would not go on with it), `settings_lost` (the settings on the disk are damaged; the usual ones hold until somebody saves some, also over another start).
 
 ## What comes from the strih
 
@@ -165,13 +165,15 @@ A tool works with `test`. It gets `people_only` for everything else that would t
 
 Asking for what is so already is not refused, PRO excepted.
 
-So a test of the rig goes: TEST on the air, broadcast and recording on, both off, then the former picture back.
+So a test of the rig goes: TEST on the air, two seconds of [waiting for its marker](#test), broadcast and recording on, both off, then the former picture back. Before the broadcast it looks at `broadcast.to`. While it records it takes the name in `recording.file`, and the file is complete when `recording.finished` ends with that name.
 
 It may take PRO out of the preview when nothing is broadcast or recorded: after a service POST is on the air and PRO in the preview, and the rig is tested then.
 
 This guards against mistakes, not against an attacker: there is no password in the house's network, as with vswitcher.
 
 ### TEST
+
+TEST is the strih's program with a marker in the lower right corner of each picture: a square code with a number that goes up by one from picture to picture, and with the time when it goes out. By it the rig test finds a picture that was lost. Nothing switches the marker on or off, and no other source has one. It is drawn only while TEST is in the preview or on the air, so wait two seconds after TEST was put there: the pictures that had arrived before have none.
 
 TEST is refused (`in_service`) while something else than TEST is broadcast, in the preview too. A tool gets `people_only` then.
 
@@ -203,7 +205,7 @@ By hand it begins and ends at any time. Without a broadcast only a hand ends it.
 
 Beside the API streamer serves the contract of the rig's services, version 2 (`docs/rig-service-contract.md` in zbynekdrlik/dcontroller). Everybody may read it; whoever controls or shows streamer takes the API.
 
-- `GET /api/status`: `health` is `bad` with the alerts `broadcast_down` and `recording_failed`, or when streamer does not answer; `warn` with every other alert, or when it is not known which computer it is. `problems` says each of them for people, in Slovak. `switchable` is `false`: one command of mediabox changes between OBS and streamer.
+- `GET /api/status`: `health` is `bad` with the alerts `broadcast_down` and `recording_failed`, or when streamer does not answer; `warn` with every other alert, or when it is not known which computer it is. `problems` says each of them for people, in Slovak. `switchable` is `false`: one command of mediabox changes between OBS and streamer. `https` is there when the page has a public name: the name, `until` when its certificate is good (in seconds since 1970) and the `error`, which is one of the `problems` too.
 - `GET /api/config`: the settings, with an `ETag`. `PUT /api/config` takes all of them with `If-Match`: 412 when somebody has changed them since, 400 with the field when one is wrong, 403 for a tool while PRO is on the air or anything is broadcast or recorded. `GET /api/schema` describes them.
 
 ```json config
@@ -228,3 +230,4 @@ People are `companion` and `page`; `--people` says others. `--box` is the name o
 | `/sim/inputs` | `{"picture": {"lost": 3}, "sound": {"lost": 480, "signal": "lost"}}`, or a part of it | so many of the next pictures and samples are lost, less than half a second of them, and the sound comes (`ok`) or not. An outage of the picture is the `signal` above, one of the sound the `signal` here |
 | `/sim/restreamer` | `{"works": false}` | an outage of the broadcast |
 | `/sim/disk` | `{"works": false}` | the recording cannot be written |
+| `/sim/disk/room` | `{"hours": 5}` | so many hours of a recording still fit |

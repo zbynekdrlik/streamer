@@ -1,10 +1,11 @@
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use st_beside::reel::{Answer, Message};
 use st_send::Packet;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::{error, warn};
 
 use crate::Error;
@@ -25,6 +26,26 @@ pub struct Writer<D> {
     recording: Option<Recording>,
     /// Files that are not on the disk yet as a whole.
     ending: Vec<JoinHandle<()>>,
+    /// How many files have ended.
+    ended: u64,
+    finished: Option<Arc<Finished>>,
+}
+
+/// Who wants to know of the last file that is complete.
+struct Finished {
+    tell: UnboundedSender<Answer>,
+    /// Which one was told: the end of a long one can come after that of the next.
+    last: Mutex<u64>,
+}
+
+impl Finished {
+    fn tell(&self, number: u64, path: String) {
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        let newest = number.max(*last);
+        if std::mem::replace(&mut *last, newest) != newest {
+            let _ = self.tell.send(Answer::Finished(path));
+        }
+    }
 }
 
 struct Recording {
@@ -41,7 +62,28 @@ struct Recording {
 impl<D: Disk> Writer<D> {
     /// So many bytes stay free on the disk.
     pub fn new(disk: D, kept: u64, size: (u32, u32)) -> Self {
-        Self { space: Arc::new(Space::new(disk, kept)), size, recording: None, ending: Vec::new() }
+        Self {
+            space: Arc::new(Space::new(disk, kept)),
+            size,
+            recording: None,
+            ending: Vec::new(),
+            ended: 0,
+            finished: None,
+        }
+    }
+
+    /// The last file that is complete, from now on, and nothing more once this is closed. It comes from the threads that
+    /// wait for the disk.
+    pub fn finished(&mut self) -> UnboundedReceiver<Answer> {
+        let (tell, told) = unbounded_channel();
+        self.finished = Some(Arc::new(Finished { tell, last: Mutex::default() }));
+        told
+    }
+
+    /// How much can still be recorded, by a question that may wait for the disk.
+    pub fn room(&self) -> impl Fn() -> Answer + Send + Clone + 'static {
+        let space = Arc::clone(&self.space);
+        move || Answer::Room(space.left())
     }
 
     /// Does what the engine says, and gives what it has to know of the recording. It waits for the disk only when that has
@@ -98,12 +140,19 @@ impl<D: Disk> Writer<D> {
                 None
             }
         };
-        Some(Answer { run, file })
+        Some(Answer::File { run, name: file })
     }
 
     fn finish(&mut self, file: File) {
         self.ending.retain(|ending| !ending.is_finished());
-        match file.end() {
+        self.ended += 1;
+        let (space, finished, number) = (Arc::clone(&self.space), self.finished.clone(), self.ended);
+        let tell = move |name: &str| match (space.path(name), finished) {
+            (Ok(path), Some(finished)) => finished.tell(number, path),
+            (Err(e), _) => error!("nobody knows where {name} is: {e}"),
+            (_, None) => {}
+        };
+        match file.end(tell) {
             Ok(ending) => self.ending.push(ending),
             Err(e) => error!("nobody ends the file: {e}"),
         }

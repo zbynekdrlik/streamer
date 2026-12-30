@@ -61,12 +61,22 @@ impl<T: Clone> Way<T> {
     }
 }
 
+/// How many whole hours of a broadcast with so many bits a second are in so many bytes.
+pub fn hours(bytes: u64, bits: u32) -> u32 {
+    let hour = (u64::from(bits) * 3600 / 8).max(1);
+    (bytes / hour).try_into().unwrap_or(u32::MAX)
+}
+
 /// Where all that is made goes. The broadcast and the recording are the same bits.
 pub struct Out {
     /// `st_send::broadcast` is at its other end, and says whether it goes out.
     pub air: Way<bool>,
     /// `st_beside::reel::offer` is at its other end, and names the file that is written.
     pub reel: Way<Option<String>>,
+    /// So many whole hours of a recording still fit on the disk. None while nobody knows it.
+    pub room: watch::Receiver<Option<u32>>,
+    /// The whole path of the last file that is complete.
+    pub finished: watch::Receiver<Option<String>>,
     /// `st_beside::sound::serve` is at its other end.
     pub sounds: Sounds,
 }
@@ -180,6 +190,15 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         if let Some((run, file)) = self.out.reel.news() {
             self.desk.hear(News::Recorded { run, file }, now);
         }
+        if self.out.room.has_changed().unwrap_or_default() {
+            let hours = *self.out.room.borrow_and_update();
+            self.desk.hear(News::Room(hours), now);
+        }
+        if self.out.finished.has_changed().unwrap_or_default()
+            && let Some(path) = self.out.finished.borrow_and_update().clone()
+        {
+            self.desk.hear(News::Finished(path), now);
+        }
         self.desk.step(now);
         let Wanted { broadcast, recording, .. } = self.desk.wanted();
         self.out.air.want(broadcast.on.then_some(broadcast.run));
@@ -192,11 +211,17 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
     }
 
     fn picture(&mut self, shown: Shown<SourceId>, slot: Slot, now: Now) -> anyhow::Result<()> {
-        let pictures = Pictures(SourceId::ALL.map(|source| self.sources.picture(source, slot)));
+        let st_api::State { program, preview, .. } = *self.desk.state();
+        // TEST is work that nobody needs in a service, and a page shows its picture only then as well. While it fades
+        // away the preview can be another one.
+        let is_there = |source| source != SourceId::Test || [program, preview, shown.first].contains(&source);
+        let pictures = Pictures(
+            SourceId::ALL
+                .map(|source| is_there(source).then(|| self.sources.picture(source, slot)).flatten()),
+        );
         for source in SourceId::ALL {
             self.desk.hear(News::Signal(source, self.sources.signal(source)), now);
         }
-        let preview = self.desk.state().preview;
         // Both are asked, because each says it once.
         let is_wanted = self.out.air.queue.wants_key() | self.out.reel.queue.wants_key();
         let is_key = is_wanted || self.since_key >= KEY;
@@ -226,5 +251,20 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
                 Err(e) => error!("a piece of the sound is missing: {e}"),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_disk_takes_only_whole_hours() {
+        // 8.694 GB an hour.
+        assert_eq!(
+            [8_693_999_999, 8_694_000_000, 100_000_000_000].map(|left| hours(left, 19_320_000)),
+            [0, 1, 11]
+        );
+        assert_eq!(hours(u64::MAX, 0), u32::MAX);
     }
 }

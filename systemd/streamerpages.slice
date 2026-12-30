@@ -1,0 +1,7 @@
+# PRE and POST get the processor when nobody else wants it, about as with `nice 15`. A dash in the name would put this
+# slice into `streamer.slice`, whose own weight would count then.
+[Unit]
+Description=streamer: PRE and POST, after everything else
+
+[Slice]
+CPUWeight=4

@@ -125,6 +125,9 @@ pub struct Broadcast {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub since_ms: Option<u64>,
     pub state: OnAir,
+    /// The address and the port of the restreamer that gets it, `127.0.0.1:1234` when it is on this computer.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub to: Option<String>,
 }
 
 /// How it stands with the connection to restreamer.
@@ -162,6 +165,13 @@ pub struct Recording {
     /// The file that is being written. Only in the state `writing`.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub file: Option<String>,
+    /// How many whole hours of a recording the disk still takes, also while nothing is recorded. Missing while nobody
+    /// knows it.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub fits_hours: Option<u32>,
+    /// The whole path of the last file that is complete. It stays until the next one is, or until streamer starts anew.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub finished: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -198,6 +208,8 @@ pub enum AlertCode {
     BroadcastDown,
     /// It is to be recorded and nothing is written.
     RecordingFailed,
+    /// The disk takes only a few more hours of a recording.
+    DiskLow,
     /// What was wanted before the start is not known. A person has to look what is on the air.
     Forgotten,
     /// What is wanted now does not get to the disk, and a restart would not go on with it.

@@ -1,0 +1,7 @@
+# streamer on a stream computer, all of it: what is started and stopped when the computer changes between streamer and
+# OBS (#7). How it is installed: docs/INSTALL.md.
+[Unit]
+Description=streamer: the broadcast
+
+[Install]
+WantedBy=default.target

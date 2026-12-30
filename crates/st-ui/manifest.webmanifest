@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "streamer",
+  "short_name": "streamer",
+  "description": "Ovládanie vysielania",
+  "lang": "sk",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0f0f19",
+  "theme_color": "#0f0f19",
+  "icons": [
+    { "src": "/icons/192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/whole.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -51,6 +51,13 @@ struct Rig {
     preview: Option<u8>,
 }
 
+impl Rig {
+    /// The slots for which this one was asked for its picture.
+    fn asked(&self, source: SourceId) -> Vec<u64> {
+        self.pictures.iter().filter(|(of, _)| *of == source).map(|it| it.1).collect()
+    }
+}
+
 #[derive(Clone, Default)]
 struct Shared(Arc<Mutex<Rig>>);
 
@@ -135,6 +142,8 @@ struct Bench {
     reel: Arc<Queue>,
     to_record: watch::Receiver<Option<u64>>,
     tell_file: watch::Sender<Option<(u64, Option<String>)>>,
+    room: watch::Sender<Option<u32>>,
+    finished: watch::Sender<Option<String>>,
     sounds: Sounds,
     slot: u64,
     /// Slots since the start, also those that were missed.
@@ -163,8 +172,10 @@ impl Bench {
         let air = Way { queue: Arc::clone(&queue), wanted: want, told };
         let ((want, to_record), (tell_file, told)) = (watch::channel(None), watch::channel(None));
         let sounds = sounds();
-        let out =
-            Out { air, reel: Way { queue: Arc::clone(&reel), wanted: want, told }, sounds: sounds.clone() };
+        let reel_way = Way { queue: Arc::clone(&reel), wanted: want, told };
+        let (room, told) = watch::channel(None);
+        let (finished, complete) = watch::channel(None);
+        let out = Out { air, reel: reel_way, room: told, finished: complete, sounds: sounds.clone() };
         let maker = Small { encoder, queues: out.queues(), rig: rig.clone() };
         let engine = Engine::new(desk, taken, rig.clone(), maker, 320_000, FIRST as i64, out).unwrap();
         queue.open();
@@ -178,6 +189,8 @@ impl Bench {
             reel,
             to_record,
             tell_file,
+            room,
+            finished,
             sounds,
             slot: FIRST,
             passed: 0,
@@ -281,10 +294,46 @@ fn it_makes_a_picture_and_its_sound_for_each_slot() {
     let rig = bench.rig.0.lock().unwrap();
     let slots: Vec<_> = (FIRST..FIRST + 12).map(|slot| (SourceId::Pre, slot)).collect();
     assert_eq!(rig.sound, slots);
-    for source in SourceId::ALL {
-        let asked: Vec<_> = rig.pictures.iter().filter(|(of, _)| *of == source).map(|it| it.1).collect();
-        assert_eq!(asked, (FIRST..FIRST + 12).collect::<Vec<_>>(), "{source:?} is counted in every slot");
+    for source in [SourceId::Pre, SourceId::Pro, SourceId::Post] {
+        assert_eq!(
+            rig.asked(source),
+            (FIRST..FIRST + 12).collect::<Vec<_>>(),
+            "{source:?} is counted in every slot"
+        );
     }
+    assert!(rig.asked(SourceId::Test).is_empty(), "it is only looked at while it is somewhere");
+}
+
+/// Somebody can put another one into the preview meanwhile.
+#[test]
+fn test_is_made_until_it_has_faded_away() {
+    let mut bench = Bench::new();
+    let _cut = bench.ask("program", json!({"source": "test", "kind": "cut"}));
+    bench.beats(2);
+    let _fade = bench.ask("program", json!({"source": "post", "kind": "fade"}));
+    bench.beats(3);
+    let _next = bench.ask("preview", json!({"source": "pro"}));
+    bench.beats(20);
+    let asked = bench.rig.0.lock().unwrap().asked(SourceId::Test);
+    assert_eq!(asked, (FIRST..FIRST + 2 + 15).collect::<Vec<_>>());
+}
+
+#[test]
+fn test_is_made_only_while_it_is_somewhere() {
+    let mut bench = Bench::new();
+    bench.beats(2);
+    for (command, args) in [
+        ("preview", json!({"source": "test"})),
+        ("program", json!({"source": "test", "kind": "cut"})),
+        ("program", json!({"source": "pre", "kind": "cut"})),
+        ("preview", json!({"source": "pro"})),
+    ] {
+        let _answer = bench.ask(command, args);
+        bench.beats(3);
+    }
+    // It is in the preview, on the air, in the preview again, and gone.
+    let asked = bench.rig.0.lock().unwrap().asked(SourceId::Test);
+    assert_eq!(asked, (FIRST + 2..FIRST + 11).collect::<Vec<_>>());
 }
 
 /// The preview has its sound only for whoever listens, and nobody waits for a slow one.
@@ -608,4 +657,14 @@ fn a_recording_is_wanted_and_its_file_said() {
     let _answer = bench.ask("recording", json!({"on": false}));
     bench.beat(0);
     assert_eq!(*bench.to_record.borrow_and_update(), None);
+    for hours in [Some(9), None] {
+        bench.room.send(hours).unwrap();
+        bench.beat(0);
+        assert_eq!(bench.state().recording.fits_hours, hours);
+    }
+    for path in ["/disk/a.mkv", "/disk/b.mkv"] {
+        bench.finished.send(Some(path.into())).unwrap();
+        bench.beat(0);
+        assert_eq!(bench.state().recording.finished.as_deref(), Some(path));
+    }
 }

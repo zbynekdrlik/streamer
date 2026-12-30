@@ -17,7 +17,12 @@ async fn simulator() -> SocketAddr {
     let setup = Setup {
         version: "1.2.3".into(),
         box_name: "stream-test".into(),
-        settings: Settings { fade_ms: 200, ..Settings::default() },
+        settings: Settings {
+            fade_ms: 200,
+            pre: "http://a/pre".into(),
+            post: "http://a/post".into(),
+            ..Settings::default()
+        },
         people: vec!["companion".into()],
     };
     let simulator = st_sim::start(setup, None).unwrap();
@@ -199,8 +204,9 @@ async fn a_setting_holds_at_once() {
     let address = simulator().await;
     let mut page = Client::connect(address).await;
     page.hello("page").await;
-    assert_eq!(get(address, "/sim/pages").await["pre"], json!({"address": "", "reloads": 0}));
-    let refused = page.run("reload", json!({"source": "pre"})).await;
+    assert_eq!(get(address, "/sim/pages").await["pre"], json!({"address": "http://a/pre", "reloads": 0}));
+    assert_eq!(page.run("settings", json!({"post": ""})).await["ok"], true);
+    let refused = page.run("reload", json!({"source": "post"})).await;
     assert_eq!(refused["error"]["code"], "bad_request", "{refused}");
     let done = page.run("settings", json!({"pre": "http://a/", "tailMs": 7000})).await;
     assert_eq!(done["ok"], true, "{done}");

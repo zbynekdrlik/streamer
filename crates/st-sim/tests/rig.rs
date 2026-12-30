@@ -26,7 +26,12 @@ async fn simulator(folder: Option<PathBuf>) -> SocketAddr {
     let setup = Setup {
         version: "1.2.3".into(),
         box_name: COMPUTER.into(),
-        settings: Settings { fade_ms: 200, ..Settings::default() },
+        settings: Settings {
+            fade_ms: 200,
+            pre: "http://a/pre".into(),
+            post: "http://a/post".into(),
+            ..Settings::default()
+        },
         people: vec!["companion".into()],
     };
     let simulator = st_sim::start(setup, folder).unwrap();
@@ -58,7 +63,7 @@ async fn settings(address: SocketAddr) -> (Value, String) {
 /// All of them, with a fade of this length.
 fn config(fade_ms: impl Into<Value>) -> Value {
     json!({
-        "version": 2, "fadeMs": fade_ms.into(), "pre": "", "post": "", "tailMs": 30_000, "keepFreeGb": 5, "soundMs": 55,
+        "version": 2, "fadeMs": fade_ms.into(), "pre": "http://a/pre", "post": "http://a/post", "tailMs": 30_000, "keepFreeGb": 5, "soundMs": 55,
     })
 }
 
@@ -218,7 +223,12 @@ async fn the_computer_is_the_one_of_the_file() {
     let setup = Setup {
         version: "1".into(),
         box_name: "x".into(),
-        settings: Settings { fade_ms: 0, ..Settings::default() },
+        settings: Settings {
+            fade_ms: 200,
+            pre: "http://a/pre".into(),
+            post: "http://a/post".into(),
+            ..Settings::default()
+        },
         people: Vec::new(),
     };
     let simulator = st_sim::start(setup, None).unwrap();

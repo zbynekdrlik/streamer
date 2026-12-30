@@ -122,7 +122,12 @@ fn engine(folder: &Path) -> Runtime {
     let setup = Setup {
         version: "1.2.3".into(),
         box_name: "stream-test".into(),
-        settings: Settings { fade_ms: 200, ..Settings::default() },
+        settings: Settings {
+            fade_ms: 200,
+            pre: "http://a/pre".into(),
+            post: "http://a/post".into(),
+            ..Settings::default()
+        },
         people: vec!["companion".into()],
     };
     let inside = runtime.enter();

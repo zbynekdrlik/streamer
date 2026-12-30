@@ -23,7 +23,12 @@ async fn streamer() -> (Simulator, String) {
     let setup = Setup {
         version: "1.2.3".into(),
         box_name: "stream-test".into(),
-        settings: Settings { fade_ms: 200, ..Settings::default() },
+        settings: Settings {
+            fade_ms: 200,
+            pre: "http://a/pre".into(),
+            post: "http://a/post".into(),
+            ..Settings::default()
+        },
         people: vec![],
     };
     let simulator = st_sim::start(setup, None).unwrap();

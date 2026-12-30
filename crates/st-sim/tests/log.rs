@@ -34,7 +34,12 @@ async fn a_change_of_the_settings_is_logged_with_who_and_what() {
     let setup = Setup {
         version: "1".into(),
         box_name: "x".into(),
-        settings: Settings { fade_ms: 200, ..Settings::default() },
+        settings: Settings {
+            fade_ms: 200,
+            pre: "http://a/pre".into(),
+            post: "http://a/post".into(),
+            ..Settings::default()
+        },
         people: Vec::new(),
     };
     let simulator = st_sim::start(setup, None).unwrap();

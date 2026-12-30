@@ -290,6 +290,17 @@ fn a_service_goes_on_when_the_people_change() {
     streamer.apply(&cut_to(Pro), PAGE, bench.now).unwrap();
     let state = streamer.state();
     assert_eq!((state.program, state.broadcast.on, state.recording.on), (Pro, true, true));
+    streamer.apply(&broadcast(false), PAGE, bench.now).unwrap();
+    assert!(streamer.state().recording.ends_at_ms.is_some(), "it ends as every service");
+}
+
+/// It has no broadcast that could end.
+#[test]
+fn the_recording_of_a_test_alone_has_no_end() {
+    let mut bench = Bench::new();
+    bench.ask(TOOL, &cut_to(Test)).unwrap();
+    bench.ask(TOOL, &record(true)).unwrap();
+    assert_eq!((run_by(&bench), bench.state().recording.ends_at_ms), ([None, Some(TOOL)], None));
 }
 
 /// The other order: the test ends as it should, and only its recording was taken over.

@@ -241,6 +241,62 @@ fn a_person_keeps_a_recording_that_is_to_end() {
     assert_eq!((run_by(&bench), bench.state().recording.ends_at_ms), ([None, Some(DECK)], None));
 }
 
+/// TEST is on the air, and it is a person who broadcasts and records it.
+#[test]
+fn no_tool_ends_what_a_person_runs() {
+    let began: [fn() -> Bench; 2] = [
+        || {
+            let mut bench = tested();
+            bench.deck(&broadcast(true)).deck(&record(true));
+            bench
+        },
+        || {
+            let mut bench = Bench::new();
+            bench.deck(&cut_to(Test)).deck(&broadcast(true)).deck(&record(true));
+            bench
+        },
+    ];
+    let toggle = OnArgs { on: Switch::TOGGLE };
+    for begin in began {
+        let mut bench = begin();
+        for command in
+            [broadcast(false), record(false), Command::Broadcast(toggle), Command::Recording(toggle)]
+        {
+            assert_eq!(bench.ask(TOOL, &command), Err(Refused::PeopleOnly), "{command:?}");
+        }
+        assert_eq!(run_by(&bench), [Some(DECK); 2]);
+    }
+}
+
+/// The other order: the test ends as it should, and only its recording was taken over.
+#[test]
+fn a_test_that_ends_itself_leaves_the_recording_of_a_person() {
+    for client in [TOOL, DECK] {
+        let mut bench = tested();
+        bench.deck(&record(true)).ask(client, &broadcast(false)).unwrap();
+        assert_eq!((run_by(&bench), bench.state().recording.ends_at_ms), ([None, Some(DECK)], None));
+    }
+}
+
+/// The recording of a service has 30 s left, and somebody puts TEST on the air already.
+#[test]
+fn no_tool_makes_the_recording_of_a_service_go_on() {
+    for by in ["streamer", DECK] {
+        let mut bench = Bench::new();
+        if by == DECK {
+            bench.deck(&record(true));
+        }
+        bench.deck(&broadcast(true)).deck(&cut_to(Pro)).deck(&cut_to(Post)).deck(&broadcast(false));
+        bench.deck(&cut_to(Test));
+        let end = bench.state().recording.ends_at_ms;
+        assert_eq!(bench.ask(TOOL, &record(true)), Err(Refused::PeopleOnly));
+        assert_eq!(bench.ask(TOOL, &record(false)), Err(Refused::PeopleOnly));
+        bench.deck(&cut_to(Pre));
+        assert_eq!((run_by(&bench), bench.state().recording.ends_at_ms), ([None, Some(by)], end));
+        assert!(end.is_some() && !bench.wait(30_000).state().recording.on);
+    }
+}
+
 #[test]
 fn test_never_goes_out_during_a_service() {
     let mut bench = Bench::new();

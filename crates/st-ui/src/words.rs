@@ -32,6 +32,9 @@ pub fn waiting(is_off: bool) -> &'static str {
     }
 }
 
+/// Nothing is known any more of what is not in the state, and all commands go through.
+pub const SIGNED_OUT: &str = "Prihlásenie vypršalo, po vysielaní obnov stránku";
+
 /// Over the last state that came.
 pub fn lost(is_off: bool) -> &'static str {
     match is_off {

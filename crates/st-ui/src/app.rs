@@ -155,7 +155,7 @@ pub fn App() -> impl IntoView {
 #[component]
 fn News() -> impl IntoView {
     let remote = expect_context::<Streamer>();
-    let health = expect_context::<Facts>().health;
+    let Facts { health, is_signed_out, .. } = expect_context();
     let alerts = remote.show(|state| state.alerts.iter().map(|it| it.text.clone()).collect::<Vec<_>>());
     let news = Memo::new(move |_| {
         let mut all = alerts.get()?;
@@ -163,7 +163,9 @@ fn News() -> impl IntoView {
             all.insert(0, words::lost(remote.is_off.get()).into());
         }
         // There is no alert for all that Stav knows. One for something else does not hide it.
-        if health.get() == Health::Bad {
+        if is_signed_out.get() {
+            all.push(words::SIGNED_OUT.into());
+        } else if health.get() == Health::Bad {
             all.push("Niečo nejde".into());
         }
         Some(all)

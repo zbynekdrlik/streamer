@@ -197,10 +197,11 @@ impl Streamer {
     /// Does a command of the client with this name.
     pub fn apply(&mut self, command: &Command, client: &str, now: Now) -> Result<Done, Refused> {
         self.move_to(now);
-        let before = (self.switch.program, self.air.wanted.on);
+        let (program, was_on) = (self.switch.program, self.air.wanted.on);
         let done = self.work(command, client);
         if done.is_ok() {
-            self.follow(before);
+            let is_ended = self.end_test(program);
+            self.follow((program, was_on && !is_ended));
             self.is_forgotten &= !self.is_person(client);
         }
         // Time has gone on also when the command was refused.
@@ -230,7 +231,9 @@ impl Streamer {
                 let on = a.on.resolve(self.air.wanted.on);
                 if on != self.air.wanted.on {
                     self.may_run(client)?;
-                    self.air.ask(on, client, self.now);
+                    self.air.ask(on, Some(client), self.now);
+                } else if on && self.takes_over(&self.air.wanted.by, client) {
+                    self.air.wanted.by = Some(client.into());
                 }
                 Ok(false)
             }
@@ -240,6 +243,9 @@ impl Streamer {
                 if on != self.tape.wanted.on || on && self.tape.wanted.ends_at_ms.is_some() {
                     self.may_run(client)?;
                     if on { self.tape.begin(Some(client), self.now) } else { self.tape.end(Some(client)) }
+                }
+                if on && self.takes_over(&self.tape.wanted.by, client) {
+                    self.tape.wanted.by = Some(client.into());
                 }
                 Ok(false)
             }
@@ -269,9 +275,19 @@ impl Streamer {
         self.setup.people.iter().any(|name| name == client)
     }
 
+    /// Whether a tool began this. It is a test then.
+    fn is_of_a_test(&self, by: &Option<String>) -> bool {
+        by.as_ref().is_some_and(|by| !self.is_person(by))
+    }
+
+    /// Whether this client makes its own what a tool began.
+    fn takes_over(&self, by: &Option<String>, client: &str) -> bool {
+        self.is_person(client) && self.is_of_a_test(by)
+    }
+
     /// No tool ever selects PRO (the owner's rule for OBS, 27.9.2026), and none takes it off the air. While anything
-    /// is broadcast or recorded no tool changes the picture, not even in its own test: it could not end after that
-    /// what it began. After a service PRO stays in the preview, and that does not stop a test of the rig.
+    /// is broadcast or recorded no tool changes the picture, not even in its own test: it first ends what it began.
+    /// After a service PRO stays in the preview, and that does not stop a test of the rig.
     fn may_cut(&self, source: SourceId, is_change: bool, client: &str) -> Result<(), Refused> {
         if !SourceId::ALL.contains(&source) {
             return Err(Refused::UnknownSource);
@@ -301,6 +317,22 @@ impl Streamer {
         let on_air = self.switch.program;
         let is_service = self.air.wanted.on && on_air != SourceId::Test;
         if source == SourceId::Test && is_service { Err(Refused::InService(on_air)) } else { Ok(()) }
+    }
+
+    /// What a tool began ends when TEST, which was the program, leaves the air: nothing else goes out into the event of
+    /// the test, and nothing of it runs on when nobody looks. Says whether that was the broadcast.
+    fn end_test(&mut self, program: SourceId) -> bool {
+        if program != SourceId::Test || self.switch.program == program {
+            return false;
+        }
+        if self.tape.wanted.on && self.is_of_a_test(&self.tape.wanted.by) {
+            self.tape.end(None);
+        }
+        let ends = self.air.wanted.on && self.is_of_a_test(&self.air.wanted.by);
+        if ends {
+            self.air.ask(false, None, self.now);
+        }
+        ends
     }
 
     /// The recording follows the program and the broadcast by itself.

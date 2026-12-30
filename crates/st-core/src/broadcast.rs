@@ -11,6 +11,7 @@ pub(crate) const PATIENCE_MS: u64 = 10_000;
 #[serde(rename_all = "camelCase", default)]
 pub struct WantedBroadcast {
     pub on: bool,
+    /// None when streamer did it by its own rule.
     pub by: Option<String>,
     pub since_ms: Option<u64>,
     /// How many times it has begun. What is told about an earlier one does not count.
@@ -42,10 +43,10 @@ impl Air {
         Self { wanted, connection: Connection::Awaited { since_ms: now.run_ms, is_late: false }, to: None }
     }
 
-    /// Begins or ends it.
-    pub fn ask(&mut self, on: bool, by: &str, now: Now) {
+    /// Begins or ends it. `by` is none when streamer does it by its own rule.
+    pub fn ask(&mut self, on: bool, by: Option<&str>, now: Now) {
         let run = self.wanted.run + u64::from(on);
-        let wanted = WantedBroadcast { on, by: Some(by.into()), since_ms: Some(now.wall_ms), run };
+        let wanted = WantedBroadcast { on, by: by.map(Into::into), since_ms: Some(now.wall_ms), run };
         *self = Self { to: self.to.take(), ..Self::new(wanted, now) };
     }
 

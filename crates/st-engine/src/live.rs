@@ -1,5 +1,5 @@
 use grid_source::Slot;
-use st_api::{Inputs, Signal, SourceId};
+use st_api::{DanteOutput, Inputs, Signal, SourceId};
 use st_beside::pages::Page;
 use st_sound::{Frame, PICTURE};
 
@@ -88,6 +88,14 @@ impl<P: Clone + Send + 'static> Sources for Live<P> {
         self.dante.goes_after(sound_ms, slot);
     }
 
+    fn went_out(&mut self, slot: Slot, sound: &[Frame; PICTURE]) {
+        self.dante.went_out(slot, sound);
+    }
+
+    fn back(&self) -> Option<DanteOutput> {
+        self.dante.back()
+    }
+
     fn has_pages(&mut self, there: [bool; 2]) {
         self.pages.are(there);
     }
@@ -125,7 +133,7 @@ mod tests {
         let strih = Strih::start(line, Grid::new(NonZeroU32::new(30).unwrap()), keep).unwrap();
         let folder = tempfile::tempdir().unwrap();
         let config = Config::new("streamer-test", folder.path().join("dante.toml")).rx(["L", "R"]);
-        let dante = Dante::start(config, Place::Iface("no-such-net".into()), TIMING).unwrap();
+        let dante = Dante::start(config, Place::Iface("no-such-net".into()), TIMING, vec![]).unwrap();
         Live::new(strih, Need::default(), dante, Pages::new(TIMING.picture_ms), 5)
     }
 

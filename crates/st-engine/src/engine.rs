@@ -3,7 +3,8 @@ use std::time::Duration;
 
 use grid_source::{Slot, Tick};
 use st_api::{
-    BroadcastSent, Inputs, Outputs, PicturesMade, RecordingWritten, Settings, Signal, SourceId, StreamerApi,
+    BroadcastSent, DanteOutput, Inputs, Outputs, PicturesMade, RecordingWritten, Settings, Signal, SourceId,
+    StreamerApi,
 };
 use st_beside::pages::Wants;
 use st_beside::reel::Room;
@@ -46,6 +47,12 @@ pub trait Sources {
 
     /// From this slot on the sound of the strih goes out so long after it was heard.
     fn goes_after(&mut self, sound_ms: u32, slot: Slot);
+
+    /// The sound that goes out with the picture of this slot, for whoever hears the program where it came from.
+    fn went_out(&mut self, slot: Slot, sound: &[Frame; PICTURE]);
+
+    /// How that goes. None where nobody is to hear it.
+    fn back(&self) -> Option<DanteOutput>;
 
     /// Whether PRE and POST have an address. One without has no picture.
     fn has_pages(&mut self, there: [bool; 2]);
@@ -200,6 +207,7 @@ impl<S: Sources, M: Maker<S::Picture>> Counts for Counted<'_, S, M> {
                 left_out: reel.queue.left_out(),
             },
             ndi: None,
+            dante: self.sources.back(),
         }
     }
 }
@@ -370,6 +378,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
             None => first,
             Some(over) => fade(&first, &over.to, over.passed, over.all),
         };
+        self.sources.went_out(slot, &sound);
         // While nobody listens, nobody asks for the sound of the preview.
         if self.out.sounds.receiver_count() > 0 {
             let preview = self.sources.sound(self.desk.state().preview, slot);

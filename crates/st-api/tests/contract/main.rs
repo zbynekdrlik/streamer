@@ -83,7 +83,9 @@ fn the_outputs_are_as_the_document_shows_them() {
     ] {
         assert!(unknown[of].as_object_mut().unwrap().remove(what).is_some(), "{what}");
     }
-    unknown.as_object_mut().unwrap().remove("ndi");
+    for whole in ["ndi", "dante"] {
+        assert!(unknown.as_object_mut().unwrap().remove(whole).is_some(), "{whole}");
+    }
     let outputs: Outputs = serde_json::from_value(unknown.clone()).unwrap();
     assert_eq!(serde_json::to_value(&outputs).unwrap(), unknown);
 }

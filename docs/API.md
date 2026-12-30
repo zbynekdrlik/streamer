@@ -84,7 +84,8 @@ The exact description is made from the code and served by streamer itself: a pag
   "pictures": { "made": 107991, "late": 6, "leftOut": 9, "leftOutAtMs": 1798561200000, "takesMs": 21 },
   "broadcast": { "width": 3840, "height": 2160, "bytes": 8694000000, "leftOut": 0 },
   "recording": { "bytes": 4347000000, "freeBytes": 412000000000, "leftOut": 0 },
-  "ndi": { "name": "STREAM-SNV (stream)", "signal": "ok", "receivers": 2 }
+  "ndi": { "name": "STREAM-SNV (stream)", "signal": "ok", "receivers": 2 },
+  "dante": { "channels": ["PGM L", "PGM R"], "signal": "ok", "isTaken": true, "silent": 0 }
 }
 ```
 
@@ -94,6 +95,7 @@ The exact description is made from the code and served by streamer itself: a pag
 - `broadcast.bytes` are those that restreamer has got, over all broadcasts. Two answers say how many bits a second go out. `leftOut` are the pictures for which the way to it was too slow. Those of a time without any connection are not among them: that is said by `broadcast` of the state.
 - `recording.bytes` is the size of the file that is written now, and missing without one. `freeBytes` is what is free on its disk, with what has to stay free; how many hours of a recording that is, says `fitsHours` of the state. Both are looked at every two seconds. It is missing while the disk is away or the program that writes says nothing. `leftOut` are the pictures that are missing in the recordings, because the disk was too slow.
 - `ndi` is missing while the program that sends it says nothing. `signal` is `ok` or `lost`, and then `error` says why, in English.
+- `dante` is the sound of the program, sent back over Dante to the computer that mixes it, 0.15 s after a viewer's picture of the same moment goes out. It is missing where it is not sent. `signal` is `ok`, or `lost` while the Dante device does not run. `silent` are the samples, 48,000 for a second, that went out as silence because the sound was not there in time.
 
 ## The computer
 
@@ -293,7 +295,7 @@ People are `companion` and `page`; `--people` says others. `--box` is the name o
 |---|---|---|
 | `/sim/sources/{id}/signal` | `{"signal": "ok"}`, `late`, `lost`, `off` | a picture comes, too late, or not at all; with `pro` its counts go that way too. PRE and POST without an address are `off` whatever is said here |
 | `/sim/inputs` | `{"picture": {"lost": 3}, "sound": {"lost": 480, "signal": "lost"}}`, or a part of it | so many of the next pictures and samples are lost, less than half a second of them, and the sound comes (`ok`) or not. An outage of the picture is the `signal` above, one of the sound the `signal` here |
-| `/sim/outputs` | `{"pictures": {"late": 2, "leftOut": 1}, "ndi": {"name": "STREAM-SIM (stream)", "signal": "lost", "receivers": 0, "error": "no nstack"}}`, or a part of it | so many of the next pictures are made late or not at all, and NDI is like this from now on; `null` is a program that says nothing |
+| `/sim/outputs` | `{"pictures": {"late": 2, "leftOut": 1}, "ndi": {"name": "STREAM-SIM (stream)", "signal": "lost", "receivers": 0, "error": "no nstack"}, "dante": {"channels": ["PGM L", "PGM R"], "signal": "ok", "isTaken": false, "silent": 480}}`, or a part of it | so many of the next pictures are made late or not at all, and NDI and the sound over Dante are like this from now on; `null` is a program that says nothing, and with `dante` a computer that does not send it |
 | `/sim/computer` | the whole answer of `/api/v1/computer` | the computer is like this from now on |
 | `/sim/restreamer` | `{"works": false}` | an outage of the broadcast |
 | `/sim/disk` | `{"works": false}` | the recording cannot be written |

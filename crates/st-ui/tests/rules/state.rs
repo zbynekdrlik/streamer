@@ -421,6 +421,21 @@ fn what_does_not_go_out_is_seen_at_once() {
     assert_eq!(lines(&[ndi(Value::Null)]), [(Bad, "NDI", "", "neodpovedá", "")]);
     assert_eq!(ndi(json!({"receivers": 0})).more, "nikto si ho neberie");
 
+    let back = |more: Value| {
+        let mut dante = json!({"channels": ["PGM L", "PGM R"], "signal": "ok", "isTaken": true, "silent": 0});
+        dante.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let all = departs(&nothing, &sent(json!({"dante": dante})), NOW, &at);
+        assert_eq!((all.len(), lines(&all)[4]), (5, PICTURES));
+        let (mood, name, about, says, more) = lines(&all)[3];
+        assert_eq!((name, about), ("Zvuk späť do mixu", "PGM L, PGM R"));
+        (mood, says.to_owned(), more.to_owned())
+    };
+    let goes = |more: &str| (Good, "ide".to_owned(), more.to_owned());
+    assert_eq!(back(json!({})), goes("mixážny počítač si ho berie"));
+    assert_eq!(back(json!({"silent": 480})), goes("chýbalo 10 ms zvuku"));
+    assert_eq!(back(json!({"silent": 480, "isTaken": false})), goes("nikto si ho neberie"));
+    assert_eq!(back(json!({"signal": "lost"})), (Bad, "nejde".into(), String::new()));
+
     let pictures = |at_ms: Option<u64>| {
         let left_out = json!({"pictures": {"leftOut": 12, "leftOutAtMs": at_ms}});
         let all = departs(&nothing, &sent(left_out), NOW, &at);

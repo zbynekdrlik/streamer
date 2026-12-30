@@ -40,6 +40,7 @@ Nothing here knows OBS. That one is stopped before the other starts, and that ne
   - `--hold-ms`, how long a picture waits for what is sent again; `--latency-ms`, how long after it was captured a picture goes out; `--sound-ms`, how long after it was heard the sound goes out. These three make picture and sound fit, and they are different in each house;
   - `--dante IFACE` and `--dante-name NAME`, the network card and the name of the Dante device;
   - `--hears LEFT RIGHT`, the two channels that it hears, each as `CHANNEL@DEVICE` and in quotes when there is a space in it: `--hears "STREAM master L@soundgrid-pp" "STREAM master R@soundgrid-pp"`. Another source that Dante Controller sets is kept and counts more, also when this option changes later; what is only taken away there comes back at the next start. Without this it hears nothing until Dante Controller says what.
+  - `--sends LEFT RIGHT`, the names of two channels in which the Dante device sends the sound of the program, for the computer that mixes it: `--sends "PGM L" "PGM R"`. Who takes them says so there, by the name of this device. Without this it sends nothing.
 
   - `--pre ADDRESS` and `--post ADDRESS`, the pages of Presenter. A `%` in an address is written as it is;
   - `--keep-free-gb 20`, when something else than 5 GB of the disk with the recordings has to stay free.

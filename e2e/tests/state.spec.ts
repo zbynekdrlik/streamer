@@ -25,6 +25,7 @@ test('Stav says what comes, what goes out and how the computer is', async ({ pag
   await expect(line(page, 'Odchádza', 'Vysielanie')).toHaveText(/do restreamera, 3840 × 2160(1[6-9]|2\d),\d Mbit\/sod \d+:\d\d$/);
   await expect(line(page, 'Odchádza', 'Záznam')).toHaveText('Záznamnenahráva sa');
   await expect(line(page, 'Odchádza', 'NDI')).toHaveText('NDISTREAM-TEST (stream)ideberie si ho 2×');
+  await expect(line(page, 'Odchádza', 'Zvuk späť do mixu')).toHaveText('Zvuk späť do mixuPGM L, PGM Ridemixážny počítač si ho berie');
   await expect(line(page, 'Odchádza', 'Obrazy načas')).toHaveText(/všetky$/);
 
   await expect(group(page, 'Počítač').getByRole('heading')).toHaveText('Počítačstream-test');
@@ -93,6 +94,20 @@ test('what has no alert is told on every page', async ({ page, press, streamer }
   await press(link(page, 'Ovládanie'));
   await streamer.pretends('outputs', { ndi: { ...lost, signal: 'ok', error: null } });
   await expect(well).toBeVisible();
+});
+
+test('a computer that sends no sound back does not speak of it', async ({ page, press, streamer }) => {
+  await press(link(page, 'Stav'));
+  const back = line(page, 'Odchádza', 'Zvuk späť do mixu');
+  await streamer.pretends('outputs', {
+    dante: { channels: ['PGM L', 'PGM R'], signal: 'lost', isTaken: false, silent: 0 },
+  });
+  await expect(back).toHaveText('Zvuk späť do mixuPGM L, PGM Rnejde');
+  await expect(back).toHaveClass(/bad/);
+  await streamer.pretends('outputs', { dante: null });
+  await expect(back).toHaveCount(0);
+  await expect(group(page, 'Odchádza').getByRole('listitem')).toHaveCount(4);
+  await expect(page.locator('.fact.bad')).toHaveCount(0);
 });
 
 test('an alert for something else does not hide it', async ({ page, streamer }) => {
@@ -175,7 +190,7 @@ test('without a connection Stav calls nothing well but what the computer says it
   await expect(picture.locator('i')).toHaveClass('dot');
   way.cut();
   await expect(page.getByRole('alert').first()).toHaveText('Bez spojenia so streamerom');
-  for (const [name, old, sure] of [['Prichádza', 4, 0], ['Odchádza', 4, 0], ['Počítač', 2, 2], ['Programy', 0, 4]] as const) {
+  for (const [name, old, sure] of [['Prichádza', 4, 0], ['Odchádza', 5, 0], ['Počítač', 2, 2], ['Programy', 0, 4]] as const) {
     await expect(group(page, name).locator('.fact.old > i.none')).toHaveCount(old);
     await expect(group(page, name).locator('.fact:not(.old) > i:not(.none)')).toHaveCount(sure);
   }

@@ -120,7 +120,7 @@ fn the_strih_is_seen_as_pro_and_as_test() {
     let folder = tempfile::tempdir().unwrap();
     let config = Config::new("streamer-test", folder.path().join("dante.toml")).rx(["L", "R"]);
     let timing = Timing { picture_ms: 400, sound_ms: 147 };
-    let dante = Dante::start(config, Place::Iface("no-such-net".into()), timing).unwrap();
+    let dante = Dante::start(config, Place::Iface("no-such-net".into()), timing, vec![]).unwrap();
     let mut live = Live::new(strih, need, dante, Pages::new(400), 5);
 
     let sender = sender(listen);

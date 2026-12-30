@@ -16,6 +16,9 @@ pub struct Outputs {
     /// The broadcast in the network. Missing while nobody says how it goes.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub ndi: Option<NdiOutput>,
+    /// The program's sound over Dante. Missing where it is not sent, and only the installation says that.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub dante: Option<DanteOutput>,
 }
 
 /// The pictures of the broadcast, 30 for a second, also while nothing is broadcast.
@@ -73,4 +76,18 @@ pub struct NdiOutput {
     /// Why it is not `ok`, in English.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub error: Option<String>,
+}
+
+/// The program's sound over Dante, for the computer that mixes it. What a viewer hears comes back to it there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DanteOutput {
+    /// Its two channels in the network, left and right, such as `PGM L`.
+    pub channels: [String; 2],
+    /// `ok` while it can be taken, and `lost` while the Dante device does not run.
+    pub signal: Signal,
+    /// Whether somebody takes it now.
+    pub is_taken: bool,
+    /// Samples, 48,000 for a second, that went out as silence because the sound was not there in time.
+    pub silent: u64,
 }

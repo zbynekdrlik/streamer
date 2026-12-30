@@ -215,19 +215,16 @@ fn main() -> anyhow::Result<()> {
     });
     let mut life = Life::begins();
     info!("the engine runs");
-    let mut was_late = false;
     while !ends.load(Ordering::Relaxed) {
-        let (is_late, left_out) = (tick.missed > 0, tick.missed.saturating_sub(CATCHES_UP));
-        if left_out > 0 {
-            warn!("{left_out} pictures were left out, there was no time for them");
-        } else if is_late && !was_late {
-            info!("{} pictures are made after their time", tick.missed);
-        }
-        was_late = is_late;
-        if let Err(e) = engine.beat(tick, clock.now()) {
-            error!("{e:#}");
-            // Without the usual end: letting go of a card that hangs can take for ever. systemd starts it again.
-            std::process::exit(1);
+        match engine.beat(tick, clock.now()) {
+            Ok(0) if tick.missed > 0 => info!("{} pictures were made after their time", tick.missed),
+            Ok(0) => {}
+            Ok(left_out) => warn!("{left_out} pictures were left out, there was no time for them"),
+            Err(e) => {
+                error!("{e:#}");
+                // Without the usual end: letting go of a card that hangs can take for ever. systemd starts it again.
+                std::process::exit(1);
+            }
         }
         if sender.is_finished() {
             error!("nobody sends the broadcast any more");

@@ -156,6 +156,8 @@ struct Bench {
     slot: u64,
     /// Slots since the start, also those that were missed.
     passed: u64,
+    /// So many of them have only their sound, as the engine says.
+    left_out: u64,
     /// So much later than its slot it is woken.
     late_ms: u64,
     /// What was made until now.
@@ -203,6 +205,7 @@ impl Bench {
             sounds,
             slot: FIRST,
             passed: 0,
+            left_out: 0,
             late_ms: 0,
             pictures: Vec::new(),
             sound: Vec::new(),
@@ -215,7 +218,7 @@ impl Bench {
         self.passed += missed + 1;
         let run_ms = self.passed * 100 / 3 + self.late_ms;
         let now = Now { wall_ms: 1_000 + run_ms, run_ms };
-        self.engine.beat(Tick { slot: Slot(self.slot), missed }, now).unwrap();
+        self.left_out += self.engine.beat(Tick { slot: Slot(self.slot), missed }, now).unwrap();
         self.slot += 1;
         while let Some(packet) = self.queue.take().now_or_never() {
             match packet {
@@ -500,7 +503,7 @@ fn a_computer_that_is_too_slow_does_not_run_after_what_it_missed() {
     // Only a beat that missed fewer slots than the one before makes them afterwards, or the first one of a stall.
     [0, 2, 2, 1, 1, 0, 1].into_iter().for_each(|missed| bench.beat(missed));
     let numbers: Vec<_> = bench.seen().iter().map(|(n, _)| *n).collect();
-    assert_eq!(numbers, [0, 1, 2, 3, 6, 7, 8, 10, 11, 12, 13]);
+    assert_eq!((&numbers[..], bench.left_out), (&[0, 1, 2, 3, 6, 7, 8, 10, 11, 12, 13][..], 3));
     let sound: Vec<_> = bench.rig.0.lock().unwrap().sound.iter().map(|it| it.1 - FIRST).collect();
     assert_eq!(sound, (0..14).collect::<Vec<_>>());
 }
@@ -516,6 +519,7 @@ fn slots_that_were_missed_long_ago_have_sound_but_no_picture() {
     let seen = bench.seen();
     let numbers: Vec<_> = seen.iter().map(|(n, _)| *n).collect();
     assert_eq!(numbers, (0..5).chain(8..23).collect::<Vec<_>>());
+    assert_eq!(bench.left_out, 3);
     let made: Vec<_> = bench.rig.0.lock().unwrap().made.iter().map(|slot| slot - FIRST - LATE).collect();
     assert_eq!(made, numbers);
     // The fade goes on with the time and not with the pictures.

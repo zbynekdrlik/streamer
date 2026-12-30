@@ -17,8 +17,7 @@ use crate::shown::{Shown, Watcher};
 const KEY: u64 = 60;
 
 /// So many slots that were missed get their picture afterwards, 0.2 s. Another program that opens the card can hold up
-/// everybody for half of that. Whoever keeps pictures until their turn has to have room for so many more. A computer that
-/// is too slow for good stays so far behind, and leaves out one now and then.
+/// everybody for half of that. Whoever keeps pictures until their turn has to have room for so many more.
 pub const CATCHES_UP: u64 = 6;
 
 /// So many requests are answered in a slot at most. The others wait for the next one, so that a flood of them does not
@@ -141,6 +140,8 @@ pub struct Engine<S, M> {
     passed: u64,
     /// Pictures since the last key picture.
     since_key: u64,
+    /// So many slots were missed before the last one.
+    missed: u64,
 }
 
 impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
@@ -168,6 +169,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
             began_ms: None,
             passed: 0,
             since_key: KEY,
+            missed: 0,
         })
     }
 
@@ -176,14 +178,19 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         self.aac.config()
     }
 
-    /// Makes one slot of the broadcast, and before it those that were missed. When they are more than [`CATCHES_UP`], the
-    /// first ones get their sound, but no picture.
-    pub fn beat(&mut self, tick: Tick, now: Now) -> anyhow::Result<()> {
+    /// Makes one slot of the broadcast, and before it those that were missed. Says how many of them have only their sound,
+    /// because there was no time for their pictures.
+    pub fn beat(&mut self, tick: Tick, now: Now) -> anyhow::Result<u64> {
+        // On a computer that is too slow, the pictures of missed slots only make it miss more. So it goes on with them
+        // only as long as that gets better.
+        let gets_better = self.missed == 0 || tick.missed < self.missed;
+        let afterwards = if gets_better { CATCHES_UP } else { 0 };
+        self.missed = tick.missed;
         // They are over, so neither the time nor a command from after them changes anything in them.
         for missed in (1..=tick.missed).rev() {
             let shown = self.watcher.next(self.desk.state());
             let slot = tick.slot.back(missed);
-            if missed <= CATCHES_UP {
+            if missed <= afterwards {
                 self.picture(shown, slot)?;
             } else {
                 self.since_key += 1;
@@ -225,7 +232,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         }
         self.sound(shown, tick.slot);
         self.passed += 1;
-        Ok(())
+        Ok(tick.missed.saturating_sub(afterwards))
     }
 
     fn picture(&mut self, shown: Shown<SourceId>, slot: Slot) -> anyhow::Result<()> {

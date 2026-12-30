@@ -306,7 +306,8 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("wanted.json");
         let at = Now { wall_ms: 0, run_ms: 0 };
-        let mut memory = Memory::open_with(path.clone(), Duration::from_millis(20)).unwrap().0;
+        let mut memory: Memory<Wanted> =
+            Memory::open_with(path.clone(), Duration::from_millis(20)).unwrap().0;
         let mut until = |what, is_told| {
             let began = Instant::now();
             while memory.is_behind(at) != is_told {

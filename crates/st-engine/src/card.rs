@@ -7,14 +7,17 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, ensure};
 use card_encode::vulkan::EncodeError;
+use grid_source::Slot;
 use st_api::SourceId;
+use st_beside::sight::Sights;
 use st_card::{Both, Encoded, Encoder, Held, Offer, Shelf};
-use st_picture::{Picture, Seen, Share, Size};
+use st_picture::{Picture, Plan, Seen, Share, Size};
 use st_send::{Packet, Queue};
 use tracing::error;
 
 use crate::engine::{Maker, Pictures};
 use crate::shown::{Fade, Shown};
+use crate::sight;
 
 /// So long the thread of the packets waits at once.
 const TURN: Duration = Duration::from_secs(1);
@@ -26,6 +29,8 @@ pub struct OnCard {
     taking: Taking,
     /// The small picture for the page. The broadcast goes on without it.
     page: Option<Offer>,
+    /// The picture for the network. The broadcast goes on without it, too.
+    sights: Option<Sights>,
     black: Held,
     /// The number of the picture that was made last.
     last: Option<i64>,
@@ -39,12 +44,13 @@ impl OnCard {
         bits: u32,
         queues: [Arc<Queue>; 2],
         page: Option<Offer>,
+        sights: Option<Sights>,
     ) -> anyhow::Result<Self> {
         let (y, c) = (vec![16; size.width() * size.height()], vec![128; size.width() / 2 * size.height()]);
         let black = Shelf::new(both.card(), size, 1)?.keep(&Picture::new(size, &y, &c, &c)?)?;
         let (encoder, encoded) = both.encoder(size, bits)?;
         let taking = Taking::start(encoded, queues)?;
-        Ok(Self { encoder, taking, page, black, last: None })
+        Ok(Self { encoder, taking, page, sights, black, last: None })
     }
 
     fn show(&mut self, sources: Pictures<Held>, seen: &Seen) {
@@ -57,12 +63,26 @@ impl OnCard {
             thread::spawn(move || drop(page));
         }
     }
+
+    /// The processor draws this one: it is no larger than the sources.
+    fn show_plain(&mut self, slot: Slot, first: &Held, fade: Option<(&Held, Share)>) {
+        let Some(sights) = &self.sights else { return };
+        let shown = || {
+            let fade = fade.map(|(second, share)| second.picture().map(|second| (second, share)));
+            sight::show(sights, slot, &Plan { first: first.picture()?, fade: fade.transpose()? })
+        };
+        if let Err(e) = shown() {
+            error!("the network has no picture any more: {e}");
+            self.sights = None;
+        }
+    }
 }
 
 impl Maker<Held> for OnCard {
     fn make(
         &mut self,
         number: i64,
+        slot: Slot,
         sources: Pictures<Option<Held>>,
         shown: Shown<SourceId>,
         preview: SourceId,
@@ -80,7 +100,8 @@ impl Maker<Held> for OnCard {
         };
         let made = self.encoder.make(number, out, is_key);
         made.with_context(|| format!("picture {number}"))?;
-        // The broadcast comes first on the card.
+        // The broadcast comes first.
+        self.show_plain(slot, sources.of(first), fade.map(|fade| (sources.of(fade.to), share(&fade))));
         if is_in_time {
             let place = Pictures::<Held>::place;
             let fade = fade.map(|fade| (place(fade.to), share(&fade)));

@@ -5,9 +5,11 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use grid_source::Slot;
 use openh264::decoder::Decoder;
 use openh264::formats::YUVSource;
 use st_api::SourceId::{self, Post, Pre, Pro};
+use st_beside::sight::sights;
 use st_card::card_compute::Choice;
 use st_card::card_share::{ShareName, ShareReader};
 use st_card::{Both, Held, Shelf};
@@ -30,7 +32,11 @@ async fn what_is_shown_comes_out_of_the_queue() {
     let sources = Pictures([Some(flat(60)), Some(flat(180)), None, None]);
     let queue = Arc::new(Queue::default());
     queue.open();
-    let mut maker = OnCard::new(&both, size, 2_000_000, [Arc::clone(&queue), Arc::default()], None).unwrap();
+    let sights = sights();
+    let mut network = sights.subscribe();
+    let mut maker =
+        OnCard::new(&both, size, 2_000_000, [Arc::clone(&queue), Arc::default()], None, Some(sights.clone()))
+            .unwrap();
     let fade = |passed| Some(Fade { to: Pro, passed, all: 4 });
     let shown = [
         (Shown::only(Post), 16),
@@ -42,7 +48,10 @@ async fn what_is_shown_comes_out_of_the_queue() {
     ];
     let greys = shown.each_ref().map(|(_, grey)| *grey);
     for (n, (shown, _)) in shown.into_iter().enumerate() {
-        maker.make(700 + n as i64, sources.clone(), shown, Post, n % 4 == 0).unwrap();
+        maker.make(700 + n as i64, Slot(50 + n as u64), sources.clone(), shown, Post, n % 4 == 0).unwrap();
+        let seen = network.try_recv().unwrap();
+        assert_eq!((seen.slot, seen.width, seen.height), (50 + n as i64, 320, 180));
+        assert!(seen.pixels[..320 * 180].iter().all(|bright| *bright == greys[n]), "{n}: not {}", greys[n]);
     }
     let mut decoder = Decoder::new().unwrap();
     for (n, grey) in greys.into_iter().enumerate() {
@@ -63,14 +72,14 @@ fn the_page_has_a_picture_while_somebody_takes_it() {
     let folder = tempfile::tempdir().unwrap();
     let name = ShareName::under(folder.path(), "page").unwrap();
     let offer = both.offer(size, &name, None).unwrap();
-    let mut maker = OnCard::new(&both, size, 2_000_000, Default::default(), Some(offer)).unwrap();
-    maker.make(1, NOTHING, Shown::only(Pre), Post, true).unwrap();
+    let mut maker = OnCard::new(&both, size, 2_000_000, Default::default(), Some(offer), None).unwrap();
+    maker.make(1, Slot(1), NOTHING, Shown::only(Pre), Post, true).unwrap();
     let seen = ShareReader::connect(&name).unwrap();
     assert_eq!(seen.offered(), 0, "nobody was there for the first one");
     let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() as i64;
     let end = Instant::now() + Duration::from_secs(20);
     for number in 2.. {
-        maker.make(number, NOTHING, Shown::only(Pre), Post, false).unwrap();
+        maker.make(number, Slot(1), NOTHING, Shown::only(Pre), Post, false).unwrap();
         if seen.offered() >= 3 {
             break;
         }
@@ -91,11 +100,11 @@ fn the_page_gets_nothing_while_the_broadcast_is_behind() {
     let folder = tempfile::tempdir().unwrap();
     let name = ShareName::under(folder.path(), "page").unwrap();
     let offer = both.offer(size, &name, None).unwrap();
-    let mut maker = OnCard::new(&both, size, 19_000_000, Default::default(), Some(offer)).unwrap();
+    let mut maker = OnCard::new(&both, size, 19_000_000, Default::default(), Some(offer), None).unwrap();
     let seen = ShareReader::connect(&name).unwrap();
     let mut offered = Vec::new();
     for number in 0..12 {
-        maker.make(number, NOTHING, Shown::only(Pre), Post, number == 0).unwrap();
+        maker.make(number, Slot(1), NOTHING, Shown::only(Pre), Post, number == 0).unwrap();
         offered.push(seen.offered());
         // After each third one there is time enough to encode them all.
         if number % 3 == 2 {

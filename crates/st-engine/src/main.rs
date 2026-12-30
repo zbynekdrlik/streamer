@@ -4,15 +4,14 @@ use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::Context;
 use clap::Parser;
 use dlink::{Config, Place};
 use grid_source::{Grid, Ticks};
-use sd_notify::NotifyState;
 use st_beside::reel::Told;
-use st_beside::sound;
+use st_beside::{Life, sight, sound};
 use st_card::card_compute::Choice;
 use st_card::card_share::ShareName;
 use st_card::{Both, Encoder, Held, Offer, Shelf};
@@ -55,6 +54,9 @@ struct Args {
     /// The unix socket where `streamer-server` hears what goes out and the preview.
     #[arg(long)]
     sounds: PathBuf,
+    /// The unix socket where `streamer-ndi` sees what goes out.
+    #[arg(long)]
+    sights: PathBuf,
     /// Where the broadcast goes: `rtmp://127.0.0.1:1234/live/KEY`, with the name of the broadcast in restreamer.
     #[arg(long)]
     restreamer: Restreamer,
@@ -114,6 +116,7 @@ fn main() -> anyhow::Result<()> {
         .log_internal_errors(false)
         .init();
     let args = Args::parse();
+    rig_memory::keep();
     let clock = Clock::start();
     let runtime = Runtime::new().context("tokio does not start")?;
     let ends = runtime.block_on(async { ends() })?;
@@ -154,7 +157,10 @@ fn main() -> anyhow::Result<()> {
     let page_socket = wstack_state::bind(&args.pages).context("the socket for the pages")?;
     let sound_socket = wstack_state::bind(&args.sounds).context("the socket for the sound")?;
     let sounds = sound::sounds();
-    runtime.spawn(sound::serve(sound_socket, sounds.clone()));
+    runtime.spawn(st_beside::serve(sound_socket, "sound", sounds.clone()));
+    let sight_socket = wstack_state::bind(&args.sights).context("the socket for the picture")?;
+    let sights = sight::sights();
+    runtime.spawn(st_beside::serve(sight_socket, "picture", sights.clone()));
     runtime.spawn(st_beside::pages::serve(page_socket, move |message| {
         pages.hear(message, |planes| {
             let picture = Picture::in_one(size, planes).map_err(|e| e.to_string())?;
@@ -167,14 +173,15 @@ fn main() -> anyhow::Result<()> {
     let (reel, (reel_wanted, reel_tell)) = way();
     let (room, room_told) = watch::channel(None);
     let (complete, finished) = watch::channel(None);
-    let out = Out { air, reel, room: room_told, finished, sounds };
+    let late = u64::from(args.latency_ms) * u64::from(RATE) / 1000;
+    let out = Out { air, reel, room: room_told, finished, sounds, late };
     let [air_queue, reel_queue] = out.queues();
     let page = args.share.and_then(|folder| {
         let offer = ShareName::under(folder, PAGE).map_err(anyhow::Error::from);
         let offer = offer.and_then(|name| Ok(both.offer(size, &name, None)?));
         offer.inspect_err(|e| error!("the page has no picture: {e:#}")).ok()
     });
-    let maker = OnCard::new(&both, size, args.picture_bits, out.queues(), page)?;
+    let maker = OnCard::new(&both, size, args.picture_bits, out.queues(), page, Some(sights))?;
     let mut ticks = Ticks::delayed(grid, Duration::from_millis(args.latency_ms.into()));
     let mut tick = ticks.wait();
     let mut engine = Engine::new(desk, requests, live, maker, args.sound_bits, tick.slot.0 as i64, out)?;
@@ -198,7 +205,7 @@ fn main() -> anyhow::Result<()> {
         };
         st_beside::reel::offer(reel_socket, &config, &reel_queue, reel_wanted, tell).await;
     });
-    let mut systemd = Systemd::ready();
+    let mut life = Life::begins();
     info!("the engine runs");
     while !ends.load(Ordering::Relaxed) {
         if tick.missed > 0 {
@@ -213,7 +220,7 @@ fn main() -> anyhow::Result<()> {
             error!("nobody sends the broadcast any more");
             std::process::exit(1);
         }
-        systemd.lives();
+        life.goes_on();
         tick = ticks.wait();
     }
     Ok(())
@@ -225,36 +232,6 @@ type Beyond<T> = (watch::Receiver<Option<u64>>, watch::Sender<Option<(u64, T)>>)
 fn way<T>() -> (Way<T>, Beyond<T>) {
     let ((wanted, wants), (tell, told)) = (watch::channel(None), watch::channel(None));
     (Way { queue: Arc::new(Queue::default()), wanted, told }, (wants, tell))
-}
-
-/// Who started the program and ends it when it hangs. Nobody hears this when that was not systemd.
-struct Systemd {
-    told: Instant,
-    is_deaf: bool,
-}
-
-impl Systemd {
-    fn ready() -> Self {
-        let mut it = Self { told: Instant::now(), is_deaf: false };
-        it.tell(NotifyState::Ready);
-        it
-    }
-
-    /// Once a second is enough. Each word waits when systemd does not read them.
-    fn lives(&mut self) {
-        if self.told.elapsed() >= Duration::from_secs(1) {
-            self.tell(NotifyState::Watchdog);
-        }
-    }
-
-    fn tell(&mut self, word: NotifyState) {
-        self.told = Instant::now();
-        if let Err(e) = sd_notify::notify(&[word])
-            && !std::mem::replace(&mut self.is_deaf, true)
-        {
-            warn!("systemd does not hear whether the engine lives: {e}");
-        }
-    }
 }
 
 /// It becomes true when the process is asked to end.

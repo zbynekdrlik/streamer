@@ -77,8 +77,10 @@ pub struct Out {
     pub room: watch::Receiver<Option<u32>>,
     /// The whole path of the last file that is complete.
     pub finished: watch::Receiver<Option<String>>,
-    /// `st_beside::sound::serve` is at its other end.
+    /// `st_beside::serve` is at its other end.
     pub sounds: Sounds,
+    /// So many slots after its own one what a slot has goes out. Whoever takes it live is told of that one.
+    pub late: u64,
 }
 
 impl Out {
@@ -105,11 +107,13 @@ impl<P> Pictures<P> {
 
 /// Makes the picture of the broadcast and encodes it. What is encoded goes into the queues by itself.
 pub trait Maker<P> {
-    /// `number` is that of the picture in the broadcast, which goes by `shown`. The preview and the other sources are only
-    /// for who works here. A source without a picture is black. After an error it is of no use any more.
+    /// `number` is that of the picture in the broadcast, which goes by `shown`, and `slot` is the one in which it goes
+    /// out. The preview and the other sources are only for who works here. A source without a picture is black. After an
+    /// error it is of no use any more.
     fn make(
         &mut self,
         number: i64,
+        slot: Slot,
         sources: Pictures<Option<P>>,
         shown: Shown<SourceId>,
         preview: SourceId,
@@ -226,7 +230,8 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         let is_wanted = self.out.air.queue.wants_key() | self.out.reel.queue.wants_key();
         let is_key = is_wanted || self.since_key >= KEY;
         self.since_key = if is_key { 1 } else { self.since_key + 1 };
-        self.maker.make(self.first + self.passed as i64, pictures, shown, preview, is_key)
+        let goes_out = slot.later(self.out.late);
+        self.maker.make(self.first + self.passed as i64, goes_out, pictures, shown, preview, is_key)
     }
 
     fn sound(&mut self, shown: Shown<SourceId>, slot: Slot) {
@@ -238,7 +243,8 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         // While nobody listens, nobody asks for the sound of the preview.
         if self.out.sounds.receiver_count() > 0 {
             let preview = self.sources.sound(self.desk.state().preview, slot);
-            let heard = Heard { slot: slot.0 as i64, program: sound.into(), preview: preview.into() };
+            let goes_out = slot.later(self.out.late).0 as i64;
+            let heard = Heard { slot: goes_out, program: sound.into(), preview: preview.into() };
             // The last one may have left just now.
             let _ = self.out.sounds.send(Arc::new(heard));
         }

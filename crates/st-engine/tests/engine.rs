@@ -28,6 +28,8 @@ use wstack_state::Request;
 
 /// The slot of the first picture, some time in 2026.
 const FIRST: u64 = 53_956_800_000;
+/// So many slots later it goes out.
+const LATE: u64 = 26;
 const WIDTH: usize = 64;
 const HEIGHT: usize = 32;
 
@@ -49,6 +51,8 @@ struct Rig {
     sound: Vec<(SourceId, u64)>,
     /// The last one that was given as the preview.
     preview: Option<u8>,
+    /// The slots that a picture was made for.
+    made: Vec<u64>,
 }
 
 impl Rig {
@@ -95,12 +99,16 @@ impl Maker<u8> for Small {
     fn make(
         &mut self,
         number: i64,
+        slot: Slot,
         sources: Pictures<Option<u8>>,
         shown: Shown<SourceId>,
         preview: SourceId,
         is_key: bool,
     ) -> anyhow::Result<()> {
-        self.rig.0.lock().unwrap().preview = *sources.of(preview);
+        let mut rig = self.rig.0.lock().unwrap();
+        rig.preview = *sources.of(preview);
+        rig.made.push(slot.0);
+        drop(rig);
         let shown = shown.map(|source| *sources.of(source));
         let size = Size::new(WIDTH, HEIGHT)?;
         let share = shown.fade.map(|fade| Share::of(fade.passed, fade.all));
@@ -175,7 +183,8 @@ impl Bench {
         let reel_way = Way { queue: Arc::clone(&reel), wanted: want, told };
         let (room, told) = watch::channel(None);
         let (finished, complete) = watch::channel(None);
-        let out = Out { air, reel: reel_way, room: told, finished: complete, sounds: sounds.clone() };
+        let out =
+            Out { air, reel: reel_way, room: told, finished: complete, sounds: sounds.clone(), late: LATE };
         let maker = Small { encoder, queues: out.queues(), rig: rig.clone() };
         let engine = Engine::new(desk, taken, rig.clone(), maker, 320_000, FIRST as i64, out).unwrap();
         queue.open();
@@ -346,7 +355,7 @@ fn what_there_is_to_hear_is_given_while_somebody_listens() {
     bench.beats(1);
     bench.beat(2);
     let pieces: Vec<_> = std::iter::from_fn(|| listens.try_recv().ok()).collect();
-    assert_eq!(pieces.iter().map(|it| it.slot as u64 - FIRST).collect::<Vec<_>>(), [3, 4, 5, 6]);
+    assert_eq!(pieces.iter().map(|it| it.slot as u64 - FIRST - LATE).collect::<Vec<_>>(), [3, 4, 5, 6]);
     for piece in pieces {
         let tone = |source| bench.rig.clone().sound(source, Slot(0)).to_vec();
         assert!(piece.program == tone(SourceId::Pre) && piece.preview == tone(SourceId::Post));
@@ -473,6 +482,8 @@ fn slots_that_were_missed_have_sound_but_no_picture() {
     let seen = bench.seen();
     let numbers: Vec<_> = seen.iter().map(|(n, _)| *n).collect();
     assert_eq!(numbers, (0..5).chain(8..23).collect::<Vec<_>>());
+    let made: Vec<_> = bench.rig.0.lock().unwrap().made.iter().map(|slot| slot - FIRST - LATE).collect();
+    assert_eq!(made, numbers);
     // The fade goes on with the time and not with the pictures.
     assert_eq!((seen[4].1, seen[5].1), (60, 92));
     let slots: Vec<_> = bench.rig.0.lock().unwrap().sound.iter().map(|it| it.1 - FIRST).collect();

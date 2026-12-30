@@ -1,10 +1,10 @@
-//! The way of the sound to whoever listens.
+//! The way of what goes out to whoever takes it, tried with the sound.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use st_beside::hear;
-use st_beside::sound::{Heard, serve, sounds};
+use st_beside::sound::{Heard, sounds};
+use st_beside::{hear, serve};
 use tokio::io::AsyncReadExt;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::time::{sleep, timeout};
@@ -20,7 +20,7 @@ async fn everybody_who_connects_hears_it_from_then_on() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("sounds.sock");
     let sounds = sounds();
-    tokio::spawn(serve(UnixListener::bind(&path).unwrap(), sounds.clone()));
+    tokio::spawn(serve(UnixListener::bind(&path).unwrap(), "sound", sounds.clone()));
     let listen = async |others: usize| {
         let connection = UnixStream::connect(&path).await.unwrap();
         while sounds.receiver_count() != others + 1 {
@@ -54,7 +54,7 @@ async fn whoever_takes_nothing_misses_some_and_is_let_go() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("sounds.sock");
     let sounds = sounds();
-    tokio::spawn(serve(UnixListener::bind(&path).unwrap(), sounds.clone()));
+    tokio::spawn(serve(UnixListener::bind(&path).unwrap(), "sound", sounds.clone()));
     let mut stuck = UnixStream::connect(&path).await.unwrap();
     while sounds.receiver_count() == 0 {
         sleep(Duration::from_millis(1)).await;

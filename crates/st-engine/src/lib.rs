@@ -11,6 +11,7 @@ mod live;
 mod marker;
 mod pages;
 mod shown;
+mod sight;
 mod strih;
 
 pub use card::OnCard;

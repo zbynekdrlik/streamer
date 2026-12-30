@@ -2,7 +2,7 @@
 //! the air and in the preview.
 
 use st_api::SourceId::{Post, Pre, Pro, Test};
-use st_api::{Command, ErrorCode, OnArgs, Settings, Switch, TransitionKind};
+use st_api::{Command, ErrorCode, OnAir, OnArgs, Settings, State, Switch, TransitionKind, Writing};
 use st_core::{Refused, Setup, Streamer, Wanted};
 
 use crate::{Bench, DECK, PAGE, TOOL, broadcast, cut_to, fade_to, preview, record, setup, take};
@@ -154,6 +154,91 @@ fn a_tool_may_test_after_a_service() {
         (bench.both(), bench.state().broadcast.on, bench.state().recording.on),
         ((Post, Test), false, false)
     );
+}
+
+/// TEST is broadcast and recorded by a tool.
+fn tested() -> Bench {
+    let mut bench = Bench::new();
+    for command in [cut_to(Test), broadcast(true), record(true)] {
+        bench.ask(TOOL, &command).unwrap();
+    }
+    bench.wait(5_000).connected(true).recorded(Some("test.mkv"));
+    bench
+}
+
+/// Who runs the broadcast and the recording, as far as they are on.
+fn run_by(bench: &Bench) -> [Option<&str>; 2] {
+    let State { broadcast, recording, .. } = bench.state();
+    [(broadcast.on, &broadcast.by), (recording.on, &recording.by)]
+        .map(|(on, by)| on.then(|| by.as_deref().unwrap_or("streamer")))
+}
+
+/// Nothing else goes out into the event of the test, and nothing of it runs on through the night.
+#[test]
+fn a_test_ends_when_a_person_takes_it_off_the_air() {
+    for source in [Pre, Pro, Post] {
+        for command in [cut_to(source), fade_to(source)] {
+            let mut bench = tested();
+            bench.deck(&preview(source));
+            assert_eq!(run_by(&bench), [Some(TOOL); 2], "it is only in the preview");
+            bench.deck(&command);
+            assert_eq!(run_by(&bench), [None; 2], "{command:?}");
+            let State { broadcast: air, recording, .. } = bench.state();
+            assert_eq!((air.state, &air.by, air.since_ms), (OnAir::Off, &None, Some(bench.now.wall_ms)));
+            assert_eq!((recording.state, &recording.by, recording.ends_at_ms), (Writing::Off, &None, None));
+            // A service begins as always.
+            bench.wait(2_000).deck(&broadcast(true));
+            let by_rule = (source == Pro).then_some("streamer");
+            assert_eq!(run_by(&bench), [Some(DECK), by_rule], "{command:?}");
+        }
+    }
+}
+
+#[test]
+fn a_test_of_before_a_restart_ends_too() {
+    let mut bench = Bench::with(tested().streamer.wanted());
+    assert_eq!(run_by(&bench), [Some(TOOL); 2]);
+    bench.deck(&cut_to(Pre));
+    assert_eq!(run_by(&bench), [None; 2]);
+}
+
+#[test]
+fn a_person_can_make_a_test_their_own() {
+    let mut bench = tested();
+    let (since, rev) = (bench.state().broadcast.since_ms, bench.state().rev);
+    for command in [broadcast(true), record(true)] {
+        bench.ask("another tool", &command).unwrap();
+    }
+    assert_eq!((run_by(&bench), bench.state().rev), ([Some(TOOL); 2], rev), "that is no person");
+    bench.deck(&broadcast(true));
+    assert_eq!(run_by(&bench), [Some(DECK), Some(TOOL)]);
+    bench.deck(&record(true)).ask(PAGE, &record(true)).unwrap();
+    assert_eq!(run_by(&bench), [Some(DECK); 2], "the first one");
+    bench.deck(&cut_to(Pro));
+    assert_eq!(run_by(&bench), [Some(DECK); 2]);
+    let State { broadcast: air, recording, .. } = bench.state();
+    assert_eq!((air.state, air.since_ms), (OnAir::Live, since), "it is the same one");
+    assert_eq!((recording.file.as_deref(), recording.ends_at_ms), (Some("test.mkv"), None));
+}
+
+/// The broadcast was no service, so its end is none for the recording.
+#[test]
+fn the_end_of_a_test_leaves_the_recording_of_a_person() {
+    let mut bench = Bench::new();
+    bench.ask(TOOL, &cut_to(Test)).unwrap();
+    bench.ask(TOOL, &broadcast(true)).unwrap();
+    bench.deck(&record(true)).deck(&cut_to(Pro));
+    assert_eq!((run_by(&bench), bench.state().recording.ends_at_ms), ([None, Some(DECK)], None));
+}
+
+/// The test has ended its broadcast, and its recording ends 30 s later.
+#[test]
+fn a_person_keeps_a_recording_that_is_to_end() {
+    let mut bench = tested();
+    bench.ask(TOOL, &broadcast(false)).unwrap();
+    assert!(bench.state().recording.ends_at_ms.is_some());
+    bench.deck(&record(true)).deck(&cut_to(Pre)).wait(60_000);
+    assert_eq!((run_by(&bench), bench.state().recording.ends_at_ms), ([None, Some(DECK)], None));
 }
 
 #[test]

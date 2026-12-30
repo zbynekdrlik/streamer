@@ -93,7 +93,7 @@ fn end() -> anyhow::Result<Receiver<()>> {
     tokio::spawn(async move {
         let [end, interrupt] = &mut asked;
         tokio::select! { _ = end.recv() => {}, _ = interrupt.recv() => {} }
-        // The mark of an nstack that hangs stays, else the next start would hang at once.
+        // This has nothing to do with nstack. When the program ends by itself, because nstack hangs, the mark stays.
         start_mark::take_back();
         let _ = to.send(());
     });

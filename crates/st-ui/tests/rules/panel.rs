@@ -97,13 +97,11 @@ fn the_lines_are_those_of_stav_with_shorter_names() {
     assert_eq!(gone.len(), 4);
     assert!(gone.iter().all(|line| line.mood == Off && line.is_old), "nobody knows how it goes now");
 
-    let dante = json!({"channels": ["L", "R"], "signal": "lost", "isTaken": true, "silent": 0});
-    let out = departs(&state(json!({})), &sent(json!({"dante": dante})), NOW, &at);
+    let out = departs(&state(json!({})), &sent(json!({})), NOW, &at);
     let right = [
         line(Off, "Vysielanie", "nevysiela sa"),
         line(Off, "Záznam", "nenahráva sa"),
         line(Good, "NDI", "ide"),
-        line(Bad, "Zvuk do mixu", "nejde"),
     ];
     assert_eq!(goes(&out), right);
 

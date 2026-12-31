@@ -341,20 +341,6 @@ pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact>
         Some(Some(it)) => Fact::new(Mood::Bad, "NDI", "nejde").about(it.name.clone()),
     };
 
-    let back = outputs.and_then(|it| it.dante.as_ref()).map(|it| {
-        let about = it.channels.join(", ");
-        if it.signal != Signal::Ok {
-            return Fact::new(Mood::Bad, "Zvuk späť do mixu", "nejde").about(about);
-        }
-        // Without the computer that mixes nobody is there who takes it, and that is no trouble of this one.
-        let more = match (it.is_taken, it.silent) {
-            (false, _) => "nikto si ho neberie".into(),
-            (true, 0) => "mixážny počítač si ho berie".into(),
-            (true, silent) => format!("chýbalo {}", words::sound(silent)),
-        };
-        Fact::new(Mood::Good, "Zvuk späť do mixu", "ide").about(about).more(more)
-    });
-
     let pictures = match outputs.map(|it| it.pictures) {
         None => Fact::new(Mood::Off, "Obrazy načas", UNKNOWN),
         Some(it) if it.left_out == 0 => Fact::new(Mood::Good, "Obrazy načas", "všetky"),
@@ -386,7 +372,7 @@ pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact>
         let fact = Fact::new(mood, "Spojenie s restreamerom", says);
         fact.about("či všetko odíde hneď").more(more).told(!is_live)
     });
-    [Some(broadcast), Some(recording), Some(ndi), back, Some(pictures), way].into_iter().flatten().collect()
+    [Some(broadcast), Some(recording), Some(ndi), Some(pictures), way].into_iter().flatten().collect()
 }
 
 /// When more than this waits to be sent, the way is too slow. At 2 s pictures are left out.

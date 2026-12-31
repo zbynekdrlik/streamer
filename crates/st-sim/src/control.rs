@@ -7,7 +7,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Deserializer, Serialize};
-use st_api::{Computer, DanteOutput, NdiOutput, Signal, SourceId};
+use st_api::{Computer, NdiOutput, Signal, SourceId};
 use st_beside::pages::Wants;
 use tokio::sync::{mpsc, watch};
 
@@ -52,9 +52,6 @@ struct TroubleBody {
     /// `null` is a `streamer-ndi` that says nothing.
     #[serde(deserialize_with = "said")]
     ndi: Option<Option<NdiOutput>>,
-    /// `null` is a computer that does not send it.
-    #[serde(deserialize_with = "said")]
-    dante: Option<Option<DanteOutput>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -110,8 +107,8 @@ pub fn router(control: Control, pages: watch::Receiver<Wants>) -> Router {
         pretend(&control, Pretended::Missing(missing)).await
     };
     let outputs = async |State(control): State<Control>, Json(body): Json<TroubleBody>| {
-        let TroubleBody { pictures: TroublePictures { late, left_out }, ndi, dante } = body;
-        pretend(&control, Pretended::Trouble(Trouble { late, left_out, ndi, dante })).await
+        let TroubleBody { pictures: TroublePictures { late, left_out }, ndi } = body;
+        pretend(&control, Pretended::Trouble(Trouble { late, left_out, ndi })).await
     };
     let computer = async |State(control): State<Control>, Json(body): Json<Computer>| {
         pretend(&control, Pretended::Computer(body)).await

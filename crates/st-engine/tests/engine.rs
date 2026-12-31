@@ -12,9 +12,9 @@ use openh264::formats::{YUVSlices, YUVSource};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use st_api::{
-    AlertCode, Ask, BroadcastSent, DanteOutput, Encoding, Inputs, OnAir, Outcome, Outputs, PictureEncoding,
-    PicturesMade, RecordingWritten, Second, Settings, Signal, SoundEncoding, SoundInput, SourceId, State,
-    StreamerApi, Writing,
+    AlertCode, Ask, BroadcastSent, Encoding, Inputs, OnAir, Outcome, Outputs, PictureEncoding, PicturesMade,
+    RecordingWritten, Second, Settings, Signal, SoundEncoding, SoundInput, SourceId, State, StreamerApi,
+    Writing,
 };
 use st_beside::pages::Wants;
 use st_beside::reel::Room;
@@ -70,8 +70,6 @@ struct Rig {
     delays: Vec<(u32, u64)>,
     /// Whether PRE and POST have an address.
     pages: Vec<[bool; 2]>,
-    /// The sound that went out, and with which slot.
-    went_out: Vec<(u64, Vec<Frame>)>,
 }
 
 impl Rig {
@@ -106,14 +104,6 @@ impl Sources for Shared {
         self.0.lock().unwrap().delays.push((sound_ms, slot.0));
     }
 
-    fn went_out(&mut self, slot: Slot, sound: &[Frame; PICTURE]) {
-        self.0.lock().unwrap().went_out.push((slot.0, sound.into()));
-    }
-
-    fn back(&self) -> Option<DanteOutput> {
-        Some(back())
-    }
-
     fn has_pages(&mut self, there: [bool; 2]) {
         self.0.lock().unwrap().pages.push(there);
     }
@@ -123,10 +113,6 @@ impl Sources for Shared {
         let sound = SoundInput { signal, delay_ms: 147, packets: 1, lost: 2, gaps: 3, underruns: 4 };
         Inputs { since_ms: 7, picture: None, sound: Some(sound) }
     }
-}
-
-fn back() -> DanteOutput {
-    DanteOutput { channels: ["L", "R"].map(String::from), signal: Signal::Ok, is_taken: true, silent: 7 }
 }
 
 /// As the card does it, but on the processor and small.
@@ -530,24 +516,6 @@ fn a_flood_does_not_hold_up_a_slot() {
     assert_eq!(in_a_slot, [16, 16, 16, 16, 0]);
 }
 
-/// Whoever mixes hears what the viewers hear, also of the slots that had no time for a picture.
-#[test]
-fn the_sound_of_each_slot_goes_back_once() {
-    let mut bench = Bench::new();
-    bench.beats(2);
-    let _fade = bench.ask("program", json!({"source": "pro", "kind": "fade"}));
-    bench.beat(9);
-    bench.beats(20);
-    let tone = |source| bench.rig.clone().sound(source, Slot(0)).to_vec();
-    let (pre, pro) = (tone(SourceId::Pre), tone(SourceId::Pro));
-    let (slots, sound): (Vec<_>, Vec<_>) = bench.rig.0.lock().unwrap().went_out.drain(..).unzip();
-    assert_eq!(slots, (FIRST..FIRST + 32).collect::<Vec<_>>());
-    let is = |of: &Vec<Frame>| sound.iter().map(|it| it == of).collect::<Vec<_>>();
-    // The nine that were missed are from before the command, and then it fades for 500 ms.
-    assert_eq!(is(&pre), (0..32).map(|n| n < 11).collect::<Vec<_>>());
-    assert_eq!(is(&pro), (0..32).map(|n| n >= 26).collect::<Vec<_>>());
-}
-
 #[test]
 fn picture_and_sound_fade_together() {
     let mut bench = Bench::new();
@@ -820,7 +788,6 @@ fn what_goes_out_is_counted() {
         broadcast,
         recording,
         ndi: None,
-        dante: Some(back()),
     };
     assert_eq!(new, nothing);
     // The beat after nine missed ones is the only one that leaves pictures out.

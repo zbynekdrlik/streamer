@@ -50,12 +50,7 @@ pub fn comes(arrives: &[Fact], inputs: Option<&Inputs>) -> Vec<Line> {
 }
 
 pub fn goes(departs: &[Fact]) -> Vec<Line> {
-    let names = [
-        ("Vysielanie", "Vysielanie", false),
-        ("Záznam", "Záznam", false),
-        ("NDI", "NDI", false),
-        ("Zvuk späť do mixu", "Zvuk do mixu", false),
-    ];
+    let names = [("Vysielanie", "Vysielanie", false), ("Záznam", "Záznam", false), ("NDI", "NDI", false)];
     lines(departs, names)
 }
 

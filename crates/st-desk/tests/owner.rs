@@ -41,7 +41,6 @@ impl Counts for Counted {
             broadcast: BroadcastSent::default(),
             recording: RecordingWritten::default(),
             ndi: None,
-            dante: None,
         }
     }
 }

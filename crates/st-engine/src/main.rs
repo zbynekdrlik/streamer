@@ -117,10 +117,6 @@ struct Args {
     /// counts more.
     #[arg(long, num_args = 2, value_names = ["LEFT", "RIGHT"])]
     hears: Vec<Channel>,
-    /// The two channels, left and right, in which the Dante device sends the sound of the program, for the computer that
-    /// mixes it. Without them it sends nothing.
-    #[arg(long, num_args = 2, value_names = ["LEFT", "RIGHT"])]
-    sends: Vec<String>,
     /// The rate of the Dante network.
     #[arg(long, default_value_t = 96_000)]
     dante_rate: u32,
@@ -179,8 +175,7 @@ fn main() -> anyhow::Result<()> {
         Desk::open(setup, Some(args.keep), clock.now()).context("the settings and their folder")?;
     let timing = Timing { picture_ms: args.latency_ms, sound_ms: desk.settings().sound_ms };
     let device = device(args.dante_name, dante_file, args.dante_rate, &args.hears);
-    let dante =
-        Dante::start(device, Place::Iface(args.dante), timing, args.sends).context("the Dante device")?;
+    let dante = Dante::start(device, Place::Iface(args.dante), timing).context("the Dante device")?;
     let pages = Pages::new(args.latency_ms);
     let live = Live::new(strih, need, dante, pages.clone(), clock.now().wall_ms);
 

@@ -4,11 +4,11 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use anyhow::{Context, bail, ensure};
+use anyhow::{Context, ensure};
 use dlink::tape::{Counts, Tape, Taped};
-use dlink::{Config, Phase, Place};
+use dlink::{Config, Place};
 use grid_source::Slot;
-use st_api::{DanteOutput, Settings, Signal, SoundInput};
+use st_api::{Settings, Signal, SoundInput};
 use st_sound::{Frame, PICTURE, fade};
 use tracing::{info, warn};
 
@@ -33,12 +33,8 @@ impl FromStr for Channel {
     }
 }
 
-/// So long after its picture has gone out the sound leaves for whoever mixes. It has to be on the tape some 40 ms before,
-/// and it is made with the picture. The rest is for a stall, such as those of 0.1 s that the driver of a card makes.
-const BACK_MS: u32 = 150;
-
 /// The device hears each sample 23.04 ms after it was sent: 1 ms for the network and the rest for this computer. Said here,
-/// because `dlink` takes less for a device that also sends, and then the sound would no more fit the picture as measured.
+/// because with another one the sound would no more fit the picture as measured.
 const NETWORK_NS: u64 = 1_000_000;
 const COMPUTER_NS: u64 = 22_041_666;
 
@@ -62,17 +58,10 @@ pub fn device(name: String, file: PathBuf, rate: u32, hears: &[Channel]) -> Conf
 pub struct Dante {
     taped: Taped,
     pub(crate) tape: Arc<Tape>,
-    pub(crate) back: Option<Back>,
     timing: Timing,
     /// The last one before this, and the slot from which on it is another one.
     before: Option<(Slot, Timing)>,
     watch: Watch,
-}
-
-/// The sound of the program for whoever mixes.
-pub(crate) struct Back {
-    channels: [String; 2],
-    pub(crate) tape: Arc<Tape>,
 }
 
 /// When the sound goes out. In ms after it was heard, and for the picture after it was captured.
@@ -95,35 +84,18 @@ impl Timing {
     pub(crate) fn heard(self, slot: Slot) -> u64 {
         self.begin(slot) + (AGAIN_MS * MS) as u64
     }
-
-    /// The place at which the sound of this slot leaves again.
-    pub(crate) fn leaves(self, slot: Slot) -> u64 {
-        slot.0 * PICTURE as u64 + u64::from(self.picture_ms + BACK_MS) * MS as u64
-    }
 }
 
 impl Dante {
-    /// The device `config` says, with two channels that it hears. In two more, `sends`, the sound of the program goes out,
-    /// left and right; without names it sends nothing. It waits for its network by itself.
-    pub fn start(config: Config, place: Place, timing: Timing, sends: Vec<String>) -> anyhow::Result<Self> {
+    /// The device `config` says, with two channels that it hears. It waits for its network by itself.
+    pub fn start(config: Config, place: Place, timing: Timing) -> anyhow::Result<Self> {
         let sound_ms = timing.sound_ms;
         // All of a slot has to be there then, and up to 12 ms pass until it is on the tape. The tape keeps ten seconds.
         let all = Settings::SOUND_MS;
         ensure!(all.contains(&sound_ms), "{sound_ms} ms for the sound are not within {all:?}");
         let tape = Arc::<Tape>::default();
-        let back = match <[String; 2]>::try_from(sends) {
-            Ok(channels) => Some(Back { channels, tape: Arc::default() }),
-            Err(none) if none.is_empty() => None,
-            Err(names) => bail!("{names:?} to send, and not a left and a right one"),
-        };
-        let taped = match &back {
-            Some(back) => {
-                let config = config.tx(back.channels.clone());
-                Taped::start_both(config, place, Arc::clone(&tape), Arc::clone(&back.tape))
-            }
-            None => Taped::start(config, place, Arc::clone(&tape)),
-        }?;
-        Ok(Self { taped, tape, back, timing, before: None, watch: Watch::default() })
+        let taped = Taped::start(config, place, Arc::clone(&tape))?;
+        Ok(Self { taped, tape, timing, before: None, watch: Watch::default() })
     }
 
     /// Notes whether the sound of this slot is there. To be asked once for each, when it has to be heard.
@@ -148,21 +120,6 @@ impl Dante {
             Some((first, before)) if slot == first => fade(&of(before), &of(self.timing), 0, 1),
             _ => of(self.timing),
         }
-    }
-
-    /// This sound goes out with the picture of the slot. Whoever mixes hears it a moment later.
-    pub fn went_out(&self, slot: Slot, sound: &[Frame; PICTURE]) {
-        if let Some(back) = &self.back {
-            back.tape.write(self.timing.leaves(slot), sound);
-        }
-    }
-
-    /// How that goes. None without channels for it.
-    pub fn back(&self) -> Option<DanteOutput> {
-        let channels = self.back.as_ref()?.channels.clone();
-        let runs = self.taped.kept().state().phase == Phase::Running;
-        let signal = if runs { Signal::Ok } else { Signal::Lost };
-        Some(DanteOutput { channels, signal, is_taken: self.taped.taken(), silent: self.taped.sent().silent })
     }
 
     /// What has come until now.
@@ -260,12 +217,9 @@ mod tests {
 
     /// A packet that got lost counts until then when it is sent again: 1 ms and 22.04 ms, as with OBS.
     #[test]
-    fn what_got_lost_has_as_long_to_come_again_whether_it_also_sends() {
-        let hears = device("stream-snv-streamer".into(), "dante.toml".into(), 96_000, &[]);
-        let sends = hears.clone().tx(["PGM L", "PGM R"]);
-        for device in [hears, sends] {
-            assert_eq!(device.device().unwrap().latency_ns, 23_041_666);
-        }
+    fn what_got_lost_has_as_long_to_come_again_as_with_obs() {
+        let device = device("stream-snv-streamer".into(), "dante.toml".into(), 96_000, &[]);
+        assert_eq!(device.device().unwrap().latency_ns, 23_041_666);
     }
 
     /// The picture is seen 893 ms after it was captured. What is heard then came 147 ms before that.
@@ -341,7 +295,7 @@ mod tests {
         let config = Config::new("streamer-test", folder.path().join("dante.toml")).rx(["L", "R"]);
         let start = |sound_ms| {
             let place = Place::Iface("no-such-net".into());
-            Dante::start(config.clone(), place, Timing { sound_ms, ..TIMING }, vec![])
+            Dante::start(config.clone(), place, Timing { sound_ms, ..TIMING })
                 .map(drop)
                 .map_err(|e| e.to_string())
         };
@@ -358,7 +312,7 @@ mod tests {
     fn another_delay_goes_over_from_the_one_before() {
         let folder = tempfile::tempdir().unwrap();
         let config = Config::new("streamer-test", folder.path().join("dante.toml")).rx(["L", "R"]);
-        let mut dante = Dante::start(config, Place::Iface("no-such-net".into()), TIMING, vec![]).unwrap();
+        let mut dante = Dante::start(config, Place::Iface("no-such-net".into()), TIMING).unwrap();
         // What goes out with the first slot is 0.25, and what came a slot before it -0.25.
         let slot = Slot(53_956_800_000);
         let begin = TIMING.heard(slot);
@@ -389,39 +343,9 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let config = Config::new("streamer-test", folder.path().join("dante.toml")).rx(["L", "R"]);
         let place = || Place::Iface("no-such-net".into());
-        let dante = Dante::start(config.clone(), place(), TIMING, vec![]).unwrap();
+        let dante = Dante::start(config.clone(), place(), TIMING).unwrap();
         assert_eq!(dante.input().signal, Signal::Off);
         assert_eq!(dante.sound(Slot(53_956_800_000)), [[0.0; 2]; PICTURE]);
-        assert!(
-            Dante::start(config.rx(["L"]), place(), TIMING, vec![]).is_err(),
-            "one channel is not enough"
-        );
-    }
-
-    #[test]
-    fn the_program_leaves_again_a_moment_after_its_picture() {
-        let folder = tempfile::tempdir().unwrap();
-        let start = |sends: &[&str]| {
-            let config = Config::new("streamer-test", folder.path().join("dante.toml")).rx(["L", "R"]);
-            let sends = sends.iter().map(|it| it.to_string()).collect();
-            Dante::start(config, Place::Iface("no-such-net".into()), TIMING, sends)
-        };
-        let slot = Slot(53_956_800_000);
-        let sound = |n: u64| [[n as f32 / 4.0, -0.5]; PICTURE];
-        let nowhere = start(&[]).unwrap();
-        nowhere.went_out(slot, &sound(1));
-        assert_eq!(nowhere.back(), None);
-
-        let dante = start(&["PGM L", "PGM R"]).unwrap();
-        (0..3).for_each(|n| dante.went_out(Slot(slot.0 + n), &sound(n)));
-        let tape = &dante.back.as_ref().unwrap().tape;
-        let second = 53_956_800_000 / 30;
-        let leaves = second * 48_000 + (893 + 150) * 48;
-        let expected: Vec<Frame> = (0..3).flat_map(sound).collect();
-        assert!(tape.read(leaves, 3 * PICTURE) == expected && !tape.reaches(leaves + 3 * 1600 + 1));
-        let channels = ["PGM L", "PGM R"].map(String::from);
-        let off = DanteOutput { channels, signal: Signal::Lost, is_taken: false, silent: 0 };
-        assert_eq!(dante.back(), Some(off), "its network is not there");
-        assert!(start(&["PGM L"]).is_err());
+        assert!(Dante::start(config.rx(["L"]), place(), TIMING).is_err(), "one channel is not enough");
     }
 }

@@ -26,6 +26,8 @@ RestartSec=500ms
 # What is on the disk makes a picture late when another program takes the memory (vswitcher#80).
 MemorySwapMax=0
 LimitMEMLOCK=infinity
+# It comes before the other programs, which would hold up the broadcast (streamer#34).
+LimitRTPRIO=10
 
 [Install]
 WantedBy=streamer.target

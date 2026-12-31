@@ -1,12 +1,29 @@
 //! The engine comes before the other programs of the computer.
 
+use thread_priority::unix::{set_thread_priority_and_policy, thread_native_id};
+use thread_priority::{RealtimeThreadSchedulePolicy, ThreadPriority, ThreadSchedulePolicy};
+use tracing::{info, warn};
+
 /// Above every program without such a priority, and below the clock of the network (dsync has 50).
 const PRIORITY: u8 = 10;
 
 /// From now on this thread, and each that begins from it, gets a processor before every program without such a priority.
 /// When the computer does not allow it, the log says so and everything goes on without it. To be called before the first
 /// thread begins.
-pub fn first() {}
+pub fn first() {
+    match ask() {
+        Ok(()) => info!("the engine comes before the other programs"),
+        Err(why) => warn!(
+            "other programs can hold up the engine: {why}; it takes LimitRTPRIO={PRIORITY}, for user@.service too"
+        ),
+    }
+}
+
+fn ask() -> anyhow::Result<()> {
+    let priority = ThreadPriority::Crossplatform(PRIORITY.try_into().map_err(anyhow::Error::msg)?);
+    let by = ThreadSchedulePolicy::Realtime(RealtimeThreadSchedulePolicy::Fifo);
+    Ok(set_thread_priority_and_policy(thread_native_id(), priority, by)?)
+}
 
 #[cfg(test)]
 mod tests {

@@ -20,7 +20,7 @@ use st_core::{News, Setup};
 use st_desk::{Clock, Desk};
 use st_engine::{
     CATCHES_UP, Channel, Dante, Engine, KEY_MS, Keeper, Line, Live, Need, OnCard, Out, Pages, Painter, Strih,
-    Timing, Way, device, keeps_free, wants,
+    Timing, Way, device, first, keeps_free, wants,
 };
 use st_picture::{Picture, Size};
 use st_send::{Queue, Restreamer};
@@ -141,6 +141,8 @@ fn main() -> anyhow::Result<()> {
         .init();
     let args = Args::parse();
     rig_memory::keep();
+    // Before tokio, the card and every library that begins threads: each of them gets it from here.
+    first();
     let clock = Clock::start();
     let runtime = Runtime::new().context("tokio does not start")?;
     let ends = runtime.block_on(async { ends() })?;

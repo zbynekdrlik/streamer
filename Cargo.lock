@@ -4772,6 +4772,7 @@ dependencies = [
  "symphonia-codec-aac",
  "symphonia-core",
  "tempfile",
+ "thread-priority",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -5235,6 +5236,20 @@ dependencies = [
  "quote",
  "syn 3.0.12",
  "unicode-ident",
+]
+
+[[package]]
+name = "thread-priority"
+version = "3.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d2e834949be5111506bb252643498af1514f600d9e1dceedaa42afae155b67f"
+dependencies = [
+ "bitflags 2.13.3",
+ "cfg-if",
+ "libc",
+ "log",
+ "rustversion",
+ "windows 0.62.2",
 ]
 
 [[package]]

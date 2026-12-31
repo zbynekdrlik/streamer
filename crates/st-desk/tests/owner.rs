@@ -36,6 +36,8 @@ impl Counts for Counted {
         Outputs {
             since_ms: 1_000_008,
             pictures: PicturesMade { made: 9, ..PicturesMade::default() },
+            seconds: Vec::new(),
+            encoding: None,
             broadcast: BroadcastSent::default(),
             recording: RecordingWritten::default(),
             ndi: None,

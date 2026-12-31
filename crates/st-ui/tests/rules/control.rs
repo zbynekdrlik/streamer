@@ -3,7 +3,7 @@ use st_api::SourceId::{self, Post, Pre, Pro, Test};
 use st_api::TransitionKind::{Cut, Fade};
 use st_api::{Command, State, Switch, TransitionKind};
 use st_ui::control::{
-    self, Hand, Key, Mood, Row, Shown, Side, broadcast, fade, film, keys, on_air, recording, turned,
+    self, Hand, Key, Mood, Row, Shown, Side, broadcast, fade, film, keys, next, on_air, recording, turned,
 };
 
 pub const NOW: u64 = 1_798_000_000_000;
@@ -197,6 +197,73 @@ fn a_cut_ends_the_fade_and_does_not_come_after_it() {
     assert_eq!(changed(&mut hand, rests, Cut, 6200), program("post", "cut"));
 }
 
+/// For hours nobody wants to change anything, and there is always something in the preview.
+#[test]
+fn a_stray_press_changes_nothing() {
+    let press = |hand: &mut Hand, shown, kind, now| hand.press(shown, kind, now).map(|it| it.map(asked));
+    let mut hand = Hand::default();
+    let (before, after) = (shown(json!({})), shown(json!({"program": "post", "preview": "pro"})));
+    hand.sees(before, 0);
+    let choose_first = Err("Najprv vyber, čo má ísť do programu");
+    assert!(!hand.is_ready(), "the page was just opened");
+    assert_eq!(
+        [Cut, Fade].map(|kind| press(&mut hand, before, kind, 1000)),
+        [choose_first.clone(), choose_first.clone()]
+    );
+    // Also when it is there already.
+    let (_, turn) = hand.choose(Post);
+    hand.is_heard(turn, 1100);
+    assert!(hand.is_ready());
+    assert_eq!(press(&mut hand, before, Cut, 2000), Ok(program("post", "cut")));
+    hand.sees(after, 2100);
+    assert!(!hand.is_ready());
+    // The second one of a double click is no stray one.
+    assert_eq!(press(&mut hand, after, Cut, 2200), Ok(None));
+    assert_eq!(press(&mut hand, after, Cut, 3000), choose_first);
+}
+
+#[test]
+fn somebody_else_can_choose_it() {
+    let mut hand = Hand::default();
+    let mut sees = |but: Value, now| {
+        hand.sees(shown(but), now);
+        hand.is_ready()
+    };
+    assert!(!sees(json!({}), 0));
+    assert!(sees(json!({"preview": "pre"}), 1000), "it was chosen on the Stream Deck");
+    assert!(sees(json!({"preview": "pre"}), 2000), "nothing has changed since");
+    assert!(!sees(json!({"program": "pre", "preview": "pro"}), 3000), "and it went out from there");
+}
+
+/// Neither what was there before nor what is there now: nobody has seen it.
+#[test]
+fn a_press_that_was_in_vain_does_nothing_when_somebody_else_has_just_chosen() {
+    let mut hand = Hand::default();
+    hand.sees(shown(json!({})), 0);
+    let now = shown(json!({"preview": "pre"}));
+    hand.sees(now, 5000);
+    assert!(hand.is_ready());
+    assert_eq!(hand.press(now, Cut, 5200).map(|it| it.map(asked)), Ok(None));
+    assert_eq!(hand.press(now, Cut, 6000).map(|it| it.map(asked)), Ok(program("pre", "cut")));
+}
+
+#[test]
+fn a_fade_can_always_be_ended() {
+    let fades = shown(json!({"transition": {"active": true, "kind": "fade", "durationMs": 2000}}));
+    let mut hand = Hand::default();
+    hand.sees(fades, 0);
+    assert!(!hand.is_ready());
+    assert_eq!(hand.press(fades, Cut, 1000).map(|it| it.map(asked)), Ok(program("pro", "cut")));
+}
+
+#[test]
+fn beside_the_keys_stands_what_they_would_do() {
+    let fades = json!({"transition": {"active": true, "kind": "fade", "durationMs": 2000}});
+    assert_eq!(next(&state(json!({})), true), "Do programu pôjde POST");
+    assert_eq!(next(&state(json!({})), false), "Najprv vyber, čo má ísť do programu");
+    assert_eq!([true, false].map(|ready| next(&state(fades.clone()), ready)), ["Fade ide, Cut ho ukončí"; 2]);
+}
+
 #[test]
 fn a_picture_that_does_not_come_is_told_where_it_would_be_seen() {
     let of = |state: &State, side| {
@@ -301,5 +368,6 @@ fn a_key_asks_for_the_other_state_by_name() {
 #[test]
 fn each_side_and_each_mood_has_its_name() {
     assert_eq!([Side::Preview, Side::Program].map(Side::name), ["Náhľad", "Program"]);
+    assert_eq!([Side::Preview, Side::Program].map(Side::heard), ["Počúvaš náhľad", "Počúvaš program"]);
     assert_eq!([Mood::Off, Mood::Good, Mood::Bad].map(Mood::class), ["dot none", "dot", "dot bad"]);
 }

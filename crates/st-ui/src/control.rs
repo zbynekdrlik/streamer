@@ -22,6 +22,14 @@ impl Side {
         }
     }
 
+    /// What a browser that sounds with it says.
+    pub fn heard(self) -> &'static str {
+        match self {
+            Self::Preview => "Počúvaš náhľad",
+            Self::Program => "Počúvaš program",
+        }
+    }
+
     pub fn source(self, state: &State) -> SourceId {
         match self {
             Self::Preview => state.preview,
@@ -126,6 +134,10 @@ pub struct Hand {
     before: Vec<(SourceId, u64)>,
     /// When the last fade ended.
     ended_ms: Option<u64>,
+    /// Somebody has chosen what goes out next, here or elsewhere, and it has not gone out yet.
+    is_ready: bool,
+    /// When that was somebody else, and nothing was chosen before it.
+    opened_ms: Option<u64>,
 }
 
 impl Hand {
@@ -136,6 +148,7 @@ impl Hand {
     pub fn choose(&mut self, source: SourceId) -> (Command, u32) {
         self.turn = self.turn.wrapping_add(1);
         (self.chosen, self.ended_ms) = (Some(source), None);
+        (self.is_ready, self.opened_ms) = (true, None);
         (Command::Preview(PreviewArgs { source }), self.turn)
     }
 
@@ -153,8 +166,35 @@ impl Hand {
             self.before.retain(|&(_, at)| is_unseen(at, now_ms));
             self.before.push((was.preview, now_ms));
         }
+        if was.program != shown.program {
+            self.is_ready = false;
+        } else if was.preview != shown.preview && !self.is_ready {
+            (self.is_ready, self.opened_ms) = (true, Some(now_ms));
+        }
         if was.is_fading && !shown.is_fading {
             self.ended_ms = Some(now_ms);
+        }
+    }
+
+    /// Whether Fade and Cut do anything. For hours nobody wants to change what goes out, and there is always something in
+    /// the preview. So each change has to be chosen first, and a stray press does nothing.
+    pub fn is_ready(&self) -> bool {
+        self.is_ready
+    }
+
+    /// A press of one of these two. In the place of a command there can be the words for whoever pressed it in vain.
+    pub fn press(
+        &mut self,
+        shown: Shown,
+        kind: TransitionKind,
+        now_ms: u64,
+    ) -> Result<Option<Command>, &'static str> {
+        match self.change(shown, kind, now_ms) {
+            // Cut ends the fade, and that was chosen.
+            Some(_) if !self.is_ready && !shown.is_fading => Err(words::CHOOSE_FIRST),
+            // It was meant for keys that did nothing, and what they would do now nobody has seen yet.
+            Some(_) if self.opened_ms.is_some_and(|at| is_unseen(at, now_ms)) => Ok(None),
+            command => Ok(command),
         }
     }
 
@@ -176,6 +216,15 @@ impl Hand {
     fn next(&self, shown: Shown, now_ms: u64) -> SourceId {
         let before = self.before.iter().find(|&&(_, at)| is_unseen(at, now_ms));
         self.chosen.or(before.map(|it| it.0)).unwrap_or(shown.preview)
+    }
+}
+
+/// What Fade and Cut would do now.
+pub fn next(state: &State, is_ready: bool) -> String {
+    match is_ready {
+        _ if fade(state).is_some() => "Fade ide, Cut ho ukončí".into(),
+        true => format!("Do programu pôjde {}", name(state, state.preview)),
+        false => words::CHOOSE_FIRST.into(),
     }
 }
 

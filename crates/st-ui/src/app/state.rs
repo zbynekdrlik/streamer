@@ -7,8 +7,10 @@ use serde::de::DeserializeOwned;
 use st_api::{Computer, Inputs, Outputs};
 use wstack_state::page::{Silent, ask};
 
+use super::panel::Tile;
 use super::{Clock, Streamer, steady_ms};
 use crate::control::Mood;
+use crate::panel::{self, Graph, Line};
 use crate::state::{self as rules, Fact, Health, Outage, Sent};
 use crate::words::{self, Moment};
 
@@ -87,11 +89,25 @@ pub struct Facts {
     departs: Memo<Vec<Fact>>,
     computer: Memo<Vec<Fact>>,
     programs: Memo<Vec<Fact>>,
+    encoding: Memo<Vec<Fact>>,
+    pub panel: Panel,
     /// Since when the engine counts.
     since: Signal<String>,
     pub health: RwSignal<Health>,
     /// Cloudflare lets nothing new through, until the person has signed in again.
     pub is_signed_out: RwSignal<bool>,
+}
+
+/// What is said under the keys.
+#[derive(Clone, Copy)]
+pub struct Panel {
+    pub time: Memo<Option<Graph>>,
+    pub encoding: Memo<Option<Graph>>,
+    pub comes: Memo<Vec<Line>>,
+    pub goes: Memo<Vec<Line>>,
+    pub computer: Memo<Vec<Line>>,
+    /// What the engine says is from before the connection was lost or the device slept.
+    pub is_old: Memo<bool>,
 }
 
 impl Facts {
@@ -134,6 +150,18 @@ impl Facts {
             let facts = of_computer.is_known().then(|| of_computer.with(|it| rules::programs(it, &at)));
             may_be_old(facts.unwrap_or_default(), of_computer.is_old(clock))
         });
+        let encoding = Memo::new(move |_| {
+            let facts = outputs.is_known().then(|| outputs.with(rules::encoding));
+            may_be_old(facts.unwrap_or_default(), remote.is_away.get() || outputs.is_old(clock))
+        });
+        let panel = Panel {
+            time: Memo::new(move |_| outputs.with(|it| panel::time(it, &at))),
+            encoding: Memo::new(move |_| outputs.with(panel::encoding)),
+            comes: Memo::new(move |_| arrives.with(|facts| inputs.with(|it| panel::comes(facts, it)))),
+            goes: Memo::new(move |_| departs.with(|facts| panel::goes(facts))),
+            computer: Memo::new(move |_| computer.with(|facts| panel::computer(facts))),
+            is_old: Memo::new(move |_| remote.is_away.get() || outputs.is_old(clock)),
+        };
         let since = Signal::derive(move || {
             let since = inputs.with(|it| it.map(|it| it.since_ms));
             since.map(|since| words::since_start(&at(since))).unwrap_or_default()
@@ -151,22 +179,25 @@ impl Facts {
                 health.set(new);
             }
         });
-        Self { arrives, departs, computer, programs, since, health, is_signed_out }
+        Self { arrives, departs, computer, programs, encoding, panel, since, health, is_signed_out }
     }
 }
 
 #[component]
 pub fn State() -> impl IntoView {
     let remote = expect_context::<Streamer>();
-    let Facts { arrives, departs, computer, programs, since, .. } = expect_context();
+    let Facts { arrives, departs, computer, programs, encoding, panel, since, .. } = expect_context();
     let box_name = remote.show(|state| state.box_name.clone());
     let box_name = Signal::derive(move || box_name.get().unwrap_or_default());
     let version = move || remote.server.get().map(|it| format!("verzia {}", it.version)).unwrap_or_default();
     view! {
         <main class="plain">
+            <Tile name="Čas výroby obrazu" graph=panel.time is_old=panel.is_old/>
+            <Tile name="Dátový tok obrazu" graph=panel.encoding is_old=panel.is_old/>
             <Group name="Prichádza" about=since facts=arrives/>
             <Group name="Odchádza" facts=departs/>
             <Group name="Počítač" about=box_name facts=computer/>
+            <Group name="Kódovanie" about=Signal::stored("vysielanie aj záznam".into()) facts=encoding/>
             <Group name="Programy" about=Signal::derive(version) facts=programs/>
         </main>
     }

@@ -320,3 +320,28 @@ fn what_goes_out_is_counted() {
     bench.pretend(Pretended::Trouble(Trouble { ndi: Some(None), dante: Some(None), ..Trouble::default() }));
     assert_eq!((outputs(&bench).ndi, outputs(&bench).dante), (None, None));
 }
+
+#[test]
+fn the_last_minute_is_told_second_by_second() {
+    let mut bench = Bench::new();
+    bench.wait(61_500);
+    bench.pretend(Pretended::Trouble(Trouble { left_out: 2, ..Trouble::default() })).wait(2_000);
+    let seconds = bench.world.outputs().seconds;
+    assert_eq!(seconds.len(), 60);
+    assert_eq!(seconds.iter().map(|second| second.left_out).sum::<u32>(), 2);
+    // Two pictures fewer have fewer bits.
+    let kbit: Vec<_> = seconds.iter().filter(|second| second.left_out == 0).map(|it| it.kbit).collect();
+    assert!(kbit.iter().all(|kbit| *kbit == 18_999), "{kbit:?}");
+    assert!(seconds.iter().all(|second| (21..=26).contains(&second.longest_ms)));
+}
+
+#[test]
+fn only_a_connection_that_is_lost_is_an_outage() {
+    let mut bench = Bench::new();
+    bench.broadcast(true).wait(1_000).broadcast(false).wait(1_000).broadcast(true).wait(1_000);
+    assert_eq!(bench.world.outputs().broadcast.outages, 0);
+    for is_up in [false, true, false] {
+        bench.pretend(Pretended::Restreamer(is_up)).wait(1_000);
+    }
+    assert_eq!(bench.world.outputs().broadcast.outages, 2);
+}

@@ -15,7 +15,7 @@ test('each setting is shown, saves itself and holds', async ({ page, streamer })
   await expect(field(page, 'Adresa PRE')).toHaveValue('http://presenter.lan/stream/pre');
   await expect(field(page, 'Adresa POST')).toHaveValue('http://presenter.lan/stream/post');
   for (const [name, shown, typed, after, changed] of [
-    ['Prelínačka trvá', '1,5', '2.5', '2,5', { fadeMs: 2500 }],
+    ['Fade trvá', '1,5', '2.5', '2,5', { fadeMs: 2500 }],
     ['Po strihu na POST sa nahráva ešte', '30', '45', '45', { tailMs: 45_000 }],
     ['Na disku ostane voľných', '5', '50', '50', { keepFreeGb: 50 }],
     ['Zvuk čaká na obraz', '65', '147', '147', { soundMs: 147 }],
@@ -32,17 +32,17 @@ test('each setting is shown, saves itself and holds', async ({ page, streamer })
   }
   // The key of a fade says it, and it is still there after a new start of the page.
   await link(page, 'Ovládanie').click();
-  await expect(page.getByRole('button', { name: /^Prelínačka/ })).toHaveText('Prelínačka2,5 s');
+  await expect(page.getByRole('button', { name: /^Fade/ })).toHaveText('Fade2,5 s');
   await link(page, 'Nastavenia').click();
   await page.reload();
   await expect(field(page, 'Zvuk čaká na obraz')).toHaveValue('147');
 });
 
 test('what was saved is said beside the name of its group, for a moment', async ({ page }) => {
-  const [tape, cut] = ['Záznam', 'Strih'].map((name) => group(page, name).getByRole('status'));
+  const [tape, cut] = ['Záznam', 'Fade'].map((name) => group(page, name).getByRole('status'));
   await expect(tape!).toHaveCSS('opacity', '0');
   await field(page, 'Na disku ostane voľných').fill('20');
-  await field(page, 'Prelínačka trvá').focus();
+  await field(page, 'Fade trvá').focus();
   await expect(tape!).toHaveText('uložené');
   await expect(tape!).toHaveCSS('opacity', '1');
   await expect(cut!).toBeEmpty();
@@ -53,7 +53,7 @@ test('what was saved is said beside the name of its group, for a moment', async 
 
 test('what cannot be is refused in words, and the old value is there again', async ({ page, streamer }) => {
   const message = page.locator('.ws-message.ws-seen');
-  const fade = field(page, 'Prelínačka trvá');
+  const fade = field(page, 'Fade trvá');
   await fade.fill('11');
   await fade.press('Enter');
   await expect(message).toHaveText('Zadaj číslo od 0 do 10 s.');
@@ -73,7 +73,7 @@ test('what cannot be is refused in words, and the old value is there again', asy
 });
 
 test('a change from elsewhere is seen, and takes nothing from whoever types', async ({ page, streamer }) => {
-  const [fade, sound] = [field(page, 'Prelínačka trvá'), field(page, 'Zvuk čaká na obraz')];
+  const [fade, sound] = [field(page, 'Fade trvá'), field(page, 'Zvuk čaká na obraz')];
   await fade.fill('3');
   await streamer.command('settings', { fadeMs: 700, soundMs: 200 });
   await expect(sound).toHaveValue('200');
@@ -98,7 +98,7 @@ test('half of an address is not saved while somebody fetches the rest', async ({
 
 test('the last of two quick changes holds, and a late answer takes nothing away', async ({ page, streamer }) => {
   const way = await Way.of(page);
-  const fade = field(page, 'Prelínačka trvá');
+  const fade = field(page, 'Fade trvá');
   await expect(fade).toHaveValue('1,5');
   way.hold();
   await fade.fill('3');
@@ -110,7 +110,7 @@ test('the last of two quick changes holds, and a late answer takes nothing away'
   await expect.poll(async () => (await streamer.state()).settings.fadeMs).toBe(1500);
   await fade.fill('4,25');
   way.release();
-  await expect(group(page, 'Strih').getByRole('status')).toHaveText('uložené');
+  await expect(group(page, 'Fade').getByRole('status')).toHaveText('uložené');
   await expect(fade).toHaveValue('4,25');
   await fade.press('Enter');
   await expect.poll(async () => (await streamer.state()).settings.fadeMs).toBe(4250);

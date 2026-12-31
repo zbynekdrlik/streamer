@@ -54,8 +54,27 @@ pub struct PictureInput {
     /// How old a picture is when it is shown, in ms.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub latency_ms: Option<u32>,
+    /// Missing while no picture comes, and in the first seconds.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub quality: Option<Quality>,
     #[serde(flatten)]
     pub resends: Option<Resends>,
+}
+
+/// How well a picture over JPEG XS is. Its sender goes down as soon as a picture is lost or late, and up again by one after
+/// ten good seconds or more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Quality {
+    /// From 4 to 8.
+    pub bits_per_pixel: u32,
+    /// The lowest of the last hour. A sender begins at 4, and its way up from there in the first minute does not count.
+    pub lowest_in_hour: u32,
+}
+
+impl Quality {
+    /// The best that a sender gives.
+    pub const HIGHEST: u32 = 8;
 }
 
 /// The parts of the pictures that did not come, and the sender was asked for them again.

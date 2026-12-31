@@ -10,7 +10,7 @@ use anyhow::Context;
 use clap::Parser;
 use dlink::Place;
 use grid_source::{Grid, Ticks};
-use st_api::Settings;
+use st_api::{Encoding, PictureEncoding, Settings, SoundEncoding};
 use st_beside::reel::Told;
 use st_beside::{Life, sight, sound};
 use st_card::card_compute::Choice;
@@ -19,8 +19,8 @@ use st_card::{Both, Encoder, Held, Offer, Shelf};
 use st_core::{News, Setup};
 use st_desk::{Clock, Desk};
 use st_engine::{
-    CATCHES_UP, Channel, Dante, Engine, Keeper, Line, Live, Need, OnCard, Out, Pages, Painter, Strih, Timing,
-    Way, device, keeps_free, wants,
+    CATCHES_UP, Channel, Dante, Engine, KEY_MS, Keeper, Line, Live, Need, OnCard, Out, Pages, Painter, Strih,
+    Timing, Way, device, keeps_free, wants,
 };
 use st_picture::{Picture, Size};
 use st_send::{Queue, Restreamer};
@@ -213,6 +213,24 @@ fn main() -> anyhow::Result<()> {
     let (free, stays_free) = watch::channel(keeps_free(&desk));
     let late = u64::from(args.latency_ms) * u64::from(RATE) / 1000;
     let twice = |side: usize| 2 * side as u32;
+    let (width, height) = (twice(size.width()), twice(size.height()));
+    let encoding = Encoding {
+        picture: PictureEncoding {
+            codec: "H.264 High".into(),
+            by: both.card().name().into(),
+            width,
+            height,
+            per_second: 30,
+            kbit: args.picture_bits / 1000,
+            key_ms: KEY_MS,
+        },
+        sound: SoundEncoding {
+            codec: "AAC-LC".into(),
+            kbit: args.sound_bits / 1000,
+            hz: 48_000,
+            channels: 2,
+        },
+    };
     let out = Out {
         air,
         reel,
@@ -222,8 +240,9 @@ fn main() -> anyhow::Result<()> {
         pages: pages_want,
         sounds,
         late,
-        size: (twice(size.width()), twice(size.height())),
+        size: (width, height),
         bits: args.picture_bits + args.sound_bits,
+        encoding,
     };
     let [air_queue, reel_queue] = out.queues();
     let page = args.share.and_then(|folder| {

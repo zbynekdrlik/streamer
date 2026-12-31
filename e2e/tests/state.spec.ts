@@ -27,16 +27,47 @@ test('Stav says what comes, what goes out and how the computer is', async ({ pag
   await expect(line(page, 'Odchádza', 'NDI')).toHaveText('NDISTREAM-TEST (stream)ideberie si ho 2×');
   await expect(line(page, 'Odchádza', 'Zvuk späť do mixu')).toHaveText('Zvuk späť do mixuPGM L, PGM Ridemixážny počítač si ho berie');
   await expect(line(page, 'Odchádza', 'Obrazy načas')).toHaveText(/všetky$/);
+  await expect(line(page, 'Prichádza', 'Kvalita obrazu zo strihu')).toHaveText(/8 bitov na bod$/);
+  await expect(line(page, 'Odchádza', 'Spojenie s restreamerom')).toHaveText(/stíhabez výpadku$/);
+
+  await expect(line(page, 'Kódovanie', 'Obraz')).toHaveText('ObrazH.264 High, kóduje streamer-sim3840 × 216030 obrazov za sekundu');
+  await expect(line(page, 'Kódovanie', 'Dátový tok obrazu')).toHaveText(/1[89],\d Mbit\/snajviac 19,0 Mbit\/s$/);
+  await expect(line(page, 'Kódovanie', 'Kľúčový obraz')).toHaveText(/každé 2 s$/);
+  await expect(line(page, 'Kódovanie', 'Zvuk')).toHaveText('ZvukAAC-LC320 kbit/s48 kHz, stereo');
 
   await expect(group(page, 'Počítač').getByRole('heading')).toHaveText('Počítačstream-test');
   await expect(line(page, 'Počítač', 'Procesor')).toHaveText('Procesor34 %61 °C');
   await expect(line(page, 'Počítač', 'Grafická karta')).toHaveText('Grafická karta41 %58 °C');
   await expect(line(page, 'Počítač', 'Disk na záznam')).toHaveText(/GB voľnýchešte \d+ hodín$/);
+  await expect(line(page, 'Počítač', 'Pamäť')).toHaveText('Pamäť36 %');
+  await expect(line(page, 'Počítač', 'Hodiny')).toHaveText(/v takte$/);
   await expect(group(page, 'Programy').getByRole('listitem')).toHaveText(Array(4).fill(/beží.*od \d+:\d\d$/));
   await expect(page.locator('.fact.bad')).toHaveCount(0);
 
   await streamer.command('recording', { on: true });
   await expect(line(page, 'Odchádza', 'Záznam')).toHaveText(/\.mkv\d+ MBod \d+:\d\d$/);
+});
+
+test('the figures stand under the keys, with the last minute drawn', async ({ page, streamer }) => {
+  await streamer.command('broadcast', { on: true });
+  const figures = page.getByRole('region', { name: 'Štatistiky' });
+  const tile = (name: string) => figures.getByRole('region', { name });
+  const says = (of: string, name: string) => tile(of).getByRole('listitem').filter({ hasText: name }).locator('b');
+  await expect(tile('Čas výroby obrazu')).toHaveText(/\d+ms.*z 33 ms.*Od \d+:\d\d nechýba ani jeden obraz$/);
+  await expect(tile('Kódovanie')).toHaveText(/1[89],\dMbit\/snajviac 19,0 Mbit\/s3840 × 2160, 30 obr\.\/s, H\.264 High$/);
+  await expect(says('Zo strihu', 'Kvalita')).toHaveText('8 bitov na bod');
+  await expect(says('Zo strihu', 'Stratené obrazy')).toHaveText('0');
+  await expect(says('Von zo streamera', 'Vysielanie')).toHaveText(/Mbit\/s$/);
+  await expect(says('Počítač', 'Hodiny')).toHaveText('v takte');
+  await expect(says('Počítač', 'Procesor')).toHaveText('34 %, 61 °C');
+  // Each second has a bar, and it goes on.
+  const bars = () => tile('Kódovanie').locator('path.calm').evaluate((it) => it.getAttribute('d')!.split('M').length - 1);
+  const before = await bars();
+  await expect.poll(bars).toBeGreaterThan(before);
+
+  await streamer.pretends('outputs', { ndi: null });
+  await expect(says('Von zo streamera', 'NDI')).toHaveText('neodpovedá');
+  await expect(tile('Von zo streamera').locator('.dot.bad')).toHaveCount(1);
 });
 
 test('what is wrong is seen there', async ({ page, press, streamer }) => {
@@ -106,7 +137,7 @@ test('a computer that sends no sound back does not speak of it', async ({ page, 
   await expect(back).toHaveClass(/bad/);
   await streamer.pretends('outputs', { dante: null });
   await expect(back).toHaveCount(0);
-  await expect(group(page, 'Odchádza').getByRole('listitem')).toHaveCount(4);
+  await expect(group(page, 'Odchádza').getByRole('listitem')).toHaveCount(5);
   await expect(page.locator('.fact.bad')).toHaveCount(0);
 });
 
@@ -190,7 +221,7 @@ test('without a connection Stav calls nothing well but what the computer says it
   await expect(picture.locator('i')).toHaveClass('dot');
   way.cut();
   await expect(page.getByRole('alert').first()).toHaveText('Bez spojenia so streamerom');
-  for (const [name, old, sure] of [['Prichádza', 4, 0], ['Odchádza', 5, 0], ['Počítač', 2, 2], ['Programy', 0, 4]] as const) {
+  for (const [name, old, sure] of [['Prichádza', 6, 0], ['Odchádza', 6, 0], ['Kódovanie', 4, 0], ['Počítač', 2, 4], ['Programy', 0, 4]] as const) {
     await expect(group(page, name).locator('.fact.old > i.none')).toHaveCount(old);
     await expect(group(page, name).locator('.fact:not(.old) > i:not(.none)')).toHaveCount(sure);
   }

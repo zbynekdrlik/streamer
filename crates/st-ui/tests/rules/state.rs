@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use st_api::{Computer, Inputs, Outputs, Settings, State};
 use st_ui::control::Mood::{self, Bad, Good, Off};
-use st_ui::state::{Fact, Health, Outage, Sent, arrives, computer, departs, old, programs};
+use st_ui::state::{Fact, Health, Outage, Sent, arrives, computer, departs, encoding, old, programs};
 
 use crate::control::{NOW, state, with_signal};
 
@@ -13,11 +13,11 @@ fn lines(facts: &[Fact]) -> Vec<Line<'_>> {
 }
 
 /// A time as its distance from the beginning of the test, in seconds.
-fn at(ms: u64) -> String {
+pub(crate) fn at(ms: u64) -> String {
     format!("@{}", ms.abs_diff(NOW) / 1000)
 }
 
-fn inputs(other: Value) -> Inputs {
+pub(crate) fn inputs(other: Value) -> Inputs {
     let mut inputs = json!({
         "sinceMs": NOW,
         "picture": {
@@ -301,7 +301,7 @@ fn outputs(other: Value) -> Outputs {
     serde_json::from_value(outputs).unwrap()
 }
 
-fn sent(other: Value) -> Sent {
+pub(crate) fn sent(other: Value) -> Sent {
     let mut sent = Sent::default();
     sent.hears(Some(outputs(other)), 0);
     sent
@@ -309,6 +309,7 @@ fn sent(other: Value) -> Sent {
 
 const NDI: Line = (Good, "NDI", "STREAM-SNV (stream)", "ide", "berie si ho 2×");
 const PICTURES: Line = (Good, "Obrazy načas", "každú sekundu ich má byť 30", "všetky", "");
+const WAY: Line = (Off, "Spojenie s restreamerom", "či všetko odíde hneď", "nevysiela sa", "bez výpadku");
 
 #[test]
 fn what_goes_out_is_said_with_its_rate_and_its_size() {
@@ -321,6 +322,7 @@ fn what_goes_out_is_said_with_its_rate_and_its_size() {
         (Off, "Záznam", "", "nenahráva sa", ""),
         NDI,
         PICTURES,
+        WAY,
     ];
     assert_eq!(lines(&nothing), quiet);
 
@@ -425,7 +427,7 @@ fn what_does_not_go_out_is_seen_at_once() {
         let mut dante = json!({"channels": ["PGM L", "PGM R"], "signal": "ok", "isTaken": true, "silent": 0});
         dante.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         let all = departs(&nothing, &sent(json!({"dante": dante})), NOW, &at);
-        assert_eq!((all.len(), lines(&all)[4]), (5, PICTURES));
+        assert_eq!((all.len(), lines(&all)[4]), (6, PICTURES));
         let (mood, name, about, says, more) = lines(&all)[3];
         assert_eq!((name, about), ("Zvuk späť do mixu", "PGM L, PGM R"));
         (mood, says.to_owned(), more.to_owned())
@@ -449,6 +451,119 @@ fn what_does_not_go_out_is_seen_at_once() {
 }
 
 #[test]
+fn the_way_to_restreamer_can_be_too_slow() {
+    let live = state(json!({"broadcast": {"on": true, "state": "live"}}));
+    let way = |state: &State, sends: Value| {
+        let all = departs(state, &sent(json!({"broadcast": sends})), NOW, &at);
+        let (mood, _, _, says, more) = lines(&all)[4];
+        (mood, says.to_owned(), more.to_owned())
+    };
+    assert_eq!(way(&live, json!({})), (Good, "stíha".into(), "bez výpadku".into()));
+    assert_eq!(way(&live, json!({"waitsMs": 499, "outages": 2})), (Good, "stíha".into(), "2 výpadky".into()));
+    assert_eq!(
+        way(&live, json!({"waitsMs": 500, "outages": 1})),
+        (Bad, "mešká 0,5 s".into(), "1 výpadok".into())
+    );
+    // What still waits when somebody has ended it is of no use.
+    assert_eq!(way(&state(json!({})), json!({"waitsMs": 1900})).0, Off);
+}
+
+#[test]
+fn the_quality_of_the_way_from_the_strih_is_said() {
+    let way = |picture: Value| {
+        let all = arrives(&state(json!({})), Some(&inputs(json!({"picture": picture}))), None);
+        assert_eq!(lines(&all)[1..4], [SOUND, PRE, POST]);
+        all[4..].to_vec()
+    };
+    assert_eq!(way(json!({})), []);
+    let quality =
+        |now, lowest| way(json!({"quality": {"bitsPerPixel": now, "lowestInHour": lowest}})).remove(0);
+    let name = ("Kvalita obrazu zo strihu", "JPEG XS, najlepšia je 8");
+    assert_eq!(lines(&[quality(8, 8)]), [(Good, name.0, name.1, "8 bitov na bod", "")]);
+    assert_eq!(lines(&[quality(8, 5)]), [(Good, name.0, name.1, "8 bitov na bod", "za hodinu najmenej 5")]);
+    let lower = quality(4, 4);
+    assert_eq!(lines(std::slice::from_ref(&lower)), [(Bad, name.0, name.1, "4 bity na bod", "")]);
+    assert!(!lower.is_news(), "the picture is whole all the same");
+
+    let resent = |asked, slices, late| {
+        let resends = json!({"resendHoldMs": 800, "asked": asked, "askedSlices": slices, "recovered": 0, "tooLate": late});
+        let all = way(resends);
+        let (mood, name, about, says, more) = lines(&all)[0];
+        assert_eq!((mood, name, about), (Good, "Poslané znova", "čo sa po ceste stratilo"));
+        (says.to_owned(), more.to_owned())
+    };
+    assert_eq!(resent(0, 0, 0), ("nič".into(), "".into()));
+    assert_eq!(resent(2, 1, 0), ("3 časti".into(), "všetko prišlo včas".into()));
+    assert_eq!(resent(103, 0, 7), ("103 častí".into(), "neskoro prišlo 7".into()));
+}
+
+/// Nobody says it.
+const MEMORY: Line = (Off, "Pamäť", "", "nedá sa zistiť", "");
+const CLOCK: Line = (Off, "Hodiny", "spoločný čas so strihom", "nedá sa zistiť", "");
+
+pub(crate) fn encoded(seconds: Value) -> Outputs {
+    outputs(json!({
+        "seconds": seconds,
+        "encoding": {
+            "picture": {
+                "codec": "H.264 High", "by": "RTX 3050", "width": 3840, "height": 2160, "perSecond": 30,
+                "kbit": 19_000, "keyMs": 2000,
+            },
+            "sound": {"codec": "AAC-LC", "kbit": 320, "hz": 48_000, "channels": 2},
+        },
+    }))
+}
+
+#[test]
+fn it_is_said_how_it_is_encoded() {
+    let second = |kbit: u32| json!({"longestMs": 7, "leftOut": 0, "kbit": kbit});
+    // Of these only the last six count.
+    let seconds: Vec<_> = [900_000, 5000, 6000, 5000, 6000, 5000, 6000].map(second).into();
+    let right = [
+        (Good, "Obraz", "H.264 High, kóduje RTX 3050", "3840 × 2160", "30 obrazov za sekundu"),
+        (Good, "Dátový tok obrazu", "pokojný obraz potrebuje menej", "5,5 Mbit/s", "najviac 19,0 Mbit/s"),
+        (Good, "Kľúčový obraz", "od neho sa pripojí nový divák", "každé 2 s", ""),
+        (Good, "Zvuk", "AAC-LC", "320 kbit/s", "48 kHz, stereo"),
+    ];
+    assert_eq!(lines(&encoding(Some(&encoded(json!(seconds))))), right);
+    assert_eq!(encoding(Some(&encoded(json!([]))))[1].says, "nedá sa zistiť");
+    let mut sound = encoded(json!([]));
+    let mut channels = |many| {
+        sound.encoding.as_mut().unwrap().sound.channels = many;
+        encoding(Some(&sound))[3].more.clone()
+    };
+    assert_eq!([channels(1), channels(6)], ["48 kHz, mono", "48 kHz, 6 kanálov"]);
+    // An older engine does not say it.
+    for nothing in [None, Some(&outputs(json!({})))] {
+        assert_eq!(lines(&encoding(nothing)), [(Off, "Obraz", "", "nedá sa zistiť", "")]);
+    }
+}
+
+#[test]
+fn the_clock_and_the_memory_are_said() {
+    let of = |more: Value| {
+        let mut this = json!({"processor": {}, "card": {}, "programs": []});
+        this.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        let all = computer(None, None, false, Some(&serde_json::from_value(this).unwrap()));
+        let all =
+            lines(&all)[2..].iter().map(|it| (it.0, it.1.to_owned(), it.3.to_owned())).collect::<Vec<_>>();
+        <[_; 2]>::try_from(all).unwrap()
+    };
+    let right = |memory: (Mood, &str), clock: (Mood, &str)| {
+        [("Pamäť", memory), ("Hodiny", clock)].map(|(name, it)| (it.0, name.to_owned(), it.1.to_owned()))
+    };
+    assert_eq!(of(json!({})), right((Off, "nedá sa zistiť"), (Off, "nedá sa zistiť")));
+    assert_eq!(
+        of(json!({"memoryPercent": 94, "clockLocked": true})),
+        right((Good, "94 %"), (Good, "v takte"))
+    );
+    assert_eq!(
+        of(json!({"memoryPercent": 95, "clockLocked": false})),
+        right((Bad, "95 %"), (Bad, "mimo taktu"))
+    );
+}
+
+#[test]
 fn the_computer_says_when_it_is_too_much() {
     let this = |processor: Value, card: Value| -> Computer {
         serde_json::from_value(json!({"processor": processor, "card": card, "programs": []})).unwrap()
@@ -465,6 +580,8 @@ fn the_computer_says_when_it_is_too_much() {
         (Good, "Procesor", "", "18 %", "64 °C"),
         (Good, "Grafická karta", "", "89 %", "89 °C"),
         (Good, "Disk na záznam", "742 GB voľných", "ešte 26 hodín", ""),
+        MEMORY,
+        CLOCK,
     ];
     assert_eq!(lines(&all), right);
 
@@ -473,7 +590,7 @@ fn the_computer_says_when_it_is_too_much() {
     let mut low = state(json!({"fitsHours": 3}));
     low.alerts = serde_json::from_value(json!([{"code": "disk_low", "text": "x"}])).unwrap();
     let all = computer(Some(&low), Some(&slow), false, Some(&much));
-    assert_eq!(all.iter().map(|it| it.mood).collect::<Vec<_>>(), [Bad; 4]);
+    assert_eq!(all.iter().map(|it| it.mood).collect::<Vec<_>>(), [Bad, Bad, Bad, Bad, Off, Off]);
     assert_eq!(lines(&all)[3], (Bad, "Disk na záznam", "60,0 GB voľných", "ešte 3 hodiny", ""));
     for (just, mood) in [(33, Good), (34, Bad)] {
         let takes = outputs(json!({"pictures": {"takesMs": just}}));
@@ -487,13 +604,13 @@ fn the_computer_says_when_it_is_too_much() {
     let hours = |hours: Value| state(json!({"fitsHours": hours}));
     let all = computer(Some(&hours(Value::Null)), None, false, Some(&hot));
     let (processor, card) = ((Bad, "Procesor", "", "91 °C", ""), unknown("Grafická karta", ""));
-    assert_eq!(lines(&all), [takes, processor, card, unknown("Disk na záznam", "")]);
+    assert_eq!(lines(&all), [takes, processor, card, unknown("Disk na záznam", ""), MEMORY, CLOCK]);
     // Before the page has heard of it at all.
     assert_eq!(lines(&computer(None, None, true, None)), [unknown("Procesor", ""), card]);
     // The computer says itself how busy it is.
     let all = computer(Some(&low), Some(&slow), true, Some(&much));
     let sure: Vec<_> = all.iter().map(|it| (it.mood, it.is_old)).collect();
-    assert_eq!(sure, [(Off, true), (Bad, false), (Bad, false), (Off, true)]);
+    assert_eq!(sure, [(Off, true), (Bad, false), (Bad, false), (Off, true), (Off, false), (Off, false)]);
 
     let away = outputs(json!({"recording": {"freeBytes": null}}));
     let full = outputs(json!({"recording": {"freeBytes": 5_000_000_000_u64}}));

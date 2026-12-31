@@ -19,12 +19,17 @@ test('the browser sounds with one of the two', async ({ page, press }) => {
   const key = (name: string) => page.getByRole('button', { name: `Počúvať: ${name}` });
   await press(key('Program'));
   await expect(key('Program')).toHaveAttribute('aria-pressed', 'true');
+  // Only one says that it is heard.
+  await expect(key('Program')).toHaveText('Počúvaš program');
+  await expect(key('Náhľad')).toHaveText('Počúvať');
   await expect.poll(() => played(page)).toBeGreaterThan(20);
   expect(came.program).toBeGreaterThan(20);
   expect(came.preview).toBe(0);
   await press(key('Náhľad'));
   await expect(key('Náhľad')).toHaveAttribute('aria-pressed', 'true');
   await expect(key('Program')).toHaveAttribute('aria-pressed', 'false');
+  await expect(key('Náhľad')).toHaveText('Počúvaš náhľad');
+  await expect(key('Program')).toHaveText('Počúvať');
   const before = await played(page);
   await expect.poll(() => played(page)).toBeGreaterThan(before + 20);
   expect(came.preview).toBeGreaterThan(20);
@@ -33,6 +38,19 @@ test('the browser sounds with one of the two', async ({ page, press }) => {
   await expect(key('Náhľad')).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(() => open.size).toBe(0);
   await expect(page.locator('.ws-message')).not.toHaveClass(/ws-seen/);
+});
+
+test('what is heard is said on the other pages too, and can be ended there', async ({ page, press }) => {
+  const link = (name: string) => page.getByRole('navigation').getByRole('link', { name, exact: true });
+  const heard = page.getByRole('button', { name: 'Prestať počúvať: Program' });
+  await press(page.getByRole('button', { name: 'Počúvať: Program' }));
+  await expect(heard).toHaveCount(0);
+  await press(link('Stav'));
+  await expect(heard).toHaveText('Počúvaš program');
+  await press(heard);
+  await expect(heard).toHaveCount(0);
+  await press(link('Ovládanie'));
+  await expect(page.getByRole('button', { name: 'Počúvať: Program' })).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('that listening broke off is said once, however often it is tried again', async ({ page, press }) => {

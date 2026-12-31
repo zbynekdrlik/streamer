@@ -62,8 +62,13 @@ async fn it_is_told_once_that_the_sound_comes_and_that_it_does_not() {
     let folder = tempfile::tempdir().unwrap();
     let socket = folder.path().join("sounds.sock");
     let link = Link::to(folder.path().join("no-engine.sock"));
-    let engine =
-        Engine { link, ears: Ears::to(socket.clone()), eyes: Eyes::shut(), ndi: None, pulse: Pulse::here() };
+    let engine = Engine {
+        link,
+        ears: Ears::to(socket.clone()),
+        eyes: Eyes::shut(),
+        ndi: None,
+        pulse: Pulse::here(([127, 0, 0, 1], 1).into()),
+    };
     let router = st_server::router("1", Identity::named("x"), engine, Router::new());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();

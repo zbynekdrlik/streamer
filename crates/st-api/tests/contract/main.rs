@@ -59,9 +59,17 @@ fn the_inputs_are_as_the_document_shows_them() {
     assert_eq!(serde_json::to_value(&inputs).unwrap(), nothing);
     let mut unknown = shown;
     let picture = unknown["picture"].as_object_mut().unwrap();
-    for known in
-        ["damaged", "lost", "latencyMs", "resendHoldMs", "asked", "askedSlices", "recovered", "tooLate"]
-    {
+    for known in [
+        "damaged",
+        "lost",
+        "latencyMs",
+        "quality",
+        "resendHoldMs",
+        "asked",
+        "askedSlices",
+        "recovered",
+        "tooLate",
+    ] {
         assert!(picture.remove(known).is_some(), "{known}");
     }
     let inputs: Inputs = serde_json::from_value(unknown.clone()).unwrap();
@@ -83,7 +91,7 @@ fn the_outputs_are_as_the_document_shows_them() {
     ] {
         assert!(unknown[of].as_object_mut().unwrap().remove(what).is_some(), "{what}");
     }
-    for whole in ["ndi", "dante"] {
+    for whole in ["encoding", "ndi", "dante"] {
         assert!(unknown.as_object_mut().unwrap().remove(whole).is_some(), "{whole}");
     }
     let outputs: Outputs = serde_json::from_value(unknown.clone()).unwrap();

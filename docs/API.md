@@ -62,6 +62,7 @@ The exact description is made from the code and served by streamer itself: a pag
     "from": "strih-snv", "way": "jpeg-xs", "signal": "ok",
     "received": 90000, "damaged": 0, "lost": 0,
     "shown": 90000, "repeated": 0, "dropped": 0, "offClock": 0, "latencyMs": 893,
+    "quality": { "bitsPerPixel": 8, "lowestInHour": 6 },
     "resendHoldMs": 800, "asked": 12, "askedSlices": 30, "recovered": 12, "tooLate": 0
   },
   "sound": { "signal": "ok", "delayMs": 147, "packets": 9000000, "lost": 0, "gaps": 0, "underruns": 0 }
@@ -70,6 +71,7 @@ The exact description is made from the code and served by streamer itself: a pag
 
 - **The numbers count since `sinceMs`** and only grow. With another `sinceMs` they began at 0 again: the part of streamer that makes the picture was started anew, which the `run_id` of `/api/status` does not say.
 - Of the pictures, `received` came and could be read, `damaged` of them with a part missing, `lost` never came or could not be read, `dropped` came too late or gave their place to another one. `repeated` are the places on the grid that had to show the last picture again, so they grow at once when nothing comes. There can also be `leftOut` (of the lost ones, those that the sender did not send), `surplus` (of the dropped ones, those for which there was no place) and `hasSignal` (whether the sender has a picture itself; without one it sends black).
+- `quality` is how well the picture comes, in bits a pixel, from 4 to 8, now and at its lowest in the last hour, as vswitcher says it of its cameras. The strih goes down as soon as a picture is lost or late, and up again by one after ten good seconds or more. It is missing while nothing comes.
 - **`lost` of the pictures stands still during an outage** and grows when the next picture comes. After more than ten seconds without one it has only those that the sender says it has sent; it may have been off. Whether anything comes now is said by `signal`.
 - Of the sound, `lost` are samples, 48,000 for a second. From the first sound on also all the time in which nothing comes, as it passes. `underruns` says how often it was not there when it had to be heard, or did not go on where it ended. After two seconds of that `signal` is `late`, also when none of it is lost.
 - What nobody knows is left out and never 0. While the part that makes the picture does not answer, the answer is 503 (`unavailable`).
@@ -82,7 +84,12 @@ The exact description is made from the code and served by streamer itself: a pag
 {
   "sinceMs": 1798560000000,
   "pictures": { "made": 107991, "late": 6, "leftOut": 9, "leftOutAtMs": 1798561200000, "takesMs": 21 },
-  "broadcast": { "width": 3840, "height": 2160, "bytes": 8694000000, "leftOut": 0 },
+  "seconds": [ { "longestMs": 21, "leftOut": 0, "kbit": 19004 }, { "longestMs": 48, "leftOut": 9, "kbit": 13310 } ],
+  "encoding": {
+    "picture": { "codec": "H.264 High", "by": "NVIDIA GeForce RTX 3050", "width": 3840, "height": 2160, "perSecond": 30, "kbit": 19000, "keyMs": 2000 },
+    "sound": { "codec": "AAC-LC", "kbit": 320, "hz": 48000, "channels": 2 }
+  },
+  "broadcast": { "width": 3840, "height": 2160, "bytes": 8694000000, "leftOut": 0, "outages": 1, "waitsMs": 33 },
   "recording": { "bytes": 4347000000, "freeBytes": 412000000000, "leftOut": 0 },
   "ndi": { "name": "STREAM-SNV (stream)", "signal": "ok", "receivers": 2 },
   "dante": { "channels": ["PGM L", "PGM R"], "signal": "ok", "isTaken": true, "silent": 0 }
@@ -92,7 +99,9 @@ The exact description is made from the code and served by streamer itself: a pag
 - The numbers count since `sinceMs`, like those of the strih.
 - Without the part that makes the picture the answer is 503 (`unavailable`), as for what comes.
 - `pictures` are made 30 times a second, also while nothing is broadcast. `late` of them were made after their time, because something had held up the computer; nobody sees that. `leftOut` had no time at all: there the last picture stayed, and `leftOutAtMs` is when the last of them was. `takesMs` is how long a picture takes until it is encoded, the mean of the last second. The next one comes after 33 ms. It is missing until the first one is encoded.
-- `broadcast.bytes` are those that restreamer has got, over all broadcasts. Two answers say how many bits a second go out. `leftOut` are the pictures for which the way to it was too slow. Those of a time without any connection are not among them: that is said by `broadcast` of the state.
+- `seconds` is the last minute second by second, the newest one at the end, and shorter right after the start: `longestMs` is how long the slowest picture took until it was encoded, `leftOut` the places without a picture, and `kbit` how much the pictures had, without the sound. Also while nothing is broadcast.
+- `encoding` is what the encoders are asked for, the same for the broadcast and the recording: at most `kbit` a second for the picture, of which a still one needs less, and a key picture at least every `keyMs`. `by` is the graphics card that does it. What comes of it is in `seconds`.
+- `broadcast.bytes` are those that restreamer has got, over all broadcasts. Two answers say how many bits a second go out. `leftOut` are the pictures for which the way to it was too slow. Those of a time without any connection are not among them: that is said by `broadcast` of the state. `outages` is how often the connection was lost while something was broadcast. `waitsMs` is how much waits to be sent; when it comes near 2000, the way is too slow, and pictures are left out next.
 - `recording.bytes` is the size of the file that is written now, and missing without one. `freeBytes` is what is free on its disk, with what has to stay free; how many hours of a recording that is, says `fitsHours` of the state. Both are looked at every two seconds. It is missing while the disk is away or the program that writes says nothing. `leftOut` are the pictures that are missing in the recordings, because the disk was too slow.
 - `ndi` is missing while the program that sends it says nothing. `signal` is `ok` or `lost`, and then `error` says why, in English.
 - `dante` is the sound of the program, sent back over Dante to the computer that mixes it, 0.15 s after a viewer's picture of the same moment goes out. It is missing where it is not sent. `signal` is `ok`, or `lost` while the Dante device does not run. `silent` are the samples, 48,000 for a second, that went out as silence because the sound was not there in time.
@@ -105,6 +114,7 @@ The exact description is made from the code and served by streamer itself: a pag
 {
   "processor": { "percent": 34, "celsius": 61 },
   "card": { "percent": 41, "celsius": 58 },
+  "memoryPercent": 36, "clockLocked": true,
   "programs": [
     { "id": "engine", "state": "runs", "sinceMs": 1798560000000, "restarts": 0 },
     { "id": "out", "state": "starts", "restarts": 0 },
@@ -115,6 +125,7 @@ The exact description is made from the code and served by streamer itself: a pag
 ```
 
 - `card` is the graphics card. What nobody knows is left out.
+- `memoryPercent` is how much of the memory is taken, by all programs together. `clockLocked` says whether the clock of the computer goes with the one that all of the rig go by, as dsync says it.
 - `programs`: `engine` makes the picture and the sound and sends the broadcast, `out` writes the recording, `ndi` sends the broadcast over NDI, `pages` draws PRE and POST, `view` makes the live picture for the page. One that `runs` does so since `sinceMs`, one that `starts` is not ready yet, and one that is `off` was stopped or is not installed. One that `fails` hung or ended by itself, and is started again; one that did so twice within a minute also while it runs in between, for a minute after the last time. `restarts` counts how often that was since somebody started it. The list is empty when systemd does not say how they run.
 
 ## The live picture

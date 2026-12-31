@@ -11,7 +11,7 @@ use wstack_view::rules::Why;
 #[test]
 fn a_refusal_says_what_to_do() {
     let of = |code| notice(Notice::Refused(&ErrorInfo { code, message: "in English".into() }));
-    assert_eq!(of(ErrorCode::TransitionActive), "Prelínačka ešte ide. Strih ju ukončí hneď.");
+    assert_eq!(of(ErrorCode::TransitionActive), "Fade ešte ide. Cut ho ukončí hneď.");
     assert_eq!(of(ErrorCode::InService), "Teraz sa vysiela, TEST sa nedá použiť.");
     assert_eq!(of(ErrorCode::PeopleOnly), "Táto stránka nesmie meniť program.");
     assert_eq!(

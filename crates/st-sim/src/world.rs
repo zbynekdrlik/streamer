@@ -138,9 +138,9 @@ impl World {
         news.extend(self.record(wanted, now.wall_ms).into_iter().flatten());
         let is_heard = std::mem::replace(&mut self.room.1, true);
         news.extend((!is_heard).then_some(News::Room(Some(self.room.0))));
-        let is_connected = self.broadcast.is_some_and(|air| air.is_connected);
+        let takes = self.broadcast.map(|air| air.is_connected);
         let file = self.recording.as_ref().and_then(|recording| recording.file.as_deref());
-        news.extend(self.departures.follow(now, is_connected, file).then_some(News::LeftOut));
+        news.extend(self.departures.follow(now, takes, file).then_some(News::LeftOut));
         news
     }
 

@@ -4,7 +4,7 @@ import { expect, test } from '../streamer.ts';
 
 /** Everything that is needed for a cut is on the screen, and nothing beside it. */
 async function fits(page: Page) {
-  for (const name of [/^Strih$/, /^Prelínačka/, /^PRE/, /^PRO/, /^POST/]) {
+  for (const name of [/^Cut$/, /^Fade/, /^PRE/, /^PRO/, /^POST/]) {
     const key = page.getByRole('button', { name });
     await expect(key).toBeInViewport({ ratio: 1 });
     // The bar with the pages lies over the end of the screen on a phone.
@@ -79,12 +79,13 @@ test(`what came of a press lies over no key${size ? ` at ${size.width}x${size.he
   if (size) await page.setViewportSize(size);
   await streamer.signal('post', 'lost');
   await expect(page.getByRole('alert').first()).toHaveText('POST nemá obraz (je v náhľade)');
-  await press(page.getByRole('button', { name: /^Strih$/ }));
+  await press(page.getByRole('button', { name: /^POST/ }));
+  await press(page.getByRole('button', { name: /^Cut$/ }));
   const message = page.locator('.ws-message.ws-seen');
   await expect(message).toHaveText('Do programu išlo niečo bez obrazu');
   await page.waitForTimeout(300);
   const over = (await message.boundingBox())!;
-  const keys = [page.getByRole('navigation'), ...[/^Strih$/, /^Prelínačka/, /^POST/, /^Začať/].map((name) => page.getByRole('button', { name }).first())];
+  const keys = [page.getByRole('navigation'), ...[/^Cut$/, /^Fade/, /^POST/, /^Začať/].map((name) => page.getByRole('button', { name }).first())];
   for (const key of keys) {
     const { x, y, width, height } = (await key.boundingBox())!;
     const isApart = x >= over.x + over.width || over.x >= x + width || y >= over.y + over.height || over.y >= y + height;
@@ -110,10 +111,18 @@ test('the longest notice hides nothing of Stav', async ({ page, streamer }) => {
   await expect(page.getByRole('navigation')).toBeInViewport({ ratio: 1 });
 });
 
+test('the figures are on the same screen as the keys', async ({ page }) => {
+  for (const size of [{ width: 1920, height: 1080 }, { width: 1920, height: 940 }, { width: 1600, height: 900 }]) {
+    await page.setViewportSize(size);
+    await fits(page);
+    await expect(page.getByRole('region', { name: 'Štatistiky' }), JSON.stringify(size)).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test('a long notice does not move the keys of a tablet', async ({ page, streamer }) => {
   await page.setViewportSize({ width: 1024, height: 698 });
   await fits(page);
-  const cut = page.getByRole('button', { name: /^Strih$/ });
+  const cut = page.getByRole('button', { name: /^Cut$/ });
   const before = await cut.boundingBox();
   await streamer.signal('post', 'lost');
   await page.getByRole('alert').first().locator('span').first().evaluate((it, words) => (it.textContent = words), LONGEST);

@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use grid_source::{Slot, Tick};
 use st_api::{
-    BroadcastSent, DanteOutput, Inputs, Outputs, PicturesMade, RecordingWritten, Settings, Signal, SourceId,
-    StreamerApi,
+    BroadcastSent, DanteOutput, Encoding, Inputs, Outputs, PicturesMade, RecordingWritten, Second, Settings,
+    Signal, SourceId, StreamerApi,
 };
 use st_beside::pages::Wants;
 use st_beside::reel::Room;
@@ -21,6 +21,7 @@ use crate::shown::{Shown, Watcher};
 
 /// A key picture comes at least every two seconds.
 const KEY: u64 = 60;
+pub const KEY_MS: u32 = 2000;
 
 /// So many slots that were missed get their picture afterwards, 0.2 s. Another program that opens the card can hold up
 /// everybody for half of that. Whoever keeps pictures until their turn has to have room for so many more.
@@ -120,6 +121,8 @@ pub struct Out {
     pub size: (u32, u32),
     /// How many bits a second the picture and the sound together have.
     pub bits: u32,
+    /// What whoever asks for it is told of how all of it is encoded.
+    pub encoding: Encoding,
 }
 
 impl Out {
@@ -172,6 +175,9 @@ pub trait Maker<P> {
 
     /// How long it takes now until a picture is drawn and encoded. None while nobody knows it.
     fn takes(&self) -> Option<Duration>;
+
+    /// The last minute of what it made.
+    fn seconds(&self) -> Vec<Second>;
 }
 
 /// What is counted, for whoever asks for it.
@@ -181,6 +187,7 @@ struct Counted<'a, S, M> {
     out: &'a Out,
     since_ms: u64,
     pictures: PicturesMade,
+    outages: u32,
 }
 
 impl<S: Sources, M: Maker<S::Picture>> Counts for Counted<'_, S, M> {
@@ -189,17 +196,21 @@ impl<S: Sources, M: Maker<S::Picture>> Counts for Counted<'_, S, M> {
     }
 
     fn outputs(&self) -> Outputs {
-        let Out { air, reel, room, size: (width, height), .. } = self.out;
+        let Out { air, reel, room, size: (width, height), encoding, .. } = self.out;
         let (width, height, room) = (*width, *height, *room.borrow());
         let takes_ms = self.maker.takes().map(|takes| (takes.as_secs_f64() * 1000.0).round() as u32);
         Outputs {
             since_ms: self.since_ms,
             pictures: PicturesMade { takes_ms, ..self.pictures },
+            seconds: self.maker.seconds(),
+            encoding: Some(encoding.clone()),
             broadcast: BroadcastSent {
                 width,
                 height,
                 bytes: air.queue.taken(),
                 left_out: air.queue.left_out(),
+                outages: self.outages,
+                waits_ms: (air.queue.waiting() * 100 / 3) as u32,
             },
             recording: RecordingWritten {
                 bytes: room.and_then(|room| room.file),
@@ -230,6 +241,9 @@ pub struct Engine<S, M> {
     /// So many slots were missed before the last one.
     missed: u64,
     pictures: PicturesMade,
+    /// The broadcast that goes out now, and how often one went out no more.
+    goes_out: Option<u64>,
+    outages: u32,
     /// The settings that everybody was told, and how many times both pages were to be loaded anew.
     settled: Option<(Settings, [u32; 2])>,
 }
@@ -261,6 +275,8 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
             since_key: KEY,
             missed: 0,
             pictures: PicturesMade::default(),
+            goes_out: None,
+            outages: 0,
             settled: None,
         })
     }
@@ -299,7 +315,8 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         // that it missed, because only the next tick tells of them.
         let now = Now { run_ms: began.run_ms + self.passed * 100 / 3, ..now };
         let (sources, maker, out, pictures) = (&self.sources, &self.maker, &self.out, self.pictures);
-        let counted = Counted { sources, maker, out, since_ms: began.wall_ms, pictures };
+        let counted =
+            Counted { sources, maker, out, since_ms: began.wall_ms, pictures, outages: self.outages };
         for _ in 0..REQUESTS {
             let Ok(request) = self.requests.try_recv() else { break };
             self.desk.serve(request, now, &counted);
@@ -308,6 +325,8 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
             self.desk.hear(News::LeftOut, now);
         }
         if let Some((run, is_connected)) = self.out.air.news() {
+            let before = std::mem::replace(&mut self.goes_out, is_connected.then_some(run));
+            self.outages += u32::from(before == Some(run) && !is_connected);
             self.desk.hear(News::Connected { run, is_connected }, now);
         }
         if let Some((run, file)) = self.out.reel.news() {

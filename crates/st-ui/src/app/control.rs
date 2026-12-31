@@ -6,6 +6,7 @@ use st_api::{Command, OnArgs, SourceId, Switch, TransitionKind};
 use wstack_look::page::Dialog;
 
 use super::film::{Films, Live, Small};
+use super::panel::Panel;
 use super::{Clock, Streamer, now_ms, steady_ms};
 use crate::control::{self as rules, Hand, Mood, Row, Shown, Side};
 use crate::words;
@@ -13,6 +14,7 @@ use crate::words;
 #[component]
 pub fn Control() -> impl IntoView {
     provide_context(StoredValue::new(Hand::default()));
+    provide_context(Ready(RwSignal::new(false)));
     view! {
         <Films>
             <Sources/>
@@ -20,19 +22,26 @@ pub fn Control() -> impl IntoView {
                 <Takes/>
                 <Lines/>
             </div>
+            <Panel/>
         </Films>
     }
 }
+
+/// Whether Fade and Cut do anything now, as [`Hand::is_ready`] says.
+#[derive(Clone, Copy)]
+struct Ready(RwSignal<bool>);
 
 /// What can be put into the preview.
 #[component]
 fn Sources() -> impl IntoView {
     let remote = expect_context::<Streamer>();
     let hand = expect_context::<StoredValue<Hand>>();
+    let Ready(is_ready) = expect_context();
     let live = expect_context::<Live>();
     let keys = remote.show(rules::keys);
     let choose = move |source| {
         let Some((command, turn)) = hand.try_update_value(|hand| hand.choose(source)) else { return };
+        is_ready.set(true);
         let answer = remote.ask(command);
         spawn_local(async move {
             answer.await;
@@ -66,20 +75,23 @@ fn Sources() -> impl IntoView {
     }
 }
 
-/// The two keys that change what goes out.
+/// The two keys that change what goes out, and what they would do.
 #[component]
 fn Takes() -> impl IntoView {
     let remote = expect_context::<Streamer>();
     let hand = expect_context::<StoredValue<Hand>>();
+    let Ready(is_ready) = expect_context();
     let fade = remote.show(rules::fade);
     let fade = Memo::new(move |_| fade.get().flatten());
     let lasts = remote.show(|state| words::seconds(state.fade_ms));
     let take = move |kind| {
         move |_| {
             let shown = remote.state.with_untracked(|state| state.as_deref().map(Shown::of));
-            let change = |hand: &mut Hand| hand.change(shown?, kind, steady_ms());
-            if let Some(command) = hand.try_update_value(change).flatten() {
-                remote.send(command);
+            let press = |hand: &mut Hand| shown.map(|shown| hand.press(shown, kind, steady_ms()));
+            match hand.try_update_value(press).flatten() {
+                Some(Ok(Some(command))) => remote.send(command),
+                Some(Err(why)) => remote.tell(why),
+                Some(Ok(None)) | None => {}
             }
         }
     };
@@ -87,6 +99,7 @@ fn Takes() -> impl IntoView {
     Effect::new(move |_| {
         if let Some(shown) = shown.get() {
             hand.update_value(|hand| hand.sees(shown, steady_ms()));
+            is_ready.set(hand.with_value(Hand::is_ready));
         }
     });
     let runs = move || {
@@ -95,18 +108,24 @@ fn Takes() -> impl IntoView {
         let time = format!("animation-duration: {}ms; animation-delay: -{gone}ms", fade.duration_ms);
         Some(view! { <i class="runs" style=time></i> })
     };
+    // They can be pressed all the same, and then they say why they do nothing.
+    let is_locked = move || !is_ready.get() && fade.get().is_none();
+    let locked = move || is_locked().then_some("true");
+    let next = move || remote.state.with(|state| Some(rules::next(state.as_deref()?, is_ready.get())));
     view! {
-        <div class="takes">
+        <div class="takes" class:locked=is_locked>
             <button
                 class="take main"
                 disabled=move || fade.get().is_some()
+                aria-disabled=locked
                 on:click=take(TransitionKind::Fade)
             >
                 {runs}
-                <span>"Prelínačka"</span>
+                <span>"Fade"</span>
                 <small>{lasts}</small>
             </button>
-            <button class="take" on:click=take(TransitionKind::Cut)>"Strih"</button>
+            <button class="take" aria-disabled=locked on:click=take(TransitionKind::Cut)>"Cut"</button>
+            <p class="next">{next}</p>
         </div>
     }
 }

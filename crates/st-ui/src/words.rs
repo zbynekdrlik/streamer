@@ -11,7 +11,7 @@ pub fn notice(notice: Notice<'_, StreamerApi>) -> String {
         Notice::Warned(Warning::NoSignal) => "Do programu išlo niečo bez obrazu",
         Notice::Warned(Warning::Unknown) => "streamer na niečo upozorňuje, ale táto stránka to nepozná",
         Notice::Refused(error) => match error.code {
-            ErrorCode::TransitionActive => "Prelínačka ešte ide. Strih ju ukončí hneď.",
+            ErrorCode::TransitionActive => "Fade ešte ide. Cut ho ukončí hneď.",
             ErrorCode::InService => "Teraz sa vysiela, TEST sa nedá použiť.",
             ErrorCode::PeopleOnly => "Táto stránka nesmie meniť program.",
             // It may have been done all the same.
@@ -23,6 +23,9 @@ pub fn notice(notice: Notice<'_, StreamerApi>) -> String {
     };
     words.into()
 }
+
+/// Somebody pressed Fade or Cut, and nobody has chosen anything for it.
+pub const CHOOSE_FIRST: &str = "Najprv vyber, čo má ísť do programu";
 
 /// While nothing came yet.
 pub fn waiting(is_off: bool) -> &'static str {
@@ -116,6 +119,11 @@ pub fn rate(kbit: u64) -> String {
     format!("{} Mbit/s", tenths((kbit + 50) / 100))
 }
 
+/// Parts of pictures that were asked for again.
+pub fn parts(count: u64) -> String {
+    format!("{count} {}", plural(count, ["časť", "časti", "častí"]))
+}
+
 /// So many bytes, such as `8,3 GB`.
 pub fn size(bytes: u64) -> String {
     match bytes {
@@ -123,6 +131,12 @@ pub fn size(bytes: u64) -> String {
         1_000_000_000..100_000_000_000 => format!("{} GB", tenths(bytes / 100_000_000)),
         _ => format!("{} GB", bytes / 1_000_000_000),
     }
+}
+
+/// With its first letter large, to stand at the beginning.
+pub fn upper(words: &str) -> String {
+    let mut letters = words.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
 fn tenths(tenths: u64) -> String {

@@ -2,6 +2,7 @@
 
 mod control;
 mod film;
+mod panel;
 mod settings;
 mod sound;
 mod state;
@@ -20,7 +21,7 @@ use crate::state::{Health, Outage};
 use crate::{control as rules, words};
 use control::Control;
 use settings::{Settings, leave};
-use sound::Hearing;
+use sound::{Heard, Hearing};
 use state::{Facts, State};
 
 type Streamer = Remote<StreamerApi>;
@@ -124,6 +125,9 @@ pub fn App() -> impl IntoView {
             <header class="bar">
                 <Screens open/>
                 <News/>
+                <Show when=move || open.get() != Screen::Control>
+                    <Heard/>
+                </Show>
                 {move || on_air().map(|(words, mood)| view! {
                     <span class="on-air" data-mood=format!("{mood:?}")>{words}</span>
                 })}

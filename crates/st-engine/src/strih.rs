@@ -1,13 +1,14 @@
 //! The program of the strih over JPEG XS.
 
+use std::collections::VecDeque;
 use std::fmt::Display;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::ensure;
-use grid_source::{Arrived, Counts, Ending, Grid, JpegXs, ReceiverConfig, Slot, Source, Traffic};
-use st_api::{PictureInput, Resends, Signal, Way};
+use grid_source::{Arrived, Counts, Ending, Grid, JpegXs, ReceiverConfig, Slot, Source, Traffic, Volume};
+use st_api::{PictureInput, Quality, Resends, Signal, Way};
 
 /// JPEG XS ends within 100 ms.
 const PATIENCE: Duration = Duration::from_millis(1500);
@@ -31,6 +32,7 @@ pub struct Line {
 pub struct Strih<P> {
     line: Line,
     source: Source<P>,
+    grade: Grade,
 }
 
 impl<P: Clone + Send + 'static> Strih<P> {
@@ -43,11 +45,12 @@ impl<P: Clone + Send + 'static> Strih<P> {
         check(&line)?;
         let ending = Arc::new(Ending::new(PATIENCE));
         let source = Source::start(&line.from, JpegXs::new(config(&line)), grid, keep, ending)?;
-        Ok(Self { line, source })
+        Ok(Self { line, source, grade: Grade::default() })
     }
 
-    /// The picture for a slot, or the last one again.
-    pub fn picture(&self, slot: Slot) -> Option<P> {
+    /// The picture for a slot, or the last one again. To be asked once for each slot.
+    pub fn picture(&mut self, slot: Slot) -> Option<P> {
+        self.grade.slot(|| self.source.traffic().volume);
         self.source.take(slot)
     }
 
@@ -62,7 +65,73 @@ impl<P: Clone + Send + 'static> Strih<P> {
 
     /// What has come until now.
     pub fn input(&self) -> PictureInput {
-        counted(&self.line, self.signal(), self.source.counts(), self.source.traffic())
+        let quality = self.grade.told();
+        PictureInput {
+            quality,
+            ..counted(&self.line, self.signal(), self.source.counts(), self.source.traffic())
+        }
+    }
+}
+
+/// So many slots are a second.
+const SECOND: u32 = 30;
+/// So many pictures in a second say how large each of them was. One that is only half there makes it wrong by its part.
+const ENOUGH: u64 = 20;
+/// Pictures are counted when they are read, and their bytes when they come, so a busy second has too few pictures and
+/// the next one too many. The middle one of so many seconds is right.
+const MIDDLE_OF: usize = 5;
+/// So many seconds a sender may need from the lowest quality to the highest.
+const WAY_UP: usize = 60;
+const HOUR: usize = 3600;
+
+/// How well the pictures are, second by second. The names and the numbers are those of vswitcher.
+#[derive(Debug, Default)]
+struct Grade {
+    slots: u32,
+    before: Volume,
+    lately: VecDeque<Option<u32>>,
+    /// So many seconds something has come, without a longer pause.
+    comes: usize,
+    /// The seconds of the last hour, but for those on the way up.
+    hour: VecDeque<Option<u32>>,
+}
+
+impl Grade {
+    /// Looks once a second.
+    fn slot(&mut self, volume: impl FnOnce() -> Option<Volume>) {
+        self.slots += 1;
+        if self.slots == SECOND {
+            self.slots = 0;
+            self.second(volume().unwrap_or_default());
+        }
+    }
+
+    /// So much had come at the end of this second.
+    fn second(&mut self, now: Volume) {
+        let before = std::mem::replace(&mut self.before, now);
+        let bytes = now.bytes.saturating_sub(before.bytes);
+        let pictures = now.pictures.saturating_sub(before.pictures);
+        let is_known = pictures >= ENOUGH && now.pixels > 0;
+        let bits = is_known.then(|| (bytes as f64 * 8.0 / (pictures * now.pixels) as f64).round() as u32);
+        self.lately.push_back(bits);
+        self.lately.retain_back(MIDDLE_OF);
+        let is_silent = self.lately.iter().all(Option::is_none);
+        self.comes = if is_silent { 0 } else { self.comes + 1 };
+        let bits = self.now().filter(|_| self.comes > WAY_UP);
+        self.hour.push_back(bits);
+        self.hour.retain_back(HOUR);
+    }
+
+    fn now(&self) -> Option<u32> {
+        let mut known: Vec<_> = self.lately.iter().flatten().copied().collect();
+        known.sort_unstable();
+        (known.len() > MIDDLE_OF / 2).then(|| known[known.len() / 2])
+    }
+
+    fn told(&self) -> Option<Quality> {
+        let bits_per_pixel = self.now()?;
+        let lowest_in_hour = self.hour.iter().flatten().copied().fold(bits_per_pixel, u32::min);
+        Some(Quality { bits_per_pixel, lowest_in_hour })
     }
 }
 
@@ -113,6 +182,7 @@ fn counted(line: &Line, signal: Signal, counts: Counts, traffic: Traffic) -> Pic
         surplus: Some(counts.surplus),
         off_clock: counts.off_clock,
         latency_ms: Some(line.latency_ms),
+        quality: None,
         resends: traffic.resends.map(resends),
     }
 }
@@ -144,6 +214,49 @@ mod tests {
         assert_eq!([833, 834].map(|latency| is_right(800, latency)), [false, true]);
         assert_eq!([1000, 1001].map(|latency| is_right(800, latency)), [true, false]);
         assert_eq!([0, 1].map(|latency| is_right(0, latency)), [false, true]);
+    }
+
+    const PIXELS: u64 = 1920 * 1080;
+
+    /// What is told after each of these seconds: so many pictures came in it, and in so many bits a pixel.
+    fn told(seconds: impl IntoIterator<Item = (u64, u64)>) -> Vec<Option<(u32, u32)>> {
+        let (mut grade, mut all) = (Grade::default(), Volume { pixels: PIXELS, ..Volume::default() });
+        let second = |(pictures, bits): (u64, u64)| {
+            all.pictures += pictures;
+            all.bytes += pictures * bits * PIXELS / 8;
+            for _ in 0..30 {
+                grade.slot(|| Some(all));
+            }
+            grade.told().map(|it| (it.bits_per_pixel, it.lowest_in_hour))
+        };
+        seconds.into_iter().map(second).collect()
+    }
+
+    #[test]
+    fn the_quality_is_the_size_of_the_pictures() {
+        assert_eq!(told([(30, 6); 4]), [None, None, Some((6, 6)), Some((6, 6))]);
+        assert_eq!(told([(19, 6); 4]), [None; 4], "too few say nothing");
+        assert_eq!(told([(20, 6); 3])[2], Some((6, 6)));
+        // One busy second makes it no other one.
+        assert_eq!(told([(30, 8), (30, 8), (30, 8), (30, 4), (30, 8)])[4], Some((8, 8)));
+    }
+
+    #[test]
+    fn the_quality_ends_with_the_pictures() {
+        let gone = told([(30, 8); 5].into_iter().chain([(0, 0); 3]));
+        assert_eq!(gone[5..], [Some((8, 8)), Some((8, 8)), None]);
+    }
+
+    #[test]
+    fn the_lowest_quality_of_an_hour_is_known() {
+        use std::iter::repeat_n;
+        // A sender begins at the lowest one, and that is no fall.
+        let begins = || repeat_n((30, 4), 50).chain(repeat_n((30, 8), 50));
+        assert_eq!(told(begins()).last(), Some(&Some((8, 8))));
+        let falls = || begins().chain(repeat_n((30, 5), 5));
+        assert_eq!(told(falls()).last(), Some(&Some((5, 5))));
+        let after = |seconds| told(falls().chain(repeat_n((30, 8), seconds))).last().copied().flatten();
+        assert_eq!([after(10), after(3600), after(3603)], [Some((8, 5)), Some((8, 5)), Some((8, 8))]);
     }
 
     #[test]

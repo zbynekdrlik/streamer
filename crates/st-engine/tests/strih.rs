@@ -66,7 +66,7 @@ fn the_picture_of_a_slot_is_the_one_that_the_strih_sent_for_it() {
         Decoded::Whole(picture) => Ok::<_, Infallible>((arrived.size, picture.y[0], picture.u.len())),
         Decoded::Half(_) => unreachable!("nobody asked for half of it"),
     };
-    let strih = Strih::start(line.clone(), grid(), keep).unwrap();
+    let mut strih = Strih::start(line.clone(), grid(), keep).unwrap();
     assert_eq!((strih.signal(), strih.picture(Slot(1))), (Signal::Off, None));
     assert!(Strih::start(line.clone(), grid(), keep).is_err(), "somebody else listens there");
 

@@ -2,7 +2,7 @@
 
 use std::mem::take;
 
-use st_api::{Inputs, PictureInput, Resends, Signal, SoundInput, Way};
+use st_api::{Inputs, PictureInput, Quality, Resends, Signal, SoundInput, Way};
 use st_core::Now;
 
 /// Places on the grid in a second.
@@ -127,6 +127,7 @@ impl Arrivals {
             surplus: None,
             off_clock: 0,
             latency_ms: Some(893),
+            quality: (self.picture == Signal::Ok).then_some(Quality { bits_per_pixel: 8, lowest_in_hour: 8 }),
             resends: Some(Resends { resend_hold_ms: 800, ..Resends::default() }),
         };
         let sound = SoundInput {

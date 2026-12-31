@@ -181,7 +181,8 @@ test('a picture made small at once leaves no whole screen behind', async ({ page
     const ask = Element.prototype.requestFullscreen;
     Element.prototype.requestFullscreen = async function () {
       await new Promise((goes) => setTimeout(goes, 500));
-      await ask.call(this);
+      // An iPhone has none.
+      await ask?.call(this);
       document.body.dataset.came = 'yes';
     };
   });

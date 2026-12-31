@@ -121,10 +121,13 @@ struct Large(RwSignal<Option<Side>>);
 impl Large {
     fn new() -> Self {
         let this = Self(RwSignal::new(None));
-        // The browser has a way out of its own, mostly the same key.
-        let ends = window_event_listener_untyped("fullscreenchange", move |_| {
+        // The browser has a way out of its own, mostly the same key. And it takes its time for the way in: the picture
+        // may be small again by then.
+        let changes = window_event_listener_untyped("fullscreenchange", move |_| {
             if document().fullscreen_element().is_none() {
                 this.0.set(None);
+            } else if this.0.get_untracked().is_none() {
+                whole_screen(false);
             }
         });
         let key = window_event_listener(leptos::ev::keydown, move |event| {
@@ -133,7 +136,7 @@ impl Large {
             }
         });
         on_cleanup(move || {
-            ends.remove();
+            changes.remove();
             key.remove();
             whole_screen(false);
         });

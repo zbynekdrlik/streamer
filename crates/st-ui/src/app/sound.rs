@@ -121,6 +121,16 @@ impl Hearing {
         hearing
     }
 
+    /// Which of the two sounds.
+    pub fn heard(self) -> Option<Side> {
+        self.rules.with(Listen::is_on).then(|| self.side.get())
+    }
+
+    /// Nothing is in the way, as far as it is known.
+    fn is_well(self) -> bool {
+        self.rules.with(|rules| words::unheard(rules.phase()).is_none())
+    }
+
     /// The key of the one that sounds ends it, and the other key changes to the other one.
     fn press(self, side: Side) {
         let is_other = self.side.get_untracked() != side;
@@ -197,19 +207,62 @@ impl Hearing {
 #[component]
 pub fn ListenKey(side: Side) -> impl IntoView {
     let hearing = expect_context::<Hearing>();
-    let is_on = Memo::new(move |_| hearing.side.get() == side && hearing.rules.with(Listen::is_on));
+    let is_on = Memo::new(move |_| hearing.heard() == Some(side));
+    let says = move || match is_on.get() {
+        true => view! { <Says side/> }.into_any(),
+        false => view! { <b>"Počúvať"</b> }.into_any(),
+    };
     view! {
         <button
             class="listen"
+            class:silent=move || is_on.get() && !hearing.is_well()
             aria-pressed=move || is_on.get().to_string()
             aria-label=format!("Počúvať: {}", side.name())
-            title="Počúvať v tomto prehliadači"
+            title="Počúvať v tomto prehliadači, vždy len jedno z dvoch"
             on:click=move |_| hearing.press(side)
         >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/>
-                <path class="waves" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/>
-            </svg>
+            <Headphones/>
+            {says}
         </button>
     }
+}
+
+/// What is heard, or that it is not.
+#[component]
+fn Says(side: Side) -> impl IntoView {
+    let hearing = expect_context::<Hearing>();
+    let does = move || if hearing.is_well() { "Počúvaš " } else { "Nepočuť " };
+    view! { <b><span>{does}</span>{side.within()}</b> }
+}
+
+#[component]
+fn Headphones() -> impl IntoView {
+    view! {
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 15v-2.5a8 8 0 0 1 16 0V15"/>
+            <path class="shells" d="M4 14h3.5v6H6a2 2 0 0 1-2-2zM20 14h-3.5v6H18a2 2 0 0 0 2-2z"/>
+        </svg>
+    }
+}
+
+/// What sounds, on the pages without the two pictures. A press ends it.
+#[component]
+pub fn Heard() -> impl IntoView {
+    let hearing = expect_context::<Hearing>();
+    let heard = Memo::new(move |_| hearing.heard());
+    let key = move |side: Side| {
+        view! {
+            <button
+                class="heard"
+                class:silent=move || !hearing.is_well()
+                aria-label=format!("Prestať počúvať: {}", side.name())
+                title="Prestať počúvať"
+                on:click=move |_| hearing.press(side)
+            >
+                <Headphones/>
+                <Says side/>
+            </button>
+        }
+    };
+    move || heard.get().map(key)
 }

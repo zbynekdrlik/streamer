@@ -2663,7 +2663,7 @@ dependencies = [
 
 [[package]]
 name = "st-send"
-version = "0.15.2"
+version = "1.0.0"
 dependencies = [
  "rml_rtmp",
  "tokio",
@@ -2672,7 +2672,7 @@ dependencies = [
 
 [[package]]
 name = "st-sound"
-version = "0.15.2"
+version = "1.0.0"
 dependencies = [
  "oxideav-aac",
  "thiserror 2.0.18",

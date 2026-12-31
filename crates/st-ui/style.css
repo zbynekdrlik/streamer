@@ -8,6 +8,10 @@
   /* Both pictures and what is under them fit into the window. */
   --wide: max(760px, calc((100dvh - 290px) / 9 * 32));
 }
+/* With the figures too, where there is room for them. */
+@media (min-height: 800px) and (min-width: 1180px) {
+  :root { --wide: max(760px, calc((100dvh - 480px) / 9 * 32)); }
+}
 html, body { height: 100%; }
 body { font-size: 14px; line-height: 1.4; -webkit-font-smoothing: antialiased; }
 button { border: 0; margin: 0; padding: 0; background: none; text-align: inherit; touch-action: manipulation; }
@@ -58,7 +62,7 @@ h2, p { margin: 0; }
 .live .stands-for { display: none; }
 .gone { position: absolute; z-index: 4; left: 50%; bottom: 6%; transform: translateX(-50%); width: max-content; max-width: 70%; padding: 5px 12px; border-radius: 6px; background: rgba(0, 0, 0, .78); color: var(--warn); font-weight: 600; text-align: center; }
 /* It was so when the connection was lost. */
-.away :is(.film, .sources, .takes, .lines, .set), .fact.old { opacity: .45; }
+.away :is(.film, .sources, .takes, .lines, .set), .fact.old, .tile.old, .tile li.old { opacity: .45; }
 
 /* How loud it is, in the picture as in vswitcher. */
 .meter { position: absolute; z-index: 4; right: 3px; bottom: 3px; top: 3px; width: 62px; padding: 12px 8px 8px; display: grid; grid-template: minmax(0, 1fr) auto / 1fr 9px 9px; gap: 6px 3px; background: rgba(7, 7, 12, .72); }
@@ -69,11 +73,21 @@ h2, p { margin: 0; }
 .lufs { grid-column: 1 / -1; text-align: center; font-size: 15px; font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .lufs span { display: block; }
 .lufs small { display: block; margin-top: 2px; font-size: 9.5px; font-weight: 500; color: #b9b9cb; letter-spacing: .04em; }
-.listen { position: absolute; z-index: 6; left: 10px; bottom: 10px; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 9px; background: rgba(7, 7, 12, .72); color: #d5d5e2; }
-.listen svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.listen .waves { opacity: .35; }
-.listen[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
-.listen[aria-pressed="true"] .waves { opacity: 1; }
+/* Which of the two is heard is said in words. */
+.listen, .heard { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 13px 0 10px; border-radius: 9px; font-size: 13.5px; white-space: nowrap; }
+.listen { position: absolute; z-index: 6; left: 10px; bottom: 10px; background: rgba(7, 7, 12, .72); color: #d5d5e2; }
+:is(.listen, .heard) svg { flex: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+:is(.listen, .heard) b { font-weight: 600; }
+.listen[aria-pressed="true"], .heard { background: var(--accent); color: var(--on-accent); }
+:is(.listen[aria-pressed="true"], .heard) .shells { fill: currentColor; }
+:is(.listen, .heard).silent { background: var(--warn); color: #1f1602; }
+.heard { flex: none; height: 34px; }
+/* In the corner, beside the meter. */
+.grow { position: absolute; z-index: 6; right: 73px; top: 10px; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 9px; background: rgba(7, 7, 12, .72); color: #d5d5e2; }
+.grow svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+/* What a picture says about itself stands over the key, and in a very small one there is no room for the words. */
+@container (max-width: 620px) { .gone { bottom: 54px; } }
+@container (max-width: 330px) { .listen b { display: none; } .listen { padding: 0 9px; } }
 
 /* What can be put into the preview. */
 .sources { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; align-content: start; }
@@ -89,10 +103,18 @@ h2, p { margin: 0; }
 .source.in-preview .foot, .source.in-program .foot { background: var(--mark); color: var(--on-mark); }
 .source.in-preview em, .source.in-program em { color: inherit; }
 
-/* The cut, and under it what runs. */
-.takes { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 8px; }
-.take { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: 10px; height: 64px; border-radius: 9px; background: var(--hi); font-size: 18px; font-weight: 650; }
-.take small { font-size: 13.5px; font-weight: 500; }
+/* The cut, and under it what runs. The keys are no larger than others and apart from them, so that nobody hits them by
+   mistake. */
+.takes { display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 0 4px; }
+.take { position: relative; overflow: hidden; flex: none; display: flex; align-items: center; justify-content: center; gap: 8px; width: 104px; height: 40px; border-radius: 9px; background: var(--hi); font-size: 15.5px; font-weight: 650; }
+.take small { font-size: 12.5px; font-weight: 500; }
+.next { min-width: 0; color: var(--soft); font-weight: 500; line-height: 1.25; }
+/* Nothing is chosen. */
+.locked .take, .locked .take.main { background: none; box-shadow: inset 0 0 0 1.5px var(--line); color: var(--faint); cursor: default; }
+.locked .next { color: var(--muted); }
+@media (max-height: 420px) { .next { font-size: 12.5px; } }
+/* There is no room for it, and a press in vain says it too. */
+@media (max-width: 700px) and (max-height: 420px) { .next { display: none; } }
 .take span, .take small { position: relative; }
 .take.main { background: var(--accent); color: var(--on-accent); }
 .take.main:disabled { opacity: 1; }
@@ -108,7 +130,35 @@ h2, p { margin: 0; }
 .key.main { background: var(--accent); color: var(--on-accent); }
 .key.end { background: var(--live); color: #fff; }
 
+/* The figures under the keys, as in vswitcher. */
+.panel { grid-column: 1 / -1; display: grid; grid-template-columns: 1.3fr 1.3fr 1fr 1fr 1fr; gap: 8px; }
+.tile { display: flex; flex-direction: column; min-width: 0; min-height: 176px; padding: 10px 14px; border-radius: 9px; background: var(--panel); }
+.tile h2 { display: flex; align-items: baseline; gap: 8px; color: var(--muted); font-size: 13.5px; font-weight: 550; white-space: nowrap; }
+.tile h2 small { margin-left: auto; color: var(--faint); font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.figure { display: flex; align-items: baseline; gap: 6px; font-weight: 550; line-height: 1.3; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.figure b { color: var(--text); font-size: 27px; font-weight: 680; }
+.figure small { color: var(--muted); font-size: 12.5px; }
+.figure b.near { color: var(--warn); }
+.figure b.bad { color: var(--red); }
+.tile svg { flex: 1 1 0; width: 100%; height: 0; min-height: 56px; margin: 4px 0 6px; }
+.tile path.calm { fill: #2c8f58; }
+.tile path.near { fill: var(--warn); }
+.tile path.bad { fill: var(--red); }
+.tile path.limit { fill: none; stroke: var(--muted); stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.foot-note { color: var(--soft); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.foot-note.bad { color: var(--red); }
+.tile ul { flex: 1; display: grid; margin: 4px 0 0; padding: 0; list-style: none; }
+.tile li { display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 28px; font-weight: 500; white-space: nowrap; }
+.tile li b { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tile .bad + b, .tile li:has(.dot.bad) b { color: var(--warn); }
+@media (max-width: 1180px) {
+  .panel { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .tile:nth-child(-n + 2) { grid-column: span 3; }
+  .tile:nth-child(n + 3) { grid-column: span 2; }
+}
+
 /* What comes and goes out, and how the computer is. */
+@media (min-width: 761px) { .plain > .group[aria-label="Počítač"] { grid-row: span 2; } }
 /* Longer than a window, so the bar stays, and it has room for a whole notice. */
 .app:has(.plain) { grid-template-rows: auto; }
 .app:has(.plain) .bar { position: sticky; top: 0; z-index: 15; height: auto; min-height: 52px; }
@@ -152,11 +202,12 @@ html:has(.plain) { scroll-padding: 64px 0; }
   .pages a:hover, .all-well:hover { color: var(--text); }
   .all-well:hover { background: var(--line); }
   .key:not(.main, .end, :disabled):hover { background: var(--line); color: var(--text); }
-  .take:not(:disabled):hover, .key.main:hover, .key.end:hover, .listen:hover { filter: brightness(1.1); }
+  :not(.locked) > .take:not(:disabled):hover, .key.main:hover, .key.end:hover, .listen:hover, .grow:hover, .heard:hover { filter: brightness(1.1); }
   .source:not(.in-program):not(.in-preview):hover { --mark: var(--muted); }
 }
 @media (min-width: 1700px) {
-  .take { height: 76px; font-size: 21px; }
+  .take { width: 116px; height: 44px; font-size: 16.5px; }
+  .next { font-size: 15px; }
   .line { min-height: 54px; font-size: 16px; }
   .line b { width: 100px; }
 }
@@ -190,6 +241,9 @@ html:has(.plain) { scroll-padding: 64px 0; }
   .pages svg { display: block; }
 }
 @media (max-width: 620px) {
+  /* Which one is said there too. The version stands under Stav as well. */
+  .heard { gap: 5px; padding: 0 8px; }
+  .heard b span, .bar:has(.heard) #version { display: none; }
   .bar:has(.alert) .clock { display: none; }
   .line { gap: 6px; }
   .line b { width: auto; }
@@ -230,11 +284,22 @@ html:has(.plain) { scroll-padding: 64px 0; }
   .sources, .right { padding: 0 10px; }
   .small { display: none; }
   .foot { font-size: 16px; }
-  .take { height: 58px; }
+  .takes { gap: 10px; }
+  .take { width: 96px; height: 46px; }
+  .panel { order: 5; grid-template-columns: minmax(0, 1fr); padding: 0 10px; }
+  .tile:nth-child(n) { grid-column: auto; min-height: 0; }
   .key { height: 44px; }
   .line { min-height: 54px; }
   .right .line b { width: auto; flex: 1; }
   .right .line span { display: none; }
   .meter { width: 54px; padding: 10px 6px 6px; }
 }
+/* One picture as large as the screen. What cannot be seen cannot be pressed either, also not with the keyboard. */
+html:has(.film.large) { overflow: hidden; }
+.cut > .film.large { --above: 0px; position: fixed; z-index: 25; inset: var(--above) 0 0; margin: auto; width: min(100vw, calc((100dvh - var(--above)) / 9 * 16)); border-radius: 0; box-shadow: 0 0 0 100vmax #000; }
+.cut:has(.large) > :not(.large), .app:has(.large) :is(.bar:not(:has(.alert)), .pages) { visibility: hidden; }
+/* A notice comes over it. */
+.app:has(.large) .bar:has(.alert) { position: relative; z-index: 30; }
+.app:has(.large):has(.alert) .film.large { --above: 52px; }
+@media (max-width: 1000px) { .app:has(.large):has(.alert) .film.large { --above: 76px; } }
 @media (prefers-reduced-motion: reduce) { .runs { animation: none; } }

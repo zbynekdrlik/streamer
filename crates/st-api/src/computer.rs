@@ -4,10 +4,17 @@ use serde::{Deserialize, Serialize};
 /// How the computer is, and the programs of streamer on it. Nobody looks at it while nobody asks. What nobody knows is
 /// left out and never 0.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct Computer {
     pub processor: Load,
     /// The graphics card.
     pub card: Load,
+    /// How much of its memory is taken, by all programs together.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub memory_percent: Option<u32>,
+    /// Whether its clock goes with the one that all of the rig go by.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub clock_locked: Option<bool>,
     /// Empty when nobody knows how they run.
     pub programs: Vec<Program>,
 }

@@ -3,6 +3,7 @@
 mod alerts;
 mod broadcast;
 mod cuts;
+mod minute;
 mod people;
 mod recording;
 mod restart;

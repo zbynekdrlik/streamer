@@ -1,12 +1,16 @@
 //! How the computer is, and the programs of streamer on it.
 
 use std::io::{Error, Result};
+use std::net::SocketAddr;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use serde::Deserialize;
 use st_api::{Computer, Load, Program, ProgramId, Runs};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
 use tokio::process::Command;
 use tokio::sync::{Mutex, oneshot, watch};
 use tokio::time::{Instant, timeout};
@@ -23,6 +27,8 @@ const BETWEEN: Duration = Duration::from_millis(200);
 const SYSTEMD: Duration = Duration::from_secs(1);
 /// The same for the driver of the graphics card, for which only the page asks.
 const PATIENCE: Duration = Duration::from_secs(2);
+/// The program that keeps the clock answers at once as well.
+const CLOCK: Duration = Duration::from_secs(1);
 /// One that ended by itself twice within this time ends again and again, for as long after the last time.
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -42,6 +48,15 @@ enum Source {
 struct Here {
     programs: Mutex<Programs>,
     computer: Mutex<Busy>,
+    clock: Mutex<Clock>,
+}
+
+/// Whether the clock of this computer goes right, as the program says that keeps it.
+#[derive(Default)]
+struct Clock {
+    /// Where it says so. Without one nobody knows.
+    address: Option<SocketAddr>,
+    last: Option<(Instant, Option<bool>)>,
 }
 
 #[derive(Default)]
@@ -62,7 +77,7 @@ struct Ends {
 
 #[derive(Default)]
 struct Busy {
-    last: Option<(Instant, [Load; 2])>,
+    last: Option<(Instant, rig_computer::Now)>,
     loads: Loads,
 }
 
@@ -78,9 +93,10 @@ struct Loads {
 }
 
 impl Pulse {
-    /// Of the computer on which this program runs.
-    pub fn here() -> Self {
-        Self(Source::Here(Arc::default()))
+    /// Of the computer on which this program runs. dsync says at `clock` whether its clock goes right.
+    pub fn here(clock: SocketAddr) -> Self {
+        let clock = Mutex::new(Clock { address: Some(clock), last: None });
+        Self(Source::Here(Arc::new(Here { clock, ..Here::default() })))
     }
 
     /// Of one that is not there.
@@ -116,21 +132,60 @@ impl Here {
     async fn now(&self) -> Computer {
         let programs = async { self.programs.lock().await.now().await };
         let loads = async { self.computer.lock().await.now().await };
-        let (programs, [processor, card]) = tokio::join!(programs, loads);
-        Computer { processor, card, programs }
+        let clock = async { self.clock.lock().await.now().await };
+        let (programs, loads, clock_locked) = tokio::join!(programs, loads, clock);
+        let rig_computer::Now { processor, card, memory_percent, .. } = loads;
+        let [processor, card] = [processor, card].map(load);
+        Computer { processor, card, memory_percent, clock_locked, programs }
     }
 }
 
+impl Clock {
+    async fn now(&mut self) -> Option<bool> {
+        if let Some((at, last)) = self.last
+            && at.elapsed() < FRESH
+        {
+            return last;
+        }
+        let now = match timeout(CLOCK, is_locked(self.address?)).await {
+            Ok(Ok(now)) => now,
+            Ok(Err(_)) | Err(_) => None,
+        };
+        let before = self.last.replace((Instant::now(), now)).map(|(_, before)| before);
+        if before != Some(now) {
+            match now {
+                Some(true) => info!("the clock goes right"),
+                Some(false) => warn!("the clock does not go right"),
+                None => warn!("nobody says whether the clock goes right"),
+            }
+        }
+        now
+    }
+}
+
+/// It answers with an object, whatever is in it. None when it does not say it.
+async fn is_locked(address: SocketAddr) -> Result<Option<bool>> {
+    #[derive(Deserialize)]
+    struct Status {
+        is_locked: bool,
+    }
+    let mut asked = TcpStream::connect(address).await?;
+    asked.write_all(format!("GET /status HTTP/1.0\r\nHost: {address}\r\n\r\n").as_bytes()).await?;
+    let mut answer = String::new();
+    asked.read_to_string(&mut answer).await?;
+    let status = answer.split_once("\r\n\r\n").and_then(|(_, body)| serde_json::from_str(body).ok());
+    Ok(status.map(|status: Status| status.is_locked))
+}
+
 impl Busy {
-    async fn now(&mut self) -> [Load; 2] {
+    async fn now(&mut self) -> rig_computer::Now {
         if let Some((at, last)) = self.last
             && at.elapsed() < FRESH
         {
             return last;
         }
         let is_stale = is_stale(self.last.map(|(at, _)| at.elapsed()));
-        let loads = self.loads.now(is_stale).await;
-        let now = [loads.processor, loads.card].map(load);
+        let now = self.loads.now(is_stale).await;
         self.last = Some((Instant::now(), now));
         now
     }
@@ -351,7 +406,14 @@ mod tests {
                 restarts: 77,
             }],
             processor: Load { percent: Some(177), celsius: None },
-            card: Load::default(),
+            memory_percent: Some(178),
+            clock_locked: Some(false),
+            ..Computer::default()
+        };
+        let loads = rig_computer::Now {
+            processor: rig_computer::Load { percent: Some(177), celsius: None },
+            memory_percent: Some(178),
+            ..rig_computer::Now::default()
         };
         let here = Here {
             programs: Mutex::new(Programs {
@@ -359,10 +421,8 @@ mod tests {
                 is_told: true,
                 ..Programs::default()
             }),
-            computer: Mutex::new(Busy {
-                last: Some((Instant::now(), [known.processor, known.card])),
-                ..Busy::default()
-            }),
+            computer: Mutex::new(Busy { last: Some((Instant::now(), loads)), ..Busy::default() }),
+            clock: Mutex::new(Clock { address: None, last: Some((Instant::now(), Some(false))) }),
         };
         tokio::time::advance(Duration::from_millis(899)).await;
         assert_eq!(here.now().await, known);
@@ -370,6 +430,7 @@ mod tests {
         let asked = Instant::now();
         let now = here.now().await;
         assert_ne!((&now.programs, now.processor), (&known.programs, known.processor));
+        assert_eq!(now.clock_locked, None, "nobody is there to ask");
         // Whatever systemd and the computer said, that is the newest now.
         assert!(here.programs.lock().await.last.as_ref().is_some_and(|(at, _)| *at >= asked));
         assert!(here.computer.lock().await.last.is_some_and(|(at, _)| at >= asked));
@@ -469,6 +530,45 @@ mod tests {
         assert!(asked.elapsed() >= BETWEEN);
     }
 
+    /// Answers each question with the next of these.
+    async fn dsync(answers: &'static [&'static str]) -> SocketAddr {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            for text in answers {
+                let (mut asked, _) = listener.accept().await.unwrap();
+                let mut question = [0; 4096];
+                let length = asked.read(&mut question).await.unwrap();
+                assert!(question[..length].starts_with(b"GET /status HTTP/1.0\r\n"));
+                asked.write_all(format!("HTTP/1.0 200 OK\r\n\r\n{text}").as_bytes()).await.unwrap();
+            }
+        });
+        address
+    }
+
+    #[tokio::test]
+    async fn who_keeps_the_clock_says_whether_it_goes_right() {
+        let (told, _here) = listen();
+        const LOCKED: &str = r#"{"offset_ns": 5, "is_locked": true}"#;
+        let address = dsync(&[LOCKED, LOCKED, r#"{"is_locked": false}"#, "{}"]).await;
+        let mut clock = Clock { address: Some(address), last: None };
+        let mut said = Vec::new();
+        for _ in 0..5 {
+            said.push(clock.now().await);
+            assert_eq!(clock.now().await, said[said.len() - 1], "many who ask, ask once");
+            clock.last.as_mut().unwrap().0 -= FRESH;
+        }
+        assert_eq!(said, [Some(true), Some(true), Some(false), None, None]);
+        // Each is told when it begins.
+        assert_eq!([": the clock goes right", "does not go right", "nobody says"].map(told), [1, 1, 1]);
+    }
+
+    #[tokio::test]
+    async fn the_computer_is_asked_where_its_clock_is_said_to_be() {
+        let address = dsync(&[r#"{"is_locked": true}"#]).await;
+        assert_eq!(Pulse::here(address).now().await.clock_locked, Some(true));
+    }
+
     #[test]
     fn a_look_is_stale_when_nobody_asked_for_a_while() {
         let second = Duration::from_secs(1);
@@ -481,7 +581,7 @@ mod tests {
 
     impl std::io::Write for Log {
         fn write(&mut self, bytes: &[u8]) -> Result<usize> {
-            self.0.lock().unwrap().write(bytes)
+            std::io::Write::write(&mut *self.0.lock().unwrap(), bytes)
         }
 
         fn flush(&mut self) -> Result<()> {
@@ -489,14 +589,21 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_driver_that_hangs_is_asked_once_and_heard_when_it_answers() {
+    /// How often the log says something from now on, as long as the second one lives.
+    fn listen() -> (impl Fn(&str) -> usize, tracing::subscriber::DefaultGuard) {
         let log = Log::default();
         let to = log.clone();
-        let subscriber = tracing_subscriber::fmt().with_writer(move || to.clone()).finish();
-        let _here = tracing::subscriber::set_default(subscriber);
-        let told =
-            |words: &str| String::from_utf8(log.0.lock().unwrap().clone()).unwrap().matches(words).count();
+        let subscriber = tracing_subscriber::fmt().with_ansi(false).with_writer(move || to.clone()).finish();
+        let here = tracing::subscriber::set_default(subscriber);
+        let told = move |words: &str| {
+            String::from_utf8(log.0.lock().unwrap().clone()).unwrap().matches(words).count()
+        };
+        (told, here)
+    }
+
+    #[tokio::test]
+    async fn a_driver_that_hangs_is_asked_once_and_heard_when_it_answers() {
+        let (told, _here) = listen();
         let folder = Pretended::new();
         let pipe = folder.0.path().join("proc/stat");
         // Whoever reads it waits until somebody writes.

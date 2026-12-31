@@ -5,6 +5,7 @@
 
 mod broadcast;
 mod gaps;
+mod minute;
 mod recording;
 mod refused;
 mod settings;
@@ -13,6 +14,7 @@ mod switch;
 mod time;
 
 pub use broadcast::WantedBroadcast;
+pub use minute::Minute;
 pub use recording::WantedRecording;
 pub use refused::Refused;
 pub use settings::check;

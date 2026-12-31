@@ -6,10 +6,13 @@ const preview = (page: Page) => page.getByRole('region', { name: 'Náhľad' });
 const program = (page: Page) => page.getByRole('region', { name: 'Program' });
 const key = (page: Page, name: string) =>
   page.getByRole('group', { name: 'Do náhľadu' }).getByRole('button', { name: new RegExp(`^${name}`) });
-const fade = (page: Page) => page.getByRole('button', { name: /^Prelínačka/ });
-const cut = (page: Page) => page.getByRole('button', { name: 'Strih', exact: true });
+const fade = (page: Page) => page.getByRole('button', { name: /^Fade/ });
+const cut = (page: Page) => page.getByRole('button', { name: 'Cut', exact: true });
+/** While a fade runs its key is really off. Before a choice it can be pressed and only says why it does nothing. */
+const fades = (page: Page, does = true) =>
+  does ? expect(fade(page)).toHaveAttribute('disabled') : expect(fade(page)).not.toHaveAttribute('disabled');
 /**
- * Presses Strih as soon as the page shows this of a source, or that a fade is over, as somebody does whose finger is on
+ * Presses Cut as soon as the page shows this of a source, or that a fade is over, as somebody does whose finger is on
  * its way already. It has to be asked for before that: a press from here comes much later on a busy computer. What it
  * gives waits for the press.
  */
@@ -53,10 +56,10 @@ test('a service: broadcast, preview, fade, recording, end', async ({ page, press
   expect(await streamer.state()).toMatchObject({ program: 'pre', preview: 'pro', broadcast: { on: true, by: 'page' } });
 
   await press(fade(page));
-  await expect(fade(page)).toBeDisabled();
+  await fades(page);
   await expect(program(page).getByRole('heading')).toHaveText('PROGRAMPRO');
   await expect(preview(page).getByRole('heading')).toHaveText('NÁHĽADPRE');
-  await expect(fade(page)).toBeEnabled();
+  await fades(page, false);
   expect((await streamer.state()).transition.active).toBe(false);
 
   // PRO on the air begins the recording by itself.
@@ -83,21 +86,23 @@ test('a service: broadcast, preview, fade, recording, end', async ({ page, press
 });
 
 test('a cut changes both at once, also during a fade', async ({ page, press, streamer }) => {
+  await press(key(page, 'POST'));
   await press(cut(page));
   await expect(key(page, 'POST')).toHaveAccessibleName('POST v programe');
   await expect(key(page, 'PRE')).toHaveAccessibleName('PRE v náhľade');
   // It would not end by itself in this test.
   await streamer.command('take', { kind: 'fade', durationMs: 10_000 });
-  await expect(fade(page)).toBeDisabled();
+  await fades(page);
   await press(cut(page));
-  await expect(fade(page)).toBeEnabled();
+  await fades(page, false);
   expect(await streamer.state()).toMatchObject({ program: 'pre', preview: 'post', transition: { active: false } });
 });
 
 test('a cut that comes after the end of the fade does not take it back', async ({ page, press, streamer }) => {
   const way = await Way.of(page);
+  await press(key(page, 'POST'));
   await press(fade(page));
-  await expect(fade(page)).toBeDisabled();
+  await fades(page);
   // The page still shows the fade when it is over.
   way.hold();
   await expect.poll(async () => (await streamer.state()).transition.active).toBe(false);
@@ -111,6 +116,7 @@ test('a cut that comes after the end of the fade does not take it back', async (
 test('a second press before the page shows the first one does not take it back', async ({ page, press, streamer }) => {
   const way = await Way.of(page);
   await expect(key(page, 'POST')).toHaveAccessibleName('POST v náhľade');
+  await press(key(page, 'POST'));
   way.hold();
   await press(cut(page));
   await press(cut(page));
@@ -135,6 +141,7 @@ for (const [name, change] of [['cut', cut], ['fade', fade]] as const) {
 
 test('a double click is one press', async ({ page, press, streamer }) => {
   const second = await cutWhen(page, 'POSTv programe');
+  await press(key(page, 'POST'));
   await press(cut(page));
   await second();
   await page.waitForTimeout(300);
@@ -144,6 +151,7 @@ test('a double click is one press', async ({ page, press, streamer }) => {
   await press(cut(page));
   await expect(key(page, 'PRO')).toHaveAccessibleName('PRO v programe');
   await page.waitForTimeout(600);
+  await press(key(page, 'POST'));
   await press(cut(page));
   await expect(key(page, 'POST')).toHaveAccessibleName('POST v programe');
 });
@@ -151,7 +159,7 @@ test('a double click is one press', async ({ page, press, streamer }) => {
 for (const chosen of [undefined, 'PRO']) {
   test(`a cut that is meant for the fade does not come after it, ${chosen ?? 'nothing'} chosen`, async ({ page, press, streamer }) => {
     await streamer.command('take', { kind: 'fade', durationMs: 5000 });
-    await expect(fade(page)).toBeDisabled();
+    await fades(page);
     const pressed = await cutWhen(page, null);
     if (chosen) await press(key(page, chosen));
     await pressed();
@@ -171,8 +179,9 @@ test('of two people who cut to the same source the second one does not take it b
   expect(await streamer.state()).toMatchObject({ program: 'pro', preview: 'pre' });
 });
 
-test('what another person puts into the preview does not go out before it can be seen', async ({ page, streamer }) => {
+test('what another person puts into the preview does not go out before it can be seen', async ({ page, press, streamer }) => {
   await expect(key(page, 'POST')).toHaveAccessibleName('POST v náhľade');
+  await press(key(page, 'POST'));
   const pressed = await cutWhen(page, 'PROv náhľade');
   await streamer.command('preview', { source: 'pro' });
   await pressed();
@@ -185,10 +194,12 @@ test('the keys do not depend on the clock', async ({ page, press }) => {
     addEventListener('set-back', () => (Date.now = () => now() - 60_000));
   });
   await page.reload();
+  await press(key(page, 'POST'));
   await press(cut(page));
   await expect(key(page, 'POST')).toHaveAccessibleName('POST v programe');
   await page.evaluate(() => dispatchEvent(new Event('set-back')));
   await page.waitForTimeout(600);
+  await press(key(page, 'PRE'));
   await press(cut(page));
   await expect(key(page, 'PRE')).toHaveAccessibleName('PRE v programe');
 });
@@ -204,7 +215,8 @@ test('of two quick presses the last one is in the preview', async ({ page, press
   way.release();
 });
 
-test('a key that is held down is one press', async ({ page, streamer }) => {
+test('a key that is held down is one press', async ({ page, press, streamer }) => {
+  await press(key(page, 'POST'));
   await cut(page).focus();
   for (let n = 0; n < 6; n++) await page.keyboard.down('Enter');
   await page.keyboard.up('Enter');
@@ -267,6 +279,7 @@ test('without a connection the page says so, and it comes back by itself', async
     await expect(line.locator('span')).toBeEmpty();
     await expect(line.locator('i')).toHaveClass('dot none');
   }
+  await press(key(page, 'PRO'));
   await press(cut(page));
   await expect(page.locator('.ws-message')).toContainText('Najprv sa pozri');
   way.mend();
@@ -274,6 +287,87 @@ test('without a connection the page says so, and it comes back by itself', async
   await expect(page.locator('.on-air')).toHaveText('NAŽIVO');
   // What was pressed meanwhile is not done later.
   await expect(key(page, 'POST')).toHaveAccessibleName('POST v programe');
+});
+
+/** Beside the keys stands what they would do. */
+const next = (page: Page) => page.locator('.next');
+const FIRST = 'Najprv vyber, čo má ísť do programu';
+
+test('a stray press changes nothing and says why', async ({ page, press, streamer }) => {
+  const message = page.locator('.ws-message');
+  await expect(next(page)).toHaveText(FIRST);
+  for (const change of [cut, fade]) {
+    await expect(change(page)).toHaveAttribute('aria-disabled', 'true');
+    await change(page).dispatchEvent('click');
+    await expect(message).toContainText(FIRST);
+  }
+  expect(await streamer.state()).toMatchObject({ program: 'pre', preview: 'post', transition: { active: false } });
+
+  // Whoever chooses means it, and that is for one change.
+  await press(key(page, 'POST'));
+  await expect(next(page)).toHaveText('Do programu pôjde POST');
+  await expect(cut(page)).not.toHaveAttribute('aria-disabled');
+  await press(cut(page));
+  await expect(key(page, 'POST')).toHaveAccessibleName('POST v programe');
+  await expect(next(page)).toHaveText(FIRST);
+  await page.waitForTimeout(600);
+  await cut(page).dispatchEvent('click');
+  await page.waitForTimeout(300);
+  expect((await streamer.state()).program).toBe('post');
+});
+
+test('a choice on the Stream Deck opens the keys too', async ({ page, press, streamer }) => {
+  await expect(next(page)).toHaveText(FIRST);
+  await streamer.command('preview', { source: 'pro' });
+  await expect(next(page)).toHaveText('Do programu pôjde PRO');
+  await page.waitForTimeout(600);
+  await press(cut(page));
+  await expect(key(page, 'PRO')).toHaveAccessibleName('PRO v programe');
+  await streamer.command('take', { kind: 'fade', durationMs: 10_000 });
+  await expect(next(page)).toHaveText('Fade ide, Cut ho ukončí');
+  await press(cut(page));
+  await fades(page, false);
+  await expect(next(page)).toHaveText(FIRST);
+});
+
+test('a key of which nothing comes opens nothing', async ({ page, press, streamer }) => {
+  // PRE is on the air already.
+  await press(key(page, 'PRE'));
+  await page.waitForTimeout(300);
+  await expect(next(page)).toHaveText(FIRST);
+  await cut(page).dispatchEvent('click');
+  await page.waitForTimeout(300);
+  expect(await streamer.state()).toMatchObject({ program: 'pre', preview: 'post' });
+});
+
+test('what was chosen long ago is chosen once more', async ({ page, press }) => {
+  await press(key(page, 'POST'));
+  await expect(next(page)).toHaveText('Do programu pôjde POST');
+  // What the page measures with. Its connection has nothing to do with it.
+  const passes = (minutes: number) =>
+    page.evaluate((ms) => {
+      const now = performance.now.bind(performance);
+      performance.now = () => now() + ms;
+    }, minutes * 60_000);
+  await passes(4.5);
+  await page.waitForTimeout(600);
+  await expect(next(page)).toHaveText('Do programu pôjde POST');
+  await passes(1);
+  await expect(next(page)).toHaveText(FIRST);
+  await press(key(page, 'POST'));
+  await press(cut(page));
+  await expect(key(page, 'POST')).toHaveAccessibleName('POST v programe');
+});
+
+test('the keys of a change are no larger than a finger needs, and nothing lies close to them', async ({ page }) => {
+  const [first, second] = [(await fade(page).boundingBox())!, (await cut(page).boundingBox())!];
+  for (const { width, height } of [first, second]) {
+    expect(width).toBeLessThanOrEqual(120);
+    expect(height).toBeGreaterThanOrEqual(40);
+    expect(height).toBeLessThanOrEqual(48);
+  }
+  expect(second.x - (first.x + first.width)).toBeGreaterThanOrEqual(10);
+  expect(second.y).toBe(first.y);
 });
 
 /** How much of the bar is there already, in seconds. */
@@ -290,6 +384,7 @@ test('the bar of a fade begins at its beginning', async ({ page, press }) => {
   await page.reload();
   await page.waitForResponse('**/api/status');
   await expect(key(page, 'PRE')).toHaveAccessibleName('PRE v programe');
+  await press(key(page, 'POST'));
   await page.waitForTimeout(300);
   await press(fade(page));
   expect(await gone(page)).toBeCloseTo(0, 1);
@@ -303,7 +398,7 @@ test('a page that comes during a fade shows the rest of it, also on a phone whos
   await streamer.command('take', { kind: 'fade', durationMs: 10_000 });
   await page.waitForTimeout(3000);
   await page.reload();
-  await expect(fade(page)).toBeDisabled();
+  await fades(page);
   await expect.poll(() => gone(page)).toBeLessThan(6);
   expect(await gone(page)).toBeGreaterThan(2);
 });

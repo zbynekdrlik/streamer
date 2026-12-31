@@ -12,15 +12,16 @@ use openh264::formats::{YUVSlices, YUVSource};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use st_api::{
-    AlertCode, Ask, BroadcastSent, DanteOutput, Inputs, OnAir, Outcome, Outputs, PicturesMade,
-    RecordingWritten, Settings, Signal, SoundInput, SourceId, State, StreamerApi, Writing,
+    AlertCode, Ask, BroadcastSent, DanteOutput, Encoding, Inputs, OnAir, Outcome, Outputs, PictureEncoding,
+    PicturesMade, RecordingWritten, Second, Settings, Signal, SoundEncoding, SoundInput, SourceId, State,
+    StreamerApi, Writing,
 };
 use st_beside::pages::Wants;
 use st_beside::reel::Room;
 use st_beside::sound::{Sounds, sounds};
 use st_core::{Now, Setup};
 use st_desk::Desk;
-use st_engine::{Engine, Maker, Out, Pictures, Shown, Sources, Way};
+use st_engine::{Engine, KEY_MS, Maker, Out, Pictures, Shown, Sources, Way};
 use st_picture::{Picture, Plan, Program, Share, Size, cpu};
 use st_send::{Packet, Queue};
 use st_sound::{Frame, PICTURE};
@@ -180,6 +181,23 @@ impl Maker<u8> for Small {
     fn takes(&self) -> Option<std::time::Duration> {
         self.rig.0.lock().unwrap().takes_us.map(std::time::Duration::from_micros)
     }
+
+    fn seconds(&self) -> Vec<Second> {
+        vec![Second { longest_ms: 5, left_out: 1, kbit: 9 }]
+    }
+}
+
+fn encoding() -> Encoding {
+    let picture = PictureEncoding {
+        codec: "H.264".into(),
+        by: "the processor".into(),
+        width: 128,
+        height: 64,
+        per_second: 30,
+        kbit: 1,
+        key_ms: KEY_MS,
+    };
+    Encoding { picture, sound: SoundEncoding { codec: "AAC".into(), kbit: 2, hz: 3, channels: 4 } }
 }
 
 struct Bench {
@@ -243,6 +261,7 @@ impl Bench {
             late: LATE,
             size: (2 * WIDTH as u32, 2 * HEIGHT as u32),
             bits: BITS,
+            encoding: encoding(),
         };
         let maker = Small { encoder, queues: out.queues(), rig: rig.clone() };
         let engine = Engine::new(desk, taken, rig.clone(), maker, 320_000, FIRST as i64, out).unwrap();
@@ -796,6 +815,8 @@ fn what_goes_out_is_counted() {
     let nothing = Outputs {
         since_ms: 1_033,
         pictures: PicturesMade::default(),
+        seconds: vec![Second { longest_ms: 5, left_out: 1, kbit: 9 }],
+        encoding: Some(encoding()),
         broadcast,
         recording,
         ndi: None,
@@ -833,6 +854,34 @@ fn what_goes_out_is_counted() {
     let left_out = bench.queue.left_out();
     assert!(left_out > 0, "all of them had a place");
     assert_eq!(bench.outputs().broadcast.left_out, left_out);
+}
+
+#[test]
+fn what_waits_for_the_connection_is_said_as_time() {
+    let mut bench = Bench::new();
+    bench.beats(2);
+    for slot in 0..15 {
+        bench.queue.put(Packet::Picture(st_send::Picture { slot, is_key: false, data: Vec::new() }));
+    }
+    // The test takes all of it after a slot, and the question is answered in one.
+    assert_eq!(bench.outputs().broadcast.waits_ms, 500);
+    assert_eq!(bench.outputs().broadcast.waits_ms, 0);
+}
+
+#[test]
+fn an_outage_is_counted_when_something_went_out_before() {
+    let mut bench = Bench::new();
+    let mut after = |told: Option<(u64, bool)>| {
+        bench.tell.send(told).unwrap();
+        bench.beat(0);
+        bench.outputs().broadcast.outages
+    };
+    // It took a while until restreamer was there.
+    assert_eq!([(1, false), (1, true)].map(|it| after(Some(it))), [0, 0]);
+    // Each try after it says it once more.
+    assert_eq!([(1, false), (1, false), (1, true), (1, false)].map(|it| after(Some(it))), [1, 1, 1, 2]);
+    // Somebody ended that one, and another one does not come about at first.
+    assert_eq!([(1, true), (2, false), (2, true)].map(|it| after(Some(it))), [2, 2, 2]);
 }
 
 #[test]

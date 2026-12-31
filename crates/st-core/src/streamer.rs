@@ -318,7 +318,8 @@ impl Streamer {
         Ok(!is_there && self.signals.get(&source) != Some(&Signal::Ok))
     }
 
-    fn is_person(&self, client: &str) -> bool {
+    /// Whether people work through the client with this name.
+    pub fn is_person(&self, client: &str) -> bool {
         self.setup.people.iter().any(|name| name == client)
     }
 

@@ -3,8 +3,8 @@
 use std::cmp::Ordering;
 
 use st_api::{
-    AlertCode, Computer, Inputs, Load, OnAir, Outputs, PictureInput, Program, ProgramId, Runs, Settings,
-    Signal, SourceId, State, Writing,
+    AlertCode, Computer, Inputs, Load, OnAir, Outputs, PictureInput, Program, ProgramId, Quality, Resends,
+    Runs, Second, Settings, Signal, SourceId, State, Writing,
 };
 
 use crate::control::{Mood, signal};
@@ -136,6 +136,12 @@ fn comes(signal: Signal) -> (Mood, &'static str) {
     }
 }
 
+/// How many pictures of the strih were not seen. For whoever watches it is the same whether one never came or came too
+/// late.
+pub fn unseen(it: &PictureInput) -> Option<u64> {
+    Some(it.lost? + it.surplus.map_or(0, |much| it.dropped.saturating_sub(much)))
+}
+
 /// `missing_ms` is how long the picture of the strih has been missing, when the page knows it.
 pub fn arrives(state: &State, inputs: Option<&Inputs>, missing_ms: Option<u64>) -> Vec<Fact> {
     let picture = inputs.and_then(|it| it.picture.as_ref());
@@ -157,9 +163,6 @@ pub fn arrives(state: &State, inputs: Option<&Inputs>, missing_ms: Option<u64>) 
         }
         None => String::new(),
     };
-    // For whoever watches it is the same whether a picture never came or came too late.
-    let unseen =
-        |it: &PictureInput| Some(it.lost? + it.surplus.map_or(0, |much| it.dropped.saturating_sub(much)));
     let more = match picture.and_then(unseen) {
         _ if is_missing(pro) => missing_ms.map(|ms| format!("už {}", words::lasts(ms))).unwrap_or_default(),
         Some(0) => "nič sa nestratilo".into(),
@@ -198,7 +201,38 @@ pub fn arrives(state: &State, inputs: Option<&Inputs>, missing_ms: Option<u64>) 
     };
     let pre = page("Stránka PRE", SourceId::Pre, |it| &it.pre);
     let post = page("Stránka POST", SourceId::Post, |it| &it.post);
-    vec![from_strih, heard, pre, post]
+    let of_way =
+        [picture.and_then(|it| it.quality).map(quality), picture.and_then(|it| it.resends).map(resent)];
+    [Some(from_strih), Some(heard), Some(pre), Some(post)].into_iter().chain(of_way).flatten().collect()
+}
+
+/// The strih sends fewer bits as soon as something is lost on the way, so this says how good the way is.
+fn quality(it: Quality) -> Fact {
+    let is_lower = it.bits_per_pixel < Quality::HIGHEST;
+    let bits = it.bits_per_pixel;
+    let says =
+        format!("{bits} {}", words::plural(bits.into(), ["bit na bod", "bity na bod", "bitov na bod"]));
+    let more = match it.lowest_in_hour < bits {
+        true => format!("za hodinu najmenej {}", it.lowest_in_hour),
+        false => String::new(),
+    };
+    // The picture comes whole all the same.
+    Fact::new(if is_lower { Mood::Bad } else { Mood::Good }, "Kvalita obrazu zo strihu", says)
+        .about(format!("JPEG XS, najlepšia je {}", Quality::HIGHEST))
+        .more(more)
+        .told(true)
+}
+
+/// What was lost on the way and came again in time, so that nobody has seen it.
+fn resent(it: Resends) -> Fact {
+    let asked = it.asked + it.asked_slices;
+    let more = match (asked, it.too_late) {
+        (0, _) => String::new(),
+        (_, 0) => "všetko prišlo včas".into(),
+        (_, late) => format!("neskoro prišlo {late}"),
+    };
+    let says = if asked == 0 { "nič".into() } else { words::parts(asked) };
+    Fact::new(Mood::Good, "Poslané znova", says).about("čo sa po ceste stratilo").more(more)
 }
 
 /// The last answers about what goes out, so that it is known how much of it goes in a second.
@@ -336,11 +370,67 @@ pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact>
         }
     };
     let pictures = pictures.about("každú sekundu ich má byť 30");
-    [Some(broadcast), Some(recording), Some(ndi), back, Some(pictures)].into_iter().flatten().collect()
+    let way = outputs.map(|it| {
+        let more = match it.broadcast.outages {
+            0 => "bez výpadku".into(),
+            outages => words::gaps(outages.into()),
+        };
+        let is_live = state.broadcast.state == OnAir::Live;
+        let (mood, says) = match it.broadcast.waits_ms {
+            _ if !state.broadcast.on => (Mood::Off, "nevysiela sa".into()),
+            _ if !is_live => (Mood::Bad, "nie je".into()),
+            0..WAITS_MS => (Mood::Good, "stíha".into()),
+            waits => (Mood::Bad, format!("mešká {}", words::seconds(waits))),
+        };
+        // That there is none the first line says too.
+        let fact = Fact::new(mood, "Spojenie s restreamerom", says);
+        fact.about("či všetko odíde hneď").more(more).told(!is_live)
+    });
+    [Some(broadcast), Some(recording), Some(ndi), back, Some(pictures), way].into_iter().flatten().collect()
+}
+
+/// When more than this waits to be sent, the way is too slow. At 2 s pictures are left out.
+const WAITS_MS: u32 = 500;
+
+/// So many kbit a second the pictures have now, whether they are broadcast or not.
+pub fn kbit(seconds: &[Second]) -> Option<u64> {
+    let last = &seconds[seconds.len().saturating_sub((RATE_MS / 1000) as usize)..];
+    let all: u64 = last.iter().map(|second| u64::from(second.kbit)).sum();
+    all.checked_div(last.len() as u64)
+}
+
+/// In what the broadcast and the recording are encoded.
+pub fn encoding(outputs: Option<&Outputs>) -> Vec<Fact> {
+    let Some((outputs, it)) = outputs.and_then(|outputs| Some((outputs, outputs.encoding.as_ref()?))) else {
+        return vec![Fact::new(Mood::Off, "Obraz", UNKNOWN)];
+    };
+    let picture = &it.picture;
+    let size = format!("{} × {}", picture.width, picture.height);
+    let rate = kbit(&outputs.seconds).map_or_else(|| UNKNOWN.into(), words::rate);
+    let sound = &it.sound;
+    let channels = match sound.channels {
+        1 => "mono".into(),
+        2 => "stereo".into(),
+        many => format!("{many} kanálov"),
+    };
+    let fact = |name, says: String| Fact::new(Mood::Good, name, says);
+    vec![
+        fact("Obraz", size)
+            .about(format!("{}, kóduje {}", picture.codec, picture.by))
+            .more(format!("{} obrazov za sekundu", picture.per_second)),
+        fact("Dátový tok obrazu", rate)
+            .about("pokojný obraz potrebuje menej")
+            .more(format!("najviac {}", words::rate(picture.kbit.into()))),
+        fact("Kľúčový obraz", format!("každé {}", words::seconds(picture.key_ms)))
+            .about("od neho sa pripojí nový divák"),
+        fact("Zvuk", format!("{} kbit/s", sound.kbit))
+            .about(sound.codec.clone())
+            .more(format!("{} kHz, {channels}", sound.hz / 1000)),
+    ]
 }
 
 /// So long there is for a picture.
-const SLOT_MS: u32 = 33;
+pub const SLOT_MS: u32 = 33;
 /// From here on nothing is left for what comes suddenly.
 const BUSY: u32 = 90;
 const HOT: u32 = 90;
@@ -359,7 +449,29 @@ pub fn computer(
         load("Procesor", computer.map(|it| it.processor)),
         load("Grafická karta", computer.map(|it| it.card)),
     ];
-    [first, Some(loads), last].into_iter().flatten().flatten().collect()
+    let more = computer.map(|it| vec![memory(it.memory_percent), clock(it.clock_locked)]);
+    [first, Some(loads), last, more].into_iter().flatten().flatten().collect()
+}
+
+/// With less than a twentieth of it left programs begin to wait for the disk.
+const FULL: u32 = 95;
+
+fn memory(percent: Option<u32>) -> Fact {
+    let (mood, says) = match percent {
+        None => (Mood::Off, UNKNOWN.into()),
+        Some(percent) => (if percent < FULL { Mood::Good } else { Mood::Bad }, format!("{percent} %")),
+    };
+    Fact::new(mood, "Pamäť", says)
+}
+
+/// With another time than the strih has, nothing fits together.
+fn clock(is_locked: Option<bool>) -> Fact {
+    let (mood, says) = match is_locked {
+        None => (Mood::Off, UNKNOWN),
+        Some(true) => (Mood::Good, "v takte"),
+        Some(false) => (Mood::Bad, "mimo taktu"),
+    };
+    Fact::new(mood, "Hodiny", says).about("spoločný čas so strihom")
 }
 
 fn takes(outputs: Option<&Outputs>) -> Fact {

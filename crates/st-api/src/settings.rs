@@ -122,6 +122,8 @@ pub enum Ask {
     Outputs,
     /// `was` is what the client has read, and `client` how it calls itself. The answer is [`Changed`].
     Change { was: Settings, new: Settings, client: Option<String> },
+    /// Whether people work through the client with this name. The answer is a `bool`.
+    IsPerson { client: String },
 }
 
 /// How a change of the settings ended.

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, ensure};
 use card_encode::vulkan::EncodeError;
 use grid_source::Slot;
-use st_api::SourceId;
+use st_api::{Second, SourceId};
 use st_beside::sight::Sights;
 use st_card::{Both, Encoded, Encoder, Held, Offer, Shelf};
 use st_picture::{Picture, Seen, Share, Size};
@@ -105,6 +105,10 @@ impl Maker<Held> for OnCard {
     fn takes(&self) -> Option<Duration> {
         self.taking.done.takes().mean()
     }
+
+    fn seconds(&self) -> Vec<Second> {
+        self.taking.done.takes().seconds()
+    }
 }
 
 /// What the thread of the packets says.
@@ -127,7 +131,7 @@ fn take(mut encoded: Encoded, queues: &[Arc<Queue>], done: &Done) {
             Ok(Some(packet)) => {
                 let (slot, is_key, data) = (packet.grid_ns, packet.key, packet.data);
                 done.newest.store(slot, Ordering::Relaxed);
-                done.takes().is_done(slot, Instant::now());
+                done.takes().is_done(slot, Instant::now(), data.len());
                 let packet = Packet::Picture(st_send::Picture { slot, is_key, data });
                 queues.iter().for_each(|queue| queue.put(packet.clone()));
             }

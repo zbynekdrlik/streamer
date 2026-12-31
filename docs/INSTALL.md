@@ -46,6 +46,7 @@ Nothing here knows OBS. That one is stopped before the other starts, and that ne
 
   - `--pre ADDRESS` and `--post ADDRESS`, the pages of Presenter. A `%` in an address is written as it is;
   - `--keep-free-gb 20`, when something else than 5 GB of the disk with the recordings has to stay free.
+  - `--people companion,page,dcontroller-page,mcontrol-page`, the names under which people work: the Stream Deck, the page of streamer, and the button on dcontroller's page that puts a late sound right during a broadcast, by the old and the new name of dcontroller. Without this it is the first two, and that button gets a `403`.
 
   With an address that is none, or a number out of its bounds, the engine does not start, and the log says why.
 
@@ -59,6 +60,8 @@ Nothing here knows OBS. That one is stopped before the other starts, and that ne
   - the name itself in the network of the house and at Cloudflare, behind its login.
 
   Without all this the page is only at `http://ADDRESS:8785`, and there always. What is missing is in `problems` of the status.
+
+  `--clock ADDRESS:PORT` belongs there too when dsync answers elsewhere than at `127.0.0.1:8898`. From it the page knows whether the clock goes with that of the rig.
 - **`~/.config/streamer/tray.env`**, when others open the page at another address than this computer: `OPTIONS=--url https://…`. The icon opens and copies it.
 - **`/run/vstack/share`**, the folder in which programs give pictures to each other on the graphics card. It has to be there after each boot and belong to the user of streamer, so it is made by `tmpfiles.d`. Without it the page has no picture; the broadcast goes on.
 - **The ports from 319 on for programs of a user:** `net.ipv4.ip_unprivileged_port_start = 319` in `/etc/sysctl.d`, as mediabox sets it where OBS takes its sound from Dante. The Dante device of the engine follows Dante's clock on 319, and without it runs on the clock of the computer. The page needs 443 under its public name. A higher value there would take the clock away.

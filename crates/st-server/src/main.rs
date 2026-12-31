@@ -34,6 +34,9 @@ struct Args {
     /// The file that says which computer of the rig this is.
     #[arg(long, default_value = "/etc/mediabox/machine.json")]
     machine: PathBuf,
+    /// Where dsync says whether the clock of this computer goes with the one that all of the rig go by.
+    #[arg(long, default_value = "127.0.0.1:8898")]
+    clock: SocketAddr,
     /// The public name of the page. It is served there over HTTPS too: a browser on another computer plays the live
     /// picture and the sound only then. Without a name behind it the page is served as without this, and that is told.
     #[arg(long, requires_all = ["token", "certificate"], num_args = 0..=1, default_missing_value = "")]
@@ -67,7 +70,7 @@ fn main() -> anyhow::Result<()> {
             ears: Ears::to(args.sounds),
             eyes,
             ndi: args.ndi.map(Ndi::to),
-            pulse: Pulse::here(),
+            pulse: Pulse::here(args.clock),
         };
         let router = st_server::router(env!("CARGO_PKG_VERSION"), identity, engine, Router::new());
         let site = args.site.zip(args.token).zip(args.certificate);

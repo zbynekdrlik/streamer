@@ -163,6 +163,9 @@ impl Desk {
             Request::Ask { ask: Ask::Change { was, new, client }, reply } => {
                 reply.send(&self.change(&was, new, client.as_deref().unwrap_or_default(), now));
             }
+            Request::Ask { ask: Ask::IsPerson { client }, reply } => {
+                reply.send(&self.streamer.is_person(&client));
+            }
         }
     }
 

@@ -69,8 +69,8 @@ pub fn Settings() -> impl IntoView {
                 <Page source=SourceId::Pre field=Field::Pre live why canvas=pre told=pages/>
                 <Page source=SourceId::Post field=Field::Post live why canvas=post told=pages/>
             </Group>
-            <Group name="Strih" told=cut>
-                <Number name="Prelínačka trvá" field=Field::Fade told=cut/>
+            <Group name="Fade" told=cut>
+                <Number name="Fade trvá" field=Field::Fade told=cut/>
             </Group>
             <Group name="Záznam" told=tape>
                 <Number

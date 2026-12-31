@@ -71,7 +71,7 @@ async fn server(socket: &Path) -> SocketAddr {
         ears: Ears::to(socket.to_owned()),
         eyes: Eyes::shut(),
         ndi: None,
-        pulse: Pulse::here(),
+        pulse: Pulse::here(([127, 0, 0, 1], 1).into()),
     };
     let router = st_server::router("1", Identity::named("x"), engine, Router::new());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

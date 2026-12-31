@@ -20,7 +20,7 @@ serde.workspace = true
 serde_json.workspace = true
 st-api.workspace = true
 wasm-bindgen = "0.2"
-web-sys = { version = "0.3", features = ["Event", "KeyboardEvent", "Performance"] }
+web-sys = { version = "0.3", features = ["Document", "Element", "Event", "KeyboardEvent", "Performance"] }
 wstack-listen = { workspace = true, features = ["play"] }
 wstack-look = { workspace = true, features = ["page"] }
 wstack-state = { workspace = true, features = ["page"] }

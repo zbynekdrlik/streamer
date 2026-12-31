@@ -96,6 +96,11 @@ impl Queue {
         self.line().counted.left_out
     }
 
+    /// How many pictures wait for the connection.
+    pub fn waiting(&self) -> usize {
+        self.line().pictures
+    }
+
     /// The bytes that all connections together have got.
     pub fn taken(&self) -> u64 {
         self.line().counted.taken

@@ -58,7 +58,7 @@ fn Lines(name: &'static str, lines: Memo<Vec<Line>>) -> impl IntoView {
         let of = move |all: &Vec<Line>| all.iter().find(|it| it.name == name).cloned();
         let line = Memo::new(move |_| lines.with(of).unwrap_or_default());
         view! {
-            <li>
+            <li class:old=move || line.with(|it| it.is_old)>
                 <i class=move || line.with(|it| it.mood.class())></i>
                 {name}
                 <b>{move || line.get().says}</b>

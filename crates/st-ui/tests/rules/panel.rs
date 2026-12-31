@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use st_api::Computer;
 use st_ui::control::Mood::{Bad, Good, Off};
 use st_ui::panel::{Graph, Line, Tone, comes, computer, encoding, goes, time};
-use st_ui::state::{arrives, computer as of_computer, departs};
+use st_ui::state::{arrives, computer as of_computer, departs, old};
 
 use crate::control::{NOW, state, with_signal};
 use crate::state::{at, encoded, inputs, sent};
@@ -78,7 +78,7 @@ fn the_encoding_is_drawn_against_what_it_may_be() {
 }
 
 fn line(mood: st_ui::control::Mood, name: &'static str, says: &str) -> Line {
-    Line { mood, name, says: says.into() }
+    Line { mood, name, says: says.into(), is_old: false }
 }
 
 #[test]
@@ -93,6 +93,9 @@ fn the_lines_are_those_of_stav_with_shorter_names() {
     let without = of(&with_signal(1, "lost", json!({})), None);
     assert_eq!(without, [line(Bad, "Obraz", "neprichádza"), line(Off, "Zvuk", "nedá sa zistiť")]);
     assert_eq!(comes(&[], Some(&there)), [], "the state is not there yet");
+    let gone = comes(&old(arrives(&state(json!({})), Some(&there), None)), Some(&there));
+    assert_eq!(gone.len(), 4);
+    assert!(gone.iter().all(|line| line.mood == Off && line.is_old), "nobody knows how it goes now");
 
     let dante = json!({"channels": ["L", "R"], "signal": "lost", "isTaken": true, "silent": 0});
     let out = departs(&state(json!({})), &sent(json!({"dante": dante})), NOW, &at);

@@ -90,6 +90,18 @@ fn the_picture_of_a_slot_is_the_one_that_the_strih_sent_for_it() {
     assert!(input.received >= 40 && input.shown >= 40, "{input:?}");
     assert_eq!(input.resends.map(|resends| resends.resend_hold_ms), Some(20));
 
+    // After some seconds it is known how well they are encoded.
+    let quality = loop {
+        let slot = ticks.wait().slot;
+        strih.picture(slot.back(DELAY));
+        send(&sender, slot);
+        if let Some(quality) = strih.input().quality {
+            break quality;
+        }
+        assert!(Instant::now() < end, "{:?}", strih.input());
+    };
+    assert_eq!((quality.bits_per_pixel, quality.lowest_in_hour), (4, 4));
+
     // It stops, and the last picture stays.
     drop(sender);
     let last = loop {

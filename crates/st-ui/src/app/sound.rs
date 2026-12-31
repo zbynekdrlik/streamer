@@ -126,6 +126,11 @@ impl Hearing {
         self.rules.with(Listen::is_on).then(|| self.side.get())
     }
 
+    /// Nothing is in the way, as far as it is known.
+    fn is_well(self) -> bool {
+        self.rules.with(|rules| words::unheard(rules.phase()).is_none())
+    }
+
     /// The key of the one that sounds ends it, and the other key changes to the other one.
     fn press(self, side: Side) {
         let is_other = self.side.get_untracked() != side;
@@ -203,19 +208,31 @@ impl Hearing {
 pub fn ListenKey(side: Side) -> impl IntoView {
     let hearing = expect_context::<Hearing>();
     let is_on = Memo::new(move |_| hearing.heard() == Some(side));
-    let says = move || if is_on.get() { side.heard() } else { "Počúvať" };
+    let says = move || match is_on.get() {
+        true => view! { <Says side/> }.into_any(),
+        false => view! { <b>"Počúvať"</b> }.into_any(),
+    };
     view! {
         <button
             class="listen"
+            class:silent=move || is_on.get() && !hearing.is_well()
             aria-pressed=move || is_on.get().to_string()
             aria-label=format!("Počúvať: {}", side.name())
             title="Počúvať v tomto prehliadači, vždy len jedno z dvoch"
             on:click=move |_| hearing.press(side)
         >
             <Headphones/>
-            <b>{says}</b>
+            {says}
         </button>
     }
+}
+
+/// What is heard, or that it is not.
+#[component]
+fn Says(side: Side) -> impl IntoView {
+    let hearing = expect_context::<Hearing>();
+    let does = move || if hearing.is_well() { "Počúvaš " } else { "Nepočuť " };
+    view! { <b><span>{does}</span>{side.within()}</b> }
 }
 
 #[component]
@@ -237,12 +254,13 @@ pub fn Heard() -> impl IntoView {
         view! {
             <button
                 class="heard"
+                class:silent=move || !hearing.is_well()
                 aria-label=format!("Prestať počúvať: {}", side.name())
                 title="Prestať počúvať"
                 on:click=move |_| hearing.press(side)
             >
                 <Headphones/>
-                <b>{side.heard()}</b>
+                <Says side/>
             </button>
         }
     };

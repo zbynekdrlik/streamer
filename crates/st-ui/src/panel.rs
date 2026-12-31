@@ -13,6 +13,8 @@ pub struct Line {
     pub mood: Mood,
     pub name: &'static str,
     pub says: String,
+    /// It is from before the connection was lost.
+    pub is_old: bool,
 }
 
 /// The lines of `facts` with these names, under a shorter one. `more` is said beside it where that is asked for.
@@ -21,7 +23,7 @@ fn lines<const N: usize>(facts: &[Fact], names: [(&str, &'static str, bool); N])
         let fact = facts.iter().find(|fact| fact.name == name)?;
         let more = Some(&fact.more).filter(|more| has_more && !more.is_empty());
         let says = more.map_or_else(|| fact.says.clone(), |more| format!("{}, {more}", fact.says));
-        Some(Line { mood: fact.mood, name: short, says })
+        Some(Line { mood: fact.mood, name: short, says, is_old: fact.is_old })
     };
     names.into_iter().filter_map(line).collect()
 }
@@ -29,12 +31,6 @@ fn lines<const N: usize>(facts: &[Fact], names: [(&str, &'static str, bool); N])
 /// `arrives` are those under Stav.
 pub fn comes(arrives: &[Fact], inputs: Option<&Inputs>) -> Vec<Line> {
     let picture = inputs.and_then(|it| it.picture.as_ref());
-    let lost = picture.and_then(unseen).map(|lost| Line {
-        // Those of the morning are over.
-        mood: Mood::Good,
-        name: "Stratené obrazy",
-        says: lost.to_string(),
-    });
     let mut all = lines(
         arrives,
         [
@@ -44,8 +40,11 @@ pub fn comes(arrives: &[Fact], inputs: Option<&Inputs>) -> Vec<Line> {
         ],
     );
     // The state may not be there yet, and then there are no others.
-    if let Some(lost) = lost.filter(|_| !all.is_empty()) {
-        all.insert(1, lost);
+    if let Some((lost, first)) = picture.and_then(unseen).zip(all.first()) {
+        let is_old = first.is_old;
+        // Those of the morning are over.
+        let mood = if is_old { Mood::Off } else { Mood::Good };
+        all.insert(1, Line { mood, name: "Stratené obrazy", says: lost.to_string(), is_old });
     }
     all
 }
@@ -111,8 +110,8 @@ pub const HIGH: u32 = 100;
 pub const LIMIT: u32 = 24;
 const SECONDS: usize = 60;
 
-/// A picture that took this part of its time is near the limit: 25 of 33 ms, as in vswitcher.
-const NEAR: f64 = 0.75;
+/// A picture that took so long is near the limit, as in vswitcher.
+const NEAR_MS: u32 = 25;
 
 /// `shares` are parts of the limit. The newest one is at the right edge.
 fn bars(shares: &[(f64, Tone)]) -> Vec<(Tone, String)> {
@@ -135,7 +134,7 @@ pub fn time(outputs: Option<&Outputs>, at: At<'_>) -> Option<Graph> {
     let outputs = outputs.filter(|it| !it.seconds.is_empty())?;
     let share = |second: &Second| f64::from(second.longest_ms) / f64::from(SLOT_MS);
     let tone = |second: &Second| match second.left_out {
-        0 if share(second) < NEAR => Tone::Calm,
+        0 if second.longest_ms < NEAR_MS => Tone::Calm,
         0 => Tone::Near,
         _ => Tone::Bad,
     };

@@ -322,6 +322,16 @@ fn what_goes_out_is_counted() {
 }
 
 #[test]
+fn only_a_picture_that_comes_has_a_quality() {
+    let mut bench = Bench::new();
+    let mut quality = |signal| {
+        bench.pretend(Pretended::Signal(SourceId::Pro, signal)).wait(1_000);
+        bench.world.inputs().picture.unwrap().quality.map(|it| (it.bits_per_pixel, it.lowest_in_hour))
+    };
+    assert_eq!([Signal::Ok, Signal::Lost].map(&mut quality), [Some((8, 8)), None]);
+}
+
+#[test]
 fn the_last_minute_is_told_second_by_second() {
     let mut bench = Bench::new();
     bench.wait(61_500);
@@ -332,7 +342,10 @@ fn the_last_minute_is_told_second_by_second() {
     // Two pictures fewer have fewer bits.
     let kbit: Vec<_> = seconds.iter().filter(|second| second.left_out == 0).map(|it| it.kbit).collect();
     assert!(kbit.iter().all(|kbit| *kbit == 18_999), "{kbit:?}");
-    assert!(seconds.iter().all(|second| (21..=26).contains(&second.longest_ms)));
+    // It goes on, so that the graph can be seen to move.
+    let longest: Vec<_> = seconds.iter().map(|second| second.longest_ms).collect();
+    let begins = [21, 23, 22, 26, 21].iter().cycle().take(65).copied().collect::<Vec<_>>();
+    assert!(begins.windows(60).any(|right| right == longest), "{longest:?}");
 }
 
 #[test]

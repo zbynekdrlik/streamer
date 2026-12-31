@@ -99,22 +99,95 @@ pub fn Films(children: Children) -> impl IntoView {
     let [preview, program] = [Part::PREVIEW, Part::PROGRAM].map(|part| live.part(part));
     provide_context(live);
     provide_context(Levels::start());
+    let large = Large::new();
     // Those who are inside have theirs by then.
     let children = children();
     live.start();
     let why = live.why();
     view! {
         <main class="cut">
-            <Film side=Side::Preview canvas=preview why/>
-            <Film side=Side::Program canvas=program why/>
+            <Film side=Side::Preview canvas=preview why large/>
+            <Film side=Side::Program canvas=program why large/>
             {children}
         </main>
     }
 }
 
+/// Which of the two is as large as the screen. The whole page goes there and the picture lies over it, so that a notice
+/// is seen then too. An iPhone lets no page do that, and there the picture is as large as the window.
+#[derive(Clone, Copy)]
+struct Large(RwSignal<Option<Side>>);
+
+impl Large {
+    fn new() -> Self {
+        let this = Self(RwSignal::new(None));
+        // The browser has a way out of its own, mostly the same key.
+        let ends = window_event_listener_untyped("fullscreenchange", move |_| {
+            if document().fullscreen_element().is_none() {
+                this.0.set(None);
+            }
+        });
+        let key = window_event_listener(leptos::ev::keydown, move |event| {
+            if event.key() == "Escape" {
+                this.show(None);
+            }
+        });
+        on_cleanup(move || {
+            ends.remove();
+            key.remove();
+            whole_screen(false);
+        });
+        this
+    }
+
+    fn is(self, side: Side) -> bool {
+        self.0.get() == Some(side)
+    }
+
+    fn show(self, side: Option<Side>) {
+        self.0.set(side);
+        whole_screen(side.is_some());
+    }
+}
+
+/// When the browser refuses it, the picture is as large as the window all the same.
+fn whole_screen(is_wanted: bool) {
+    let document = document();
+    if document.fullscreen_element().is_some() == is_wanted {
+        return;
+    }
+    if !is_wanted {
+        document.exit_fullscreen();
+    } else if let Some(page) = document.document_element() {
+        let _ = page.request_fullscreen();
+    }
+}
+
+/// The key in the corner of a picture.
+#[component]
+fn GrowKey(side: Side, large: Large) -> impl IntoView {
+    let is_large = Memo::new(move |_| large.is(side));
+    let does = move || if is_large.get() { "Zmenšiť" } else { "Zväčšiť" };
+    let title = move || if is_large.get() { "Späť na malý obraz (Esc)" } else { "Na celú obrazovku" };
+    let arrows = move || match is_large.get() {
+        true => "M9.5 4v5.5H4M14.5 4v5.5H20M9.5 20v-5.5H4M14.5 20v-5.5H20",
+        false => "M4 9.5V4h5.5M20 9.5V4h-5.5M4 14.5V20h5.5M20 14.5V20h-5.5",
+    };
+    view! {
+        <button
+            class="grow"
+            aria-label=move || format!("{}: {}", does(), side.name())
+            title=title
+            on:click=move |_| large.show(side.grown(large.0.get_untracked()))
+        >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d=arrows/></svg>
+        </button>
+    }
+}
+
 /// One of the two, with its meter.
 #[component]
-fn Film(side: Side, canvas: NodeRef<Canvas>, why: Memo<Option<String>>) -> impl IntoView {
+fn Film(side: Side, canvas: NodeRef<Canvas>, why: Memo<Option<String>>, large: Large) -> impl IntoView {
     let remote = expect_context::<Streamer>();
     let live = expect_context::<Live>();
     let film = remote.show(move |state| rules::film(state, side));
@@ -126,13 +199,19 @@ fn Film(side: Side, canvas: NodeRef<Canvas>, why: Memo<Option<String>>) -> impl 
         Side::Program => "film of-program",
     };
     view! {
-        <section class=class class:live=move || live.is_live() aria-label=side.name()>
+        <section
+            class=class
+            class:live=move || live.is_live()
+            class:large=move || large.is(side)
+            aria-label=side.name()
+        >
             <canvas node_ref=canvas aria-hidden="true"></canvas>
             <h2 class="tag">{side.name().to_uppercase()}<b>{name}</b></h2>
             <p class="stands-for" aria-hidden="true">{name}</p>
             {move || gone().map(|gone| view! { <p class="gone" role="note">{gone}</p> })}
             <Meter side/>
             <ListenKey side/>
+            <GrowKey side large/>
         </section>
     }
 }

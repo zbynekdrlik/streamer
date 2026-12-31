@@ -40,12 +40,21 @@ fn Sources() -> impl IntoView {
     let live = expect_context::<Live>();
     let keys = remote.show(rules::keys);
     let choose = move |source| {
-        let Some((command, turn)) = hand.try_update_value(|hand| hand.choose(source)) else { return };
+        let chosen = hand.try_update_value(|hand| hand.choose(source, steady_ms()));
+        let Some((command, turn)) = chosen else { return };
         is_ready.set(true);
         let answer = remote.ask(command);
         spawn_local(async move {
             answer.await;
-            hand.try_update_value(|hand| hand.is_heard(turn, steady_ms()));
+            let shown = remote.state.with_untracked(|state| state.as_deref().map(Shown::of));
+            let heard = |hand: &mut Hand| {
+                hand.is_heard(turn, shown?, steady_ms());
+                Some(hand.is_ready(steady_ms()))
+            };
+            // The page may show something else by now.
+            if let Some(now) = hand.try_update_value(heard).flatten() {
+                is_ready.try_set(now);
+            }
         });
     };
     let one = move |source: SourceId| {
@@ -99,8 +108,15 @@ fn Takes() -> impl IntoView {
     Effect::new(move |_| {
         if let Some(shown) = shown.get() {
             hand.update_value(|hand| hand.sees(shown, steady_ms()));
-            is_ready.set(hand.with_value(Hand::is_ready));
+            is_ready.set(hand.with_value(|hand| hand.is_ready(steady_ms())));
         }
+    });
+    // A choice does not count for ever.
+    let clock = expect_context::<Clock>();
+    Effect::new(move |_| {
+        clock.ms();
+        let now = hand.with_value(|hand| hand.is_ready(steady_ms()));
+        is_ready.maybe_update(|before| std::mem::replace(before, now) != now);
     });
     let runs = move || {
         let fade = fade.get()?;

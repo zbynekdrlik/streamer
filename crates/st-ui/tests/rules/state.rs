@@ -464,6 +464,10 @@ fn the_way_to_restreamer_can_be_too_slow() {
         way(&live, json!({"waitsMs": 500, "outages": 1})),
         (Bad, "mešká 0,5 s".into(), "1 výpadok".into())
     );
+    for without in ["connecting", "retrying"] {
+        let on = state(json!({"broadcast": {"on": true, "state": without}}));
+        assert_eq!(way(&on, json!({"outages": 1})), (Bad, "nie je".into(), "1 výpadok".into()));
+    }
     // What still waits when somebody has ended it is of no use.
     assert_eq!(way(&state(json!({})), json!({"waitsMs": 1900})).0, Off);
 }

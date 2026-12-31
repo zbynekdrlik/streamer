@@ -330,6 +330,35 @@ test('a choice on the Stream Deck opens the keys too', async ({ page, press, str
   await expect(next(page)).toHaveText(FIRST);
 });
 
+test('a key of which nothing comes opens nothing', async ({ page, press, streamer }) => {
+  // PRE is on the air already.
+  await press(key(page, 'PRE'));
+  await page.waitForTimeout(300);
+  await expect(next(page)).toHaveText(FIRST);
+  await cut(page).dispatchEvent('click');
+  await page.waitForTimeout(300);
+  expect(await streamer.state()).toMatchObject({ program: 'pre', preview: 'post' });
+});
+
+test('what was chosen long ago is chosen once more', async ({ page, press }) => {
+  await press(key(page, 'POST'));
+  await expect(next(page)).toHaveText('Do programu pôjde POST');
+  // What the page measures with. Its connection has nothing to do with it.
+  const passes = (minutes: number) =>
+    page.evaluate((ms) => {
+      const now = performance.now.bind(performance);
+      performance.now = () => now() + ms;
+    }, minutes * 60_000);
+  await passes(4.5);
+  await page.waitForTimeout(600);
+  await expect(next(page)).toHaveText('Do programu pôjde POST');
+  await passes(1);
+  await expect(next(page)).toHaveText(FIRST);
+  await press(key(page, 'POST'));
+  await press(cut(page));
+  await expect(key(page, 'POST')).toHaveAccessibleName('POST v programe');
+});
+
 test('the keys of a change are no larger than a finger needs, and nothing lies close to them', async ({ page }) => {
   const [first, second] = [(await fade(page).boundingBox())!, (await cut(page).boundingBox())!];
   for (const { width, height } of [first, second]) {

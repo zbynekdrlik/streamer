@@ -531,7 +531,7 @@ mod tests {
     }
 
     /// Answers each question with the next of these.
-    async fn clock(answers: &'static [&'static str]) -> Clock {
+    async fn dsync(answers: &'static [&'static str]) -> SocketAddr {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -543,20 +543,30 @@ mod tests {
                 asked.write_all(format!("HTTP/1.0 200 OK\r\n\r\n{text}").as_bytes()).await.unwrap();
             }
         });
-        Clock { address: Some(address), last: None }
+        address
     }
 
     #[tokio::test]
     async fn who_keeps_the_clock_says_whether_it_goes_right() {
-        let mut clock =
-            clock(&[r#"{"offset_ns": 5, "is_locked": true}"#, r#"{"is_locked": false}"#, "{}"]).await;
+        let (told, _here) = listen();
+        const LOCKED: &str = r#"{"offset_ns": 5, "is_locked": true}"#;
+        let address = dsync(&[LOCKED, LOCKED, r#"{"is_locked": false}"#, "{}"]).await;
+        let mut clock = Clock { address: Some(address), last: None };
         let mut said = Vec::new();
-        for _ in 0..4 {
+        for _ in 0..5 {
             said.push(clock.now().await);
             assert_eq!(clock.now().await, said[said.len() - 1], "many who ask, ask once");
             clock.last.as_mut().unwrap().0 -= FRESH;
         }
-        assert_eq!(said, [Some(true), Some(false), None, None]);
+        assert_eq!(said, [Some(true), Some(true), Some(false), None, None]);
+        // Each is told when it begins.
+        assert_eq!([": the clock goes right", "does not go right", "nobody says"].map(told), [1, 1, 1]);
+    }
+
+    #[tokio::test]
+    async fn the_computer_is_asked_where_its_clock_is_said_to_be() {
+        let address = dsync(&[r#"{"is_locked": true}"#]).await;
+        assert_eq!(Pulse::here(address).now().await.clock_locked, Some(true));
     }
 
     #[test]
@@ -579,14 +589,21 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_driver_that_hangs_is_asked_once_and_heard_when_it_answers() {
+    /// How often the log says something from now on, as long as the second one lives.
+    fn listen() -> (impl Fn(&str) -> usize, tracing::subscriber::DefaultGuard) {
         let log = Log::default();
         let to = log.clone();
-        let subscriber = tracing_subscriber::fmt().with_writer(move || to.clone()).finish();
-        let _here = tracing::subscriber::set_default(subscriber);
-        let told =
-            |words: &str| String::from_utf8(log.0.lock().unwrap().clone()).unwrap().matches(words).count();
+        let subscriber = tracing_subscriber::fmt().with_ansi(false).with_writer(move || to.clone()).finish();
+        let here = tracing::subscriber::set_default(subscriber);
+        let told = move |words: &str| {
+            String::from_utf8(log.0.lock().unwrap().clone()).unwrap().matches(words).count()
+        };
+        (told, here)
+    }
+
+    #[tokio::test]
+    async fn a_driver_that_hangs_is_asked_once_and_heard_when_it_answers() {
+        let (told, _here) = listen();
         let folder = Pretended::new();
         let pipe = folder.0.path().join("proc/stat");
         // Whoever reads it waits until somebody writes.

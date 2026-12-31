@@ -139,8 +139,7 @@ impl Departures {
 
 /// Not always the same, so that a page can be seen to go on.
 fn took(place: u64) -> Duration {
-    let longest = [21, 23, 22, 26, 21][(place / 30 % 5) as usize];
-    Duration::from_millis(if place % 30 == 7 { longest } else { TAKES_MS.into() })
+    Duration::from_millis([21, 23, 22, 26, 21][(place / 30 % 5) as usize])
 }
 
 fn encoding() -> Encoding {

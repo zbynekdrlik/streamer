@@ -375,12 +375,16 @@ pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact>
             0 => "bez výpadku".into(),
             outages => words::gaps(outages.into()),
         };
+        let is_live = state.broadcast.state == OnAir::Live;
         let (mood, says) = match it.broadcast.waits_ms {
             _ if !state.broadcast.on => (Mood::Off, "nevysiela sa".into()),
+            _ if !is_live => (Mood::Bad, "nie je".into()),
             0..WAITS_MS => (Mood::Good, "stíha".into()),
             waits => (Mood::Bad, format!("mešká {}", words::seconds(waits))),
         };
-        Fact::new(mood, "Spojenie s restreamerom", says).about("či všetko odíde hneď").more(more)
+        // That there is none the first line says too.
+        let fact = Fact::new(mood, "Spojenie s restreamerom", says);
+        fact.about("či všetko odíde hneď").more(more).told(!is_live)
     });
     [Some(broadcast), Some(recording), Some(ndi), back, Some(pictures), way].into_iter().flatten().collect()
 }

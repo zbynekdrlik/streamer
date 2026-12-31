@@ -47,6 +47,7 @@ test('what is heard is said on the other pages too, and can be ended there', asy
   await expect(heard).toHaveCount(0);
   await press(link('Stav'));
   await expect(heard).toHaveText('Počúvaš program');
+  await expect(heard.getByText('program')).toBeVisible();
   await press(heard);
   await expect(heard).toHaveCount(0);
   await press(link('Ovládanie'));
@@ -64,9 +65,13 @@ test('that listening broke off is said once, however often it is tried again', a
   });
   await press(page.getByRole('button', { name: 'Počúvať: Program' }));
   await expect.poll(() => played(page)).toBeGreaterThan(20);
+  const key = page.getByRole('button', { name: 'Počúvať: Program' });
+  await expect(key).toHaveText('Počúvaš program');
   isCut = true;
   for (const socket of open) await socket.close();
   await expect(message).toContainText('Počúvanie vypadlo');
+  // The key does not say that something is heard.
+  await expect(key).toHaveText('Nepočuť program');
   const said = await page.evaluate(async () => {
     const message = document.querySelector('.ws-message')!;
     let times = 0;

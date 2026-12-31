@@ -111,12 +111,68 @@ test('the longest notice hides nothing of Stav', async ({ page, streamer }) => {
   await expect(page.getByRole('navigation')).toBeInViewport({ ratio: 1 });
 });
 
-test('the figures are on the same screen as the keys', async ({ page }) => {
+test.describe('on the screen of a computer', () => {
+  // With the three times finer picture of a phone these sizes are slow to draw.
+  test.use({ deviceScaleFactor: 1 });
+
   for (const size of [{ width: 1920, height: 1080 }, { width: 1920, height: 940 }, { width: 1600, height: 900 }]) {
-    await page.setViewportSize(size);
-    await fits(page);
-    await expect(page.getByRole('region', { name: 'Štatistiky' }), JSON.stringify(size)).toBeInViewport({ ratio: 1 });
+    test(`the figures are beside the keys at ${size.width}x${size.height}`, async ({ page }) => {
+      await page.setViewportSize(size);
+      await fits(page);
+      await expect(page.getByRole('region', { name: 'Štatistiky' })).toBeInViewport({ ratio: 1 });
+    });
   }
+});
+
+/** Nothing lies over the middle of it. */
+const isFree = (what: Locator) =>
+  what.evaluate((it) => {
+    const { left, right, top, bottom } = it.getBoundingClientRect();
+    return it.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+  });
+
+test('each picture can be as large as the screen, and small again', async ({ page, press, streamer }) => {
+  const grow = (name: string) => page.getByRole('button', { name: `Zväčšiť: ${name}` });
+  const shrink = (name: string) => page.getByRole('button', { name: `Zmenšiť: ${name}` });
+  const cut = page.locator('.take', { hasText: 'Cut' });
+  for (const name of ['Program', 'Náhľad']) {
+    const film = page.getByRole('region', { name });
+    const before = (await film.boundingBox())!;
+    expect(await isFree(grow(name))).toBe(true);
+    await press(grow(name));
+    await expect(shrink(name)).toBeVisible();
+    // The other one and all keys of a change are away.
+    await expect(cut).toBeHidden();
+    await expect(page.getByRole('button', { name: /^Zväčšiť/ })).toBeHidden();
+    const fills = async () => {
+      const window = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+      const { width, height } = (await film.boundingBox())!;
+      const isWhole = Math.abs(width - window.width) < 2 || Math.abs(height - window.height) < 2;
+      return isWhole && width <= window.width + 1 && height <= window.height + 1 && Math.abs(width / height - 16 / 9) < 0.02;
+    };
+    await expect.poll(fills).toBe(true);
+    await press(shrink(name));
+    await expect(cut).toBeVisible();
+    await expect.poll(() => film.boundingBox()).toEqual(before);
+    expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
+  }
+
+  // Whoever looks at one picture sees too that something is wrong.
+  await press(grow('Program'));
+  await streamer.signal('post', 'lost');
+  const notice = page.getByRole('alert').getByRole('link');
+  await expect(notice).toHaveText('POST nemá obraz (je v náhľade)');
+  expect(await isFree(notice)).toBe(true);
+  expect(await isFree(shrink('Program'))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(grow('Program')).toBeVisible();
+  await expect(cut).toBeVisible();
+  // It leads to Stav, and that is no page as large as the screen.
+  await press(grow('Program'));
+  await expect(shrink('Program')).toBeVisible();
+  await press(notice);
+  await expect(page.getByRole('region', { name: 'Prichádza' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
 });
 
 test('a long notice does not move the keys of a tablet', async ({ page, streamer }) => {

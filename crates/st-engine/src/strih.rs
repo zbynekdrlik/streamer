@@ -239,6 +239,16 @@ mod tests {
         assert_eq!(told([(20, 6); 3])[2], Some((6, 6)));
         // One busy second makes it no other one.
         assert_eq!(told([(30, 8), (30, 8), (30, 8), (30, 4), (30, 8)])[4], Some((8, 8)));
+        assert_eq!(told([(30, 4), (30, 8), (30, 5), (30, 7), (30, 6)])[4], Some((6, 6)));
+    }
+
+    #[test]
+    fn pictures_whose_size_nobody_knows_have_no_quality() {
+        let mut grade = Grade::default();
+        for second in 1..=5 {
+            grade.second(Volume { pictures: 30 * second, bytes: 1000 * second, pixels: 0 });
+        }
+        assert_eq!(grade.told(), None);
     }
 
     #[test]
@@ -253,6 +263,10 @@ mod tests {
         // A sender begins at the lowest one, and that is no fall.
         let begins = || repeat_n((30, 4), 50).chain(repeat_n((30, 8), 50));
         assert_eq!(told(begins()).last(), Some(&Some((8, 8))));
+        // It has a minute for its way up.
+        let lowest =
+            |low| told(repeat_n((30, 4), low).chain(repeat_n((30, 8), 10))).last().copied().flatten();
+        assert_eq!([lowest(58), lowest(59)], [Some((8, 8)), Some((8, 4))]);
         let falls = || begins().chain(repeat_n((30, 5), 5));
         assert_eq!(told(falls()).last(), Some(&Some((5, 5))));
         let after = |seconds| told(falls().chain(repeat_n((30, 8), seconds))).last().copied().flatten();

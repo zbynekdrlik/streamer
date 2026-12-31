@@ -216,7 +216,7 @@ What nobody has changed is as the computer says it, in the options of `streamer-
 
 ### PRO is for people
 
-What starts streamer names the clients through which people work: the Stream Deck and the operator's page. Every other client is a tool, also one that does not say its name. A program that passes on what a person pressed in it does so under a name of its own that is among them. So `dcontroller` is a tool, and `dcontroller-page` the person who has confirmed a correction of the sound (`soundMs`) on dcontroller's page.
+What starts streamer names the clients through which people work: the Stream Deck and the operator's page. Every other client is a tool, also one that does not say its name. A program that passes on what a person pressed in it does so under a name of its own that is among them. So `dcontroller` is a tool, and `dcontroller-page` the person who has confirmed a correction of the sound (`soundMs`) on dcontroller's page. That program gets the name mcontrol, so `mcontrol-page` is the same person.
 
 A tool works with `test`. It gets `people_only` for everything else that would touch people's work:
 
@@ -273,7 +273,7 @@ By hand it begins and ends at any time. Without a broadcast only a hand ends it,
 Beside the API streamer serves the contract of the rig's services, version 2 (`docs/rig-service-contract.md` in zbynekdrlik/dcontroller). Everybody may read it; whoever controls or shows streamer takes the API.
 
 - `GET /api/status`: `health` is `bad` with the alerts `broadcast_down` and `recording_failed`, or when streamer does not answer; `warn` with every other alert, when NDI does not go, when one of the [programs](#the-computer) ended and is started again or does not run, or when nobody knows how they run or which computer it is. It comes within two seconds also when the engine or systemd hangs. `problems` says each of them for people, in Slovak. `switchable` is `false`: one command of mediabox changes between OBS and streamer. `https` is there when the page has a public name: the name, `until` when its certificate is good (in seconds since 1970) and the `error`, which is one of the `problems` too.
-- `GET /api/config`: the settings, with an `ETag`. `PUT /api/config` takes all of them with `If-Match`: 412 when somebody has changed them since, 400 with the field when one is wrong, 403 for a tool while PRO is on the air or anything is broadcast or recorded. `GET /api/schema` describes them. There `soundMs` has `"x-live": true` while `dcontroller-page` is [among the people](#pro-is-for-people): dcontroller may then offer to put a late sound right during a broadcast. They are the same [settings](#settings) as in the API, where a client changes one of them without the others.
+- `GET /api/config`: the settings, with an `ETag`. `PUT /api/config` takes all of them with `If-Match`: 412 when somebody has changed them since, 400 with the field when one is wrong, 403 for a tool while PRO is on the air or anything is broadcast or recorded. `GET /api/schema` describes them. There `soundMs` has `"x-live": true` while `dcontroller-page` or `mcontrol-page` is [among the people](#pro-is-for-people): dcontroller may then offer to put a late sound right during a broadcast. They are the same [settings](#settings) as in the API, where a client changes one of them without the others.
 
 ```json config
 { "version": 2, "fadeMs": 2000, "pre": "http://presenter.lan/stream/pre", "post": "http://presenter.lan/stream/post", "tailMs": 30000, "keepFreeGb": 5, "soundMs": 147 }

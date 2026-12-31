@@ -46,7 +46,7 @@ Nothing here knows OBS. That one is stopped before the other starts, and that ne
 
   - `--pre ADDRESS` and `--post ADDRESS`, the pages of Presenter. A `%` in an address is written as it is;
   - `--keep-free-gb 20`, when something else than 5 GB of the disk with the recordings has to stay free.
-  - `--people companion,page,dcontroller-page`, the names under which people work: the Stream Deck, the page of streamer, and the button on dcontroller's page that puts a late sound right during a broadcast. Without this it is the first two, and that button gets a `403`.
+  - `--people companion,page,dcontroller-page,mcontrol-page`, the names under which people work: the Stream Deck, the page of streamer, and the button on dcontroller's page that puts a late sound right during a broadcast, by the old and the new name of dcontroller. Without this it is the first two, and that button gets a `403`.
 
   With an address that is none, or a number out of its bounds, the engine does not start, and the log says why.
 

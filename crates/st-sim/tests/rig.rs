@@ -366,18 +366,20 @@ async fn the_schema_says_whether_a_late_sound_may_be_put_right_live() {
     let address = simulator(None).await;
     assert_eq!(live(&get(address, "/api/schema").await), None, "nobody named dcontroller's page here");
 
-    let address = simulator_of(&["companion", "dcontroller-page"], None).await;
-    post(address, "/program", json!({"source": "pro", "kind": "cut"})).await;
-    post(address, "/broadcast", json!({"on": true})).await;
-    let schema = get(address, "/api/schema").await;
-    assert_eq!(live(&schema), Some(json!(true)));
-    assert_eq!(schema.to_string().matches("x-live").count(), 1, "it is the sound only");
-    for (client, status) in [("dcontroller", 403), ("dcontroller-page", 200)] {
-        let headers = format!("if-match: *\r\nx-client: {client}\r\n");
-        let new = Some(other("soundMs", 90));
-        assert_eq!(fetch(address, "PUT", "/api/config", &headers, new).await.0, status, "{client}");
+    for (tool, page) in [("dcontroller", "dcontroller-page"), ("mcontrol", "mcontrol-page")] {
+        let address = simulator_of(&["companion", page], None).await;
+        post(address, "/program", json!({"source": "pro", "kind": "cut"})).await;
+        post(address, "/broadcast", json!({"on": true})).await;
+        let schema = get(address, "/api/schema").await;
+        assert_eq!(live(&schema), Some(json!(true)), "{page}");
+        assert_eq!(schema.to_string().matches("x-live").count(), 1, "it is the sound only");
+        for (client, status) in [(tool, 403), (page, 200)] {
+            let headers = format!("if-match: *\r\nx-client: {client}\r\n");
+            let new = Some(other("soundMs", 90));
+            assert_eq!(fetch(address, "PUT", "/api/config", &headers, new).await.0, status, "{client}");
+        }
+        assert_eq!(get(address, "/api/v1/state").await["broadcast"]["on"], true);
     }
-    assert_eq!(get(address, "/api/v1/state").await["broadcast"]["on"], true);
 
     // The form is made from it also when the engine does not answer. Nothing is taken then.
     let (link, _) = Link::new();

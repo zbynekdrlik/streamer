@@ -340,13 +340,13 @@ async fn change(
     }
 }
 
-/// As dcontroller calls itself when it passes on what a person has confirmed on its page.
-const PRESSED: &str = "dcontroller-page";
-
 /// The sound may be put right during a broadcast. dcontroller has a button for it only when this says so, and then it
-/// must not be refused. Nobody can press it when the engine does not answer.
+/// must not be refused. Nobody can press it when the engine does not answer. A press on its page comes from
+/// `dcontroller-page`, or `mcontrol-page` when that program has its new name.
 async fn schema(Shared(rig): Shared<App>) -> Json<Value> {
-    let is_live = rig.counts.link.ask(Ask::IsPerson { client: PRESSED.into() }).await.unwrap_or(false);
+    let is_person = |name: &str| rig.counts.link.ask::<bool>(Ask::IsPerson { client: name.into() });
+    let (old, new) = tokio::join!(is_person("dcontroller-page"), is_person("mcontrol-page"));
+    let is_live = [old, new].into_iter().flatten().any(|is_person| is_person);
     let number = |title: &str, unit: &str, all: RangeInclusive<u32>| {
         let (least, most) = all.into_inner();
         json!({"type": "integer", "title": title, "unit": unit, "minimum": least, "maximum": most})

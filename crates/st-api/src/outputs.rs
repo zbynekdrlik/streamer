@@ -168,13 +168,6 @@ pub struct OutputBack {
     pub fault_at_ms: Option<u64>,
 }
 
-impl OutputBack {
-    /// It grows with each fault.
-    pub fn faults(&self) -> u64 {
-        self.missing + self.late + self.damaged + self.silent_ms
-    }
-}
-
 /// From where the output comes back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -187,26 +180,4 @@ pub enum BackFrom {
     #[serde(other)]
     #[schemars(skip)]
     Unknown,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn each_fault_of_the_output_counts() {
-        let back = OutputBack {
-            since_ms: 100,
-            from: None,
-            pictures: 200,
-            missing: 1,
-            late: 2,
-            damaged: 4,
-            silent_ms: 8,
-            unseen: 400,
-            unseen_at_ms: None,
-            fault_at_ms: None,
-        };
-        assert_eq!(back.faults(), 15);
-    }
 }

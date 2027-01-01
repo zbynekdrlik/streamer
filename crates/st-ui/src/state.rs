@@ -397,8 +397,7 @@ fn output(state: &State, back: Option<&OutputBack>, now_ms: u64, at: At<'_>) -> 
         false if has_looked => Mood::Good,
         false => Mood::Off,
     };
-    let last = it.fault_at_ms.filter(|_| it.faults() > 0);
-    let last = last.map(|last| format!("naposledy {}", words::on(&at(last))));
+    let last = it.fault_at_ms.map(|last| format!("naposledy {}", words::on(&at(last))));
     let unseen = (it.unseen > 0).then(|| words::unseen(it.unseen));
     let more: Vec<_> = words::faults(it).into_iter().chain(last).chain(unseen).collect();
     // As with a picture that was left out: once is over, and it is seen in the picture itself.

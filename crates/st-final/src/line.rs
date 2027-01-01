@@ -12,9 +12,9 @@ use crate::track::Track;
 /// sees it here either. For the sound it is [`SOUND`] less.
 pub const DELAY: i64 = 6;
 
-/// When nothing was as early as it used to be for so many slots after something was late, that is no hiccup: the way got
-/// longer, and the time is taken anew. So it is when all of it comes so much earlier. Sound comes up to so many slots
-/// after the picture of its slot, and is late before that is.
+/// So many slots after something was late the time is taken anew, from what was the earliest since then. After a hiccup
+/// that is the same one, and else the way got longer. So it is when all of it comes so much earlier. Sound comes up to so
+/// many slots after the picture of its slot, and is late before that is.
 const ALWAYS: i64 = 60;
 const EARLY: i64 = 3;
 const SOUND: i64 = 2;
@@ -123,8 +123,7 @@ impl Line {
         self.early = (shift - wish >= EARLY).then(|| self.early.unwrap_or(next.now));
         let is_always = |since| next.now - since >= ALWAYS;
         let longer = self.late.take_if(|(since, _)| is_always(*since)).map(|(_, least)| least);
-        let other =
-            longer.filter(|least| *least > shift).or(self.early.is_some_and(is_always).then_some(wish));
+        let other = longer.or(self.early.is_some_and(is_always).then_some(wish));
         self.shift = Some(if let Some(other) = other {
             (self.begun, self.late, self.early) = (None, None, None);
             self.is_settled = false;

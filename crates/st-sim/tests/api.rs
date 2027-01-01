@@ -3,7 +3,7 @@
 mod common;
 
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use common::{Client, fetch, get, post, pretend};
@@ -12,6 +12,7 @@ use st_api::{AlertCode, OnAir, Settings, Signal, SourceId, State, Writing};
 use st_core::Setup;
 use st_server::{Ears, Engine, Eyes, Identity, Pulse, Returns};
 use tokio::net::TcpListener;
+use tokio::time::sleep;
 
 async fn simulator() -> SocketAddr {
     let setup = Setup {
@@ -118,6 +119,27 @@ async fn every_command_works_over_http() {
     let state = state().await;
     assert_eq!((&state["broadcast"]["on"], &state["recording"]["on"]), (&true.into(), &true.into()));
     assert_eq!(state["recording"]["by"], "companion");
+}
+
+/// A command has an answer and makes a change, two small messages. The second one must not wait until the client has
+/// confirmed the first, which takes 40 ms.
+#[tokio::test]
+async fn a_press_is_seen_at_once() {
+    let mut page = Client::connect(simulator().await).await;
+    page.hello("page").await;
+    page.until("the state", |_| true).await;
+    let mut lasted = Vec::new();
+    for source in [SourceId::Test, SourceId::Post].into_iter().cycle().take(11) {
+        // So long that nothing is on its way any more.
+        sleep(Duration::from_millis(60)).await;
+        let asked = Instant::now();
+        page.run("preview", json!({"source": source})).await;
+        page.until("it is in the preview", |state| state.preview == source).await;
+        lasted.push(asked.elapsed());
+    }
+    lasted.sort();
+    // One in the middle, because the computer does something else now and then.
+    assert!(lasted[5] < Duration::from_millis(25), "{lasted:?}");
 }
 
 #[tokio::test]

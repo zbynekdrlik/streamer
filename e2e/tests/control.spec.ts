@@ -291,72 +291,42 @@ test('without a connection the page says so, and it comes back by itself', async
 
 /** Beside the keys stands what they would do. */
 const next = (page: Page) => page.locator('.next');
-const FIRST = 'Najprv vyber, čo má ísť do programu';
 
-test('a stray press changes nothing and says why', async ({ page, press, streamer }) => {
-  const message = page.locator('.ws-message');
-  await expect(next(page)).toHaveText(FIRST);
-  for (const change of [cut, fade]) {
-    await expect(change(page)).toHaveAttribute('aria-disabled', 'true');
-    await change(page).dispatchEvent('click');
-    await expect(message).toContainText(FIRST);
-  }
-  expect(await streamer.state()).toMatchObject({ program: 'pre', preview: 'post', transition: { active: false } });
-
-  // Whoever chooses means it, and that is for one change.
-  await press(key(page, 'POST'));
+test('Fade and Cut take what is in the preview, whenever it got there', async ({ page, press, streamer }) => {
+  // The page was just opened and nobody has chosen anything.
   await expect(next(page)).toHaveText('Do programu pôjde POST');
-  await expect(cut(page)).not.toHaveAttribute('aria-disabled');
   await press(cut(page));
   await expect(key(page, 'POST')).toHaveAccessibleName('POST v programe');
-  await expect(next(page)).toHaveText(FIRST);
+  await expect(next(page)).toHaveText('Do programu pôjde PRE');
+  // Hours later it is the same. What the page measures with is set, its connection has nothing to do with it.
+  await page.evaluate(() => {
+    const now = performance.now.bind(performance);
+    performance.now = () => now() + 3 * 60 * 60_000;
+  });
   await page.waitForTimeout(600);
-  await cut(page).dispatchEvent('click');
-  await page.waitForTimeout(300);
-  expect((await streamer.state()).program).toBe('post');
+  await press(fade(page));
+  await fades(page);
+  await expect(next(page)).toHaveText('Fade ide, Cut ho ukončí');
+  await press(cut(page));
+  await fades(page, false);
+  expect(await streamer.state()).toMatchObject({ program: 'pre', preview: 'post' });
+  await expect(page.locator('.ws-message')).not.toHaveClass(/ws-seen/);
 });
 
-test('a choice on the Stream Deck opens the keys too', async ({ page, press, streamer }) => {
-  await expect(next(page)).toHaveText(FIRST);
+test('what was chosen on the Stream Deck goes out too', async ({ page, press, streamer }) => {
   await streamer.command('preview', { source: 'pro' });
   await expect(next(page)).toHaveText('Do programu pôjde PRO');
   await page.waitForTimeout(600);
   await press(cut(page));
   await expect(key(page, 'PRO')).toHaveAccessibleName('PRO v programe');
-  await streamer.command('take', { kind: 'fade', durationMs: 10_000 });
-  await expect(next(page)).toHaveText('Fade ide, Cut ho ukončí');
-  await press(cut(page));
-  await fades(page, false);
-  await expect(next(page)).toHaveText(FIRST);
 });
 
-test('a key of which nothing comes opens nothing', async ({ page, press, streamer }) => {
-  // PRE is on the air already.
-  await press(key(page, 'PRE'));
-  await page.waitForTimeout(300);
-  await expect(next(page)).toHaveText(FIRST);
-  await cut(page).dispatchEvent('click');
-  await page.waitForTimeout(300);
-  expect(await streamer.state()).toMatchObject({ program: 'pre', preview: 'post' });
-});
-
-test('what was chosen long ago is chosen once more', async ({ page, press }) => {
-  await press(key(page, 'POST'));
+test('a double click is one change', async ({ page, streamer }) => {
   await expect(next(page)).toHaveText('Do programu pôjde POST');
-  // What the page measures with. Its connection has nothing to do with it.
-  const passes = (minutes: number) =>
-    page.evaluate((ms) => {
-      const now = performance.now.bind(performance);
-      performance.now = () => now() + ms;
-    }, minutes * 60_000);
-  await passes(4.5);
-  await page.waitForTimeout(600);
-  await expect(next(page)).toHaveText('Do programu pôjde POST');
-  await passes(1);
-  await expect(next(page)).toHaveText(FIRST);
-  await press(key(page, 'POST'));
-  await press(cut(page));
+  await cut(page).dblclick();
   await expect(key(page, 'POST')).toHaveAccessibleName('POST v programe');
+  await page.waitForTimeout(600);
+  expect((await streamer.state()).program).toBe('post');
 });
 
 test('the keys of a change are no larger than a finger needs, and nothing lies close to them', async ({ page }) => {

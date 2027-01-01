@@ -166,7 +166,7 @@ async fn listen(source: &Source, inner: &Inner, is_told: &mut bool) -> Result<()
         let levels = Levels { program: inner.loudest.look(), preview: Some(meter.hear(&heard.preview)) };
         // Nobody may be there any more.
         let _ = inner.levels.send(serde_json::to_string(&levels)?.into());
-        if inner.preview.packets.receiver_count() > 0 {
+        if inner.preview.packets.receiver_count() != 0 {
             inner.preview.say(voice.get_or_insert_default(), heard.at_ns(), &heard.preview);
         } else {
             voice = None;

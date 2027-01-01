@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::f32::consts::TAU;
+use std::ops::Range;
 use std::sync::Arc;
 
 use st_beside::back::{Comes, Counts};
@@ -363,6 +364,9 @@ fn a_way_that_gets_a_little_longer_lets_no_sound_be_missing_for_long() {
         rig.takes += longer;
         let settles = last(&rig.steps(100));
         let turns = rig.steps(600);
+        // While the sound is there in time nothing has to change.
+        let shift = if longer <= DELAY - 2 { 1 + DELAY } else { rig.takes + DELAY };
+        assert_eq!(places(turns.last().unwrap()), [rig.passed() - 1 - shift], "{longer} slots");
         assert_eq!(last(&turns).silent, settles.silent, "{longer} slots");
         assert!(turns.iter().all(|it| it.pictures.len() == 1 && is_heard(it)), "{longer} slots");
     }
@@ -520,7 +524,7 @@ fn what_the_decoder_says_is_counted() {
 
 #[test]
 fn a_page_that_is_held_up_blames_nobody_for_it() {
-    for (slots, reads_late) in [(1, false), (16, false), (30, true), (80, true)] {
+    for (slots, reads_late) in [(1, false), (16, false), (5, true), (30, true), (80, true)] {
         let mut rig = Rig::new();
         rig.broadcasts(1);
         rig.steps(70);
@@ -557,6 +561,30 @@ fn what_is_wrong_while_the_page_has_time_again_is_counted() {
     let Counts { missing, late, silent, .. } = last(&turns);
     assert_eq!((missing, late), (2, 0));
     assert!(silent.abs_diff(2 * PICTURE as u64) <= 1024, "{silent}");
+}
+
+/// What was due until so many slots later may come late because of that, and what is due from then on may not.
+#[test]
+fn what_comes_late_after_the_page_was_held_up_counts_from_one_slot_on() {
+    for (first, late) in [(55, 0), (56, 1)] {
+        let mut output = Output::default();
+        let mut turn = |next: Next, places: Range<i64>| {
+            if next.first < next.now {
+                output.held_up(next);
+            }
+            for slot in places {
+                let packet = Packet::Picture(Picture { slot, is_key: slot % 30 == 0, data: vec![] });
+                output.written(next, Written { run: None, packet });
+            }
+            (next.first..=next.now).map(|slot| output.turn(slot, false).counts.late).last().unwrap()
+        };
+        let at = |slot| Next { first: slot, now: slot };
+        (0..40).for_each(|slot| assert_eq!(turn(at(slot), slot..slot + 1), 0));
+        let waits = first - DELAY - 1;
+        assert_eq!(turn(Next { first: 40, now: 50 }, 40..waits), 0);
+        (51..first).for_each(|slot| assert_eq!(turn(at(slot), 0..0), 0));
+        assert_eq!(turn(at(first), waits..first), late, "the one of slot {} comes in {first}", first - 1);
+    }
 }
 
 #[test]
@@ -634,6 +662,20 @@ fn a_page_that_is_held_up_when_a_broadcast_begins_waits_for_it_as_long() {
         assert_eq!(faults(&turns), Counts::default(), "{slots}");
         assert_eq!(turns.last().unwrap().comes, Comes::FromRestreamer);
     }
+}
+
+#[test]
+fn a_page_that_is_held_up_while_it_waits_waits_as_many_slots_as_it_sees() {
+    let mut rig = Rig::new();
+    rig.steps(100);
+    (rig.run, rig.tags) = (Some(1), None);
+    rig.steps(20);
+    (0..30).for_each(|_| rig.engine());
+    // The last one of them has its time.
+    rig.page();
+    let waits = rig.steps(PATIENCE - 21);
+    assert!(waits.iter().all(|it| it.comes == Comes::FromEngine));
+    assert_eq!(rig.step().comes, Comes::No);
 }
 
 /// Nobody waits for restreamer any more then, so the picture of the encoders must not come again.

@@ -357,6 +357,21 @@ fn only_a_connection_that_is_lost_is_an_outage() {
 }
 
 #[test]
+fn no_picture_comes_back_in_an_outage() {
+    let mut bench = Bench::new();
+    let mut came = |bench: &mut Bench| {
+        let before = bench.world.back(0, Vec::new).counts.pictures;
+        bench.wait(1_000);
+        bench.world.back(0, Vec::new).counts.pictures - before
+    };
+    assert_eq!(came(&mut bench), 30, "what the encoders write");
+    bench.broadcast(true).wait(1_000);
+    assert_eq!(came(&mut bench), 30);
+    bench.pretend(Pretended::Restreamer(false)).wait(1_000);
+    assert_eq!(came(&mut bench), 0);
+}
+
+#[test]
 fn the_output_comes_back_from_where_it_goes() {
     let mut bench = Bench::new();
     let comes = |bench: &Bench| {

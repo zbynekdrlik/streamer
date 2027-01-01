@@ -19,9 +19,10 @@ use st_api::{
 use st_beside::pages::Wants;
 use st_beside::reel::Room;
 use st_beside::sound::{Sounds, sounds};
+use st_beside::written::{Run, Writings, Written, writings};
 use st_core::{Now, Setup};
 use st_desk::Desk;
-use st_engine::{Engine, KEY_MS, Maker, Out, Pictures, Shown, Sources, Way};
+use st_engine::{Engine, KEY_MS, Maker, Out, Packets, Pictures, Shown, Sources, Way};
 use st_picture::{Picture, Plan, Program, Share, Size, cpu};
 use st_send::{Packet, Queue};
 use st_sound::{Frame, PICTURE};
@@ -118,7 +119,7 @@ impl Sources for Shared {
 /// As the card does it, but on the processor and small.
 struct Small {
     encoder: Encoder,
-    queues: [Arc<Queue>; 2],
+    packets: Packets,
     rig: Shared,
 }
 
@@ -160,7 +161,7 @@ impl Maker<u8> for Small {
         }
         let data = self.encoder.encode(&yuv)?.to_vec();
         let packet = Packet::Picture(st_send::Picture { slot: number, is_key, data });
-        self.queues.iter().for_each(|queue| queue.put(packet.clone()));
+        self.packets.put(packet);
         Ok(())
     }
 
@@ -203,6 +204,7 @@ struct Bench {
     free: watch::Receiver<u64>,
     pages: watch::Receiver<Wants>,
     sounds: Sounds,
+    writings: Writings,
     slot: u64,
     /// Slots since the start, also those that were missed.
     passed: u64,
@@ -231,7 +233,7 @@ impl Bench {
         let ((want, wanted), (tell, told)) = (watch::channel(None), watch::channel(None));
         let air = Way { queue: Arc::clone(&queue), wanted: want, told };
         let ((want, to_record), (tell_file, told)) = (watch::channel(None), watch::channel(None));
-        let sounds = sounds();
+        let (sounds, writings) = (sounds(), writings());
         let reel_way = Way { queue: Arc::clone(&reel), wanted: want, told };
         let (room, told) = watch::channel(None);
         let (finished, complete) = watch::channel(None);
@@ -244,12 +246,14 @@ impl Bench {
             free: stays,
             pages: want,
             sounds: sounds.clone(),
+            writings: writings.clone(),
+            to: "rtmp://here:1/live/test".into(),
             late: LATE,
             size: (2 * WIDTH as u32, 2 * HEIGHT as u32),
             bits: BITS,
             encoding: encoding(),
         };
-        let maker = Small { encoder, queues: out.queues(), rig: rig.clone() };
+        let maker = Small { encoder, packets: out.packets(), rig: rig.clone() };
         let engine = Engine::new(desk, taken, rig.clone(), maker, 320_000, FIRST as i64, out).unwrap();
         queue.open();
         Self {
@@ -267,6 +271,7 @@ impl Bench {
             free,
             pages,
             sounds,
+            writings,
             slot: FIRST,
             passed: 0,
             left_out: 0,
@@ -476,6 +481,34 @@ fn what_there_is_to_hear_is_given_while_somebody_listens() {
     bench.beats(2);
     let asked: Vec<_> = bench.rig.0.lock().unwrap().sound.iter().map(|(source, _)| *source).collect();
     assert_eq!(asked, [SourceId::Pre; 2]);
+}
+
+/// The same packets as go to restreamer, with the broadcast to which they belong.
+#[test]
+fn what_is_encoded_is_given_while_somebody_shows_it() {
+    let mut bench = Bench::new();
+    bench.beats(3);
+    let mut shows = bench.writings.subscribe();
+    let (pictures, sound) = (bench.pictures.len(), bench.sound.len());
+    bench.beats(5);
+    let _answer = bench.ask("broadcast", json!({"on": true}));
+    bench.beats(5);
+    let number = bench.wanted.borrow().expect("it is wanted");
+    let given: Vec<_> = std::iter::from_fn(|| shows.try_recv().ok()).collect();
+    let (mut given_pictures, mut given_sound) = (Vec::new(), Vec::new());
+    for Written { run, packet } in given.iter().map(|it| &**it) {
+        match packet {
+            Packet::Picture(picture) => {
+                let is_on = picture.slot as u64 >= FIRST + 8;
+                let expected = is_on.then(|| Run { number, to: "rtmp://here:1/live/test".into() });
+                assert_eq!(*run, expected, "{}", picture.slot);
+                given_pictures.push(picture.clone());
+            }
+            Packet::Sound(sound) => given_sound.push(sound.clone()),
+        }
+    }
+    assert_eq!(given_pictures, bench.pictures[pictures..]);
+    assert_eq!(given_sound, bench.sound[sound..]);
 }
 
 /// Each of them says once that it needs a key picture.

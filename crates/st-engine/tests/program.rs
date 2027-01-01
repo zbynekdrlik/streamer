@@ -28,6 +28,7 @@ use st_beside::pages::{self, Page, Wants};
 use st_beside::reel::Message;
 use st_beside::sight::Seen;
 use st_beside::sound::Heard;
+use st_beside::written::Written;
 use st_beside::{hear, say};
 use st_card::card_share::{ShareName, ShareReader};
 use st_send::{Kind, Packet, Picture};
@@ -105,6 +106,7 @@ impl Rig {
         command.arg("--pages").arg(folder.join("pages.sock"));
         command.arg("--sounds").arg(folder.join("sounds.sock"));
         command.arg("--sights").arg(folder.join("sights.sock"));
+        command.arg("--written").arg(folder.join("written.sock"));
         command.arg("--link").arg(folder.join("engine.sock")).arg("--keep").arg(folder);
         command.args(["--box", "test", "--strih", "strih-test", "--listen", &self.listen]);
         let restreamer = self.restreamer.local_addr().unwrap();
@@ -411,6 +413,13 @@ async fn a_page_goes_out_at_its_time() {
         }
         panic!("it hung up");
     });
+
+    // And who shows what goes out.
+    let mut written = rig.connected("written.sock").await;
+    let Some(Written { run, .. }) = timeout(SOON, hear(&mut written)).await.unwrap().unwrap() else {
+        panic!("it hung up")
+    };
+    assert_eq!(run, None, "nothing is broadcast");
 
     // The begin of a slot, so that it is clear which one is the nearest.
     let slot = now() / 1_000_000 * 3 / 100 + 15;

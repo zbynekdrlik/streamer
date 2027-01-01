@@ -12,7 +12,7 @@ use dlink::Place;
 use grid_source::{Grid, Ticks};
 use st_api::{Encoding, PictureEncoding, Settings, SoundEncoding};
 use st_beside::reel::Told;
-use st_beside::{Life, sight, sound};
+use st_beside::{Life, sight, sound, written};
 use st_card::card_compute::Choice;
 use st_card::card_share::ShareName;
 use st_card::{Both, Encoder, Held, Offer, Shelf};
@@ -63,6 +63,9 @@ struct Args {
     /// The unix socket where `streamer-ndi` sees what goes out.
     #[arg(long)]
     sights: PathBuf,
+    /// The unix socket where `streamer-final` takes what is encoded, as it goes out.
+    #[arg(long)]
+    written: PathBuf,
     /// Where the broadcast goes: `rtmp://127.0.0.1:1234/live/KEY`, with the name of the broadcast in restreamer.
     #[arg(long)]
     restreamer: Restreamer,
@@ -192,6 +195,9 @@ fn main() -> anyhow::Result<()> {
     let sight_socket = wstack_state::bind(&args.sights).context("the socket for the picture")?;
     let sights = sight::sights();
     runtime.spawn(st_beside::serve(sight_socket, "picture", sights.clone()));
+    let written_socket = wstack_state::bind(&args.written).context("the socket for what is encoded")?;
+    let writings = written::writings();
+    runtime.spawn(st_beside::serve(written_socket, "broadcast", writings.clone()));
     let (pages_want, page_wants) = watch::channel(wants(&desk));
     runtime.spawn(st_beside::pages::serve(page_socket, page_wants, move |message| {
         pages.hear(message, |planes| {
@@ -234,18 +240,20 @@ fn main() -> anyhow::Result<()> {
         free,
         pages: pages_want,
         sounds,
+        writings,
+        to: args.restreamer.to_string().into(),
         late,
         size: (width, height),
         bits: args.picture_bits + args.sound_bits,
         encoding,
     };
-    let [air_queue, reel_queue] = out.queues();
+    let (air_queue, reel_queue) = (Arc::clone(&out.air.queue), Arc::clone(&out.reel.queue));
     let page = args.share.and_then(|folder| {
         let offer = ShareName::under(folder, PAGE).map_err(anyhow::Error::from);
         let offer = offer.and_then(|name| Ok(both.offer(size, &name, None)?));
         offer.inspect_err(|e| error!("the page has no picture: {e:#}")).ok()
     });
-    let maker = OnCard::new(&both, size, args.picture_bits, out.queues(), page, Some(sights))?;
+    let maker = OnCard::new(&both, size, args.picture_bits, out.packets(), page, Some(sights))?;
     let mut ticks = Ticks::delayed(grid, Duration::from_millis(args.latency_ms.into()));
     let mut tick = ticks.wait();
     let mut engine = Engine::new(desk, requests, live, maker, args.sound_bits, tick.slot.0 as i64, out)?;

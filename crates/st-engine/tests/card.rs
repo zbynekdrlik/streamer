@@ -35,9 +35,15 @@ async fn what_is_shown_comes_out_of_the_queue() {
     queue.open();
     let sights = sights();
     let mut network = sights.subscribe();
-    let mut maker =
-        OnCard::new(&both, size, 2_000_000, [Arc::clone(&queue), Arc::default()], None, Some(sights.clone()))
-            .unwrap();
+    let mut maker = OnCard::new(
+        &both,
+        size,
+        2_000_000,
+        [Arc::clone(&queue), Arc::default()].into(),
+        None,
+        Some(sights.clone()),
+    )
+    .unwrap();
     let fade = |passed| Some(Fade { to: Pro, passed, all: 4 });
     let shown = [
         (Shown::only(Post), 16),
@@ -77,7 +83,8 @@ fn the_page_has_a_picture_while_somebody_takes_it() {
     let folder = tempfile::tempdir().unwrap();
     let name = ShareName::under(folder.path(), "page").unwrap();
     let offer = both.offer(size, &name, None).unwrap();
-    let mut maker = OnCard::new(&both, size, 2_000_000, Default::default(), Some(offer), None).unwrap();
+    let mut maker =
+        OnCard::new(&both, size, 2_000_000, <[Arc<Queue>; 2]>::default().into(), Some(offer), None).unwrap();
     maker.make(1, Slot(1), NOTHING, Shown::only(Pre), Post, true).unwrap();
     let seen = ShareReader::connect(&name).unwrap();
     assert_eq!(seen.offered(), 0, "nobody was there for the first one");
@@ -105,7 +112,8 @@ fn the_page_gets_nothing_while_the_broadcast_is_behind() {
     let folder = tempfile::tempdir().unwrap();
     let name = ShareName::under(folder.path(), "page").unwrap();
     let offer = both.offer(size, &name, None).unwrap();
-    let mut maker = OnCard::new(&both, size, 19_000_000, Default::default(), Some(offer), None).unwrap();
+    let mut maker =
+        OnCard::new(&both, size, 19_000_000, <[Arc<Queue>; 2]>::default().into(), Some(offer), None).unwrap();
     let seen = ShareReader::connect(&name).unwrap();
     let mut offered = Vec::new();
     for number in 0..12 {

@@ -3,6 +3,7 @@
 use std::io::{ErrorKind, Read};
 use std::os::unix::net::UnixStream;
 use std::process::{Child, Command};
+use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -16,6 +17,7 @@ use st_card::card_share::ShareName;
 use st_card::{Both, Held, Shelf};
 use st_engine::{Maker, OnCard, Pictures, Shown};
 use st_picture::{Picture, Size};
+use st_send::Queue;
 use wstack_view::message::Message;
 
 const SOON: Duration = Duration::from_secs(20);
@@ -49,7 +51,8 @@ fn a_page_gets_what_goes_out_the_preview_and_the_sources() {
     let size = Size::new(1920, 1080).unwrap();
     let both = Both::open(&Choice::Best).expect("a card that computes and encodes H.264");
     let offer = both.offer(size, &name, None).unwrap();
-    let mut maker = OnCard::new(&both, size, 19_000_000, Default::default(), Some(offer), None).unwrap();
+    let mut maker =
+        OnCard::new(&both, size, 19_000_000, <[Arc<Queue>; 2]>::default().into(), Some(offer), None).unwrap();
     let shelf = Shelf::new(both.card(), size, 3).unwrap();
     let flat = |grey: u8| -> Held {
         let (y, c) = (vec![grey; 1920 * 1080], vec![128; 960 * 1080]);

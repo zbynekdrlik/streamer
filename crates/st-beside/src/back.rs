@@ -48,6 +48,8 @@ pub struct Counts {
     pub damaged: u64,
     /// How long there was no sound where there should have been some, in samples.
     pub silent: u64,
+    /// The slots for which the program that looks had no time. Nobody knows what was in them, so they are no fault.
+    pub unseen: u64,
 }
 
 impl Counts {
@@ -67,6 +69,7 @@ impl Counts {
         self.late += more.late;
         self.damaged += more.damaged;
         self.silent += more.silent;
+        self.unseen += more.unseen;
     }
 }
 
@@ -81,8 +84,9 @@ impl Said for Back {
             Comes::FromEngine => FROM_ENGINE,
             Comes::FromRestreamer => FROM_RESTREAMER,
         };
-        let Counts { pictures, missing, late, damaged, silent } = self.counts;
-        let counts = [pictures, missing, late, damaged, silent].into_iter().flat_map(u64::to_be_bytes);
+        let Counts { pictures, missing, late, damaged, silent, unseen } = self.counts;
+        let counts =
+            [pictures, missing, late, damaged, silent, unseen].into_iter().flat_map(u64::to_be_bytes);
         let times = [self.since_ms.to_be_bytes(), self.at_ns.to_be_bytes(), self.fault_at_ms.to_be_bytes()];
         [kind]
             .into_iter()
@@ -102,11 +106,11 @@ impl Said for Back {
         let (since, rest) = rest.split_first_chunk()?;
         let (at, rest) = rest.split_first_chunk()?;
         let (fault_at, rest) = rest.split_first_chunk()?;
-        let (counts, sound) = rest.split_first_chunk::<40>()?;
+        let (counts, sound) = rest.split_first_chunk::<48>()?;
         let (counts, _) = counts.as_chunks();
-        let [pictures, missing, late, damaged, silent] =
+        let [pictures, missing, late, damaged, silent, unseen] =
             std::array::from_fn(|n| u64::from_be_bytes(counts[n]));
-        let counts = Counts { pictures, missing, late, damaged, silent };
+        let counts = Counts { pictures, missing, late, damaged, silent, unseen };
         Some(Self {
             since_ms: u64::from_be_bytes(*since),
             at_ns: i64::from_be_bytes(*at),
@@ -132,14 +136,14 @@ mod tests {
 
     #[test]
     fn a_fault_counts_when_it_is_told() {
-        let counts = Counts { pictures: 9, missing: 1, late: 2, damaged: 4, silent: 8 * 48 - 1 };
+        let counts = Counts { pictures: 9, missing: 1, late: 2, damaged: 4, silent: 8 * 48 - 1, unseen: 9 };
         assert_eq!((counts.silent_ms(), counts.faults()), (7, 14));
         assert_eq!(Counts { silent: 47, ..Counts::default() }.faults(), 0);
     }
 
     #[test]
     fn a_slot_is_heard_as_it_was_said() {
-        let counts = Counts { pictures: u64::MAX, missing: 2, late: 3, damaged: 4, silent: 5 };
+        let counts = Counts { pictures: u64::MAX, missing: 2, late: 3, damaged: 4, silent: 5, unseen: 6 };
         for comes in [Comes::No, Comes::FromEngine, Comes::FromRestreamer] {
             for sound in [vec![], vec![[0.5, -0.25]; 1600]] {
                 let back = Back { since_ms: 7, at_ns: -8, comes, counts, fault_at_ms: 9, sound };
@@ -151,8 +155,8 @@ mod tests {
 
     #[test]
     fn what_is_no_slot_is_refused() {
-        assert_eq!(Back::from_bytes(4, &[0; 64]), None);
-        for wrong in [0, 7, 15, 23, 63, 65, 68] {
+        assert_eq!(Back::from_bytes(4, &[0; 72]), None);
+        for wrong in [0, 7, 15, 23, 71, 73, 76] {
             assert_eq!(Back::from_bytes(NO, &vec![0; wrong]), None, "{wrong} bytes");
         }
     }

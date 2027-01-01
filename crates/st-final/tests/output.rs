@@ -162,9 +162,9 @@ fn last(turns: &[Turn]) -> Counts {
     turns.last().unwrap().counts
 }
 
-/// Without the number of all pictures.
+/// Without the number of all pictures, and what is no fault.
 fn faults(turns: &[Turn]) -> Counts {
-    Counts { pictures: 0, ..last(turns) }
+    Counts { pictures: 0, unseen: 0, ..last(turns) }
 }
 
 #[test]
@@ -304,6 +304,20 @@ fn what_is_always_late_gets_a_new_time() {
 }
 
 #[test]
+fn a_way_that_gets_a_little_longer_lets_no_sound_be_missing_for_long() {
+    for longer in 1..=DELAY + 1 {
+        let mut rig = Rig::new();
+        rig.broadcasts(1);
+        rig.steps(70);
+        rig.takes += longer;
+        let settles = last(&rig.steps(100));
+        let turns = rig.steps(600);
+        assert_eq!(last(&turns).silent, settles.silent, "{longer} slots");
+        assert!(turns.iter().all(|it| it.pictures.len() == 1 && is_heard(it)), "{longer} slots");
+    }
+}
+
+#[test]
 fn an_output_that_does_not_come_is_not_covered_up() {
     let mut rig = Rig::new();
     rig.steps(100);
@@ -419,6 +433,7 @@ fn a_page_that_is_held_up_blames_nobody_for_it() {
         let turns = rig.steps(70);
         let what = format!("{slots} slots, {reads_late}");
         assert_eq!(faults(&turns), Counts::default(), "{what}");
+        assert_eq!(last(&turns).unseen, slots, "{what}");
         assert!(turns.iter().skip(1).all(|it| it.pictures.len() == 1 && is_heard(it)), "{what}");
         assert_eq!(places(turns.last().unwrap()), [rig.passed() - 1 - rig.takes - DELAY], "{what}");
     }
@@ -436,6 +451,64 @@ fn what_is_wrong_while_the_page_has_time_again_is_counted() {
     let Counts { missing, late, silent, .. } = last(&turns);
     assert_eq!((missing, late), (2, 0));
     assert!(silent.abs_diff(2 * PICTURE as u64) <= 1024, "{silent}");
+}
+
+#[test]
+fn a_page_that_misses_a_slot_now_and_then_still_sees_what_is_wrong() {
+    for every in [4, 8, 30] {
+        let mut rig = Rig::new();
+        rig.broadcasts(1);
+        rig.steps(70);
+        rig.is_mute = true;
+        let mut turns = Vec::new();
+        for n in 0..300 {
+            rig.engine();
+            if n % every > 0 {
+                turns.extend(rig.page());
+            }
+        }
+        turns.extend(rig.steps(1));
+        let Counts { late, missing, silent, .. } = last(&turns);
+        assert_eq!((late, missing), (0, 0), "{every}");
+        assert!(silent.abs_diff(294 * PICTURE as u64) <= 2 * PICTURE as u64, "{every}: {silent}");
+    }
+}
+
+#[test]
+fn a_break_while_the_page_is_held_up_is_as_long_as_what_was_seen_of_it() {
+    let mut rig = Rig::new();
+    rig.broadcasts(1);
+    rig.steps(150);
+    // Ten slots of it are seen, and then the page has no time until it is over.
+    rig.tags = None;
+    rig.steps(DELAY + 10 + 1);
+    (rig.passed()..180).for_each(|_| rig.engine());
+    rig.connects();
+    (0..30).for_each(|_| rig.engine());
+    let turns = rig.steps(60);
+    let Counts { missing, late, .. } = last(&turns);
+    assert_eq!(late, 0);
+    assert!((10..=10 + DELAY as u64 + 2).contains(&missing), "{missing}");
+}
+
+#[test]
+fn a_page_that_is_held_up_when_a_broadcast_begins_waits_for_it_as_long() {
+    for slots in [30, 89, 120] {
+        let mut rig = Rig::new();
+        rig.steps(50);
+        rig.broadcasts(1);
+        rig.steps(1);
+        // Whoever takes it from restreamer was held up too, and comes a slot later.
+        (0..slots).for_each(|_| rig.engine());
+        let came = std::mem::take(&mut rig.came);
+        let (of_engine, back): (Vec<_>, _) = came.into_iter().partition(|it| matches!(it, News::Written(_)));
+        rig.came = of_engine;
+        rig.page();
+        rig.came = back;
+        let turns = rig.steps(70);
+        assert_eq!(faults(&turns), Counts::default(), "{slots}");
+        assert_eq!(turns.last().unwrap().comes, Comes::FromRestreamer);
+    }
 }
 
 #[test]
@@ -477,11 +550,13 @@ fn a_broadcast_without_any_sound_is_told() {
 fn a_time_that_begins_anew_is_taken_as_it_is() {
     let mut rig = Rig::new();
     rig.broadcasts(1);
-    rig.steps(300);
-    // In the same connection.
-    rig.tags = Some(Tags::new(rig.aac.config()));
-    let turns = rig.steps(200);
-    assert!(turns[100..].iter().all(|it| it.pictures.len() == 1 && is_heard(it)));
-    assert_eq!(places(turns.last().unwrap()), [199 - rig.takes - DELAY]);
-    assert_eq!(last(&turns).late, 0);
+    for passed in [300, 60] {
+        rig.steps(passed);
+        // In the same connection.
+        rig.tags = Some(Tags::new(rig.aac.config()));
+        let turns = rig.steps(180);
+        assert!(turns[30..].iter().all(|it| it.pictures.len() == 1 && is_heard(it)), "{passed}");
+        assert_eq!(places(turns.last().unwrap()), [179 - rig.takes - DELAY], "{passed}");
+        assert_eq!(last(&turns).late, 0, "{passed}");
+    }
 }

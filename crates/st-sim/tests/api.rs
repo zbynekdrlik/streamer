@@ -12,7 +12,6 @@ use st_api::{AlertCode, OnAir, Settings, Signal, SourceId, State, Writing};
 use st_core::Setup;
 use st_server::{Ears, Engine, Eyes, Identity, Pulse, Returns};
 use tokio::net::TcpListener;
-use tokio::time::sleep;
 
 async fn simulator() -> SocketAddr {
     let setup = Setup {
@@ -122,16 +121,14 @@ async fn every_command_works_over_http() {
 }
 
 /// A command has an answer and makes a change, two small messages. The second one must not wait until the client has
-/// confirmed the first, which takes 40 ms.
+/// confirmed the first. That takes 40 ms when one command follows another, and nothing when a pause was before it.
 #[tokio::test]
-async fn a_press_is_seen_at_once() {
+async fn quick_commands_are_answered_at_once() {
     let mut page = Client::connect(simulator().await).await;
     page.hello("page").await;
     page.until("the state", |_| true).await;
     let mut lasted = Vec::new();
     for source in [SourceId::Test, SourceId::Post].into_iter().cycle().take(11) {
-        // So long that nothing is on its way any more.
-        sleep(Duration::from_millis(60)).await;
         let asked = Instant::now();
         page.run("preview", json!({"source": source})).await;
         page.until("it is in the preview", |state| state.preview == source).await;

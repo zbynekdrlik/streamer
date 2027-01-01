@@ -1,0 +1,369 @@
+//! What PGM shows and lets hear when everything goes well, and when something is missing, late or gone.
+
+use std::collections::VecDeque;
+use std::f32::consts::TAU;
+use std::sync::Arc;
+
+use st_beside::back::{Comes, Counts};
+use st_beside::written::Written;
+use st_final::{DELAY, GONE, Output, PATIENCE, Turn};
+use st_send::{Packet, Picture, Reader, Tag, Tags};
+use st_sound::{Aac, PICTURE, RATE};
+
+/// The number of the first picture, some time in 2027.
+const FIRST: i64 = 53_961_000_000;
+
+/// An engine, restreamer behind it and a page that looks.
+struct Rig {
+    aac: Aac,
+    slot: i64,
+    run: Option<u64>,
+    /// The connection to restreamer, and so many slots until what goes there is back.
+    tags: Option<Tags>,
+    takes: i64,
+    /// What is on its way back.
+    way: VecDeque<(i64, Tag)>,
+    reader: Reader,
+    output: Output,
+    looks: bool,
+    /// What the encoder leaves out.
+    spoils: fn(i64) -> bool,
+    /// What restreamer does not get.
+    loses: fn(i64) -> bool,
+}
+
+impl Rig {
+    fn new() -> Self {
+        Self {
+            aac: Aac::new(320_000, FIRST * PICTURE as i64).unwrap(),
+            slot: FIRST,
+            run: None,
+            tags: None,
+            takes: 1,
+            way: VecDeque::new(),
+            reader: Reader::default(),
+            output: Output::default(),
+            looks: true,
+            spoils: |_| false,
+            loses: |_| false,
+        }
+    }
+
+    fn broadcasts(&mut self, run: u64) {
+        self.run = Some(run);
+        self.connects();
+    }
+
+    /// Restreamer takes something and gives it back.
+    fn connects(&mut self) {
+        self.tags = Some(Tags::new(self.aac.config()));
+        self.reader = Reader::default();
+        self.way.clear();
+        // The number counts only for who is asked.
+        self.output.begins(self.run.unwrap_or_default());
+    }
+
+    /// How many slots since the first one.
+    fn passed(&self) -> i64 {
+        self.slot - FIRST
+    }
+
+    /// One slot of the engine, and what the page has of it.
+    fn step(&mut self) -> Turn {
+        let n = self.passed();
+        let tone = |place: usize| {
+            let at = (n as usize * PICTURE + place) as f32 / RATE as f32;
+            [0.5 * (TAU * 1000.0 * at).sin(); 2]
+        };
+        let sound: Vec<_> = (0..PICTURE).map(tone).collect();
+        let sound = self.aac.write(&sound).into_iter().map(|packet| {
+            let st_sound::Packet { at, data } = packet.unwrap();
+            Packet::Sound(st_send::Sound { at, data })
+        });
+        let mut packets: Vec<_> = sound.collect();
+        if !(self.spoils)(n) {
+            let is_key = n % 60 == 0;
+            let sets = [0, 0, 0, 1, 0x67, 77, 0, 30, 0, 0, 0, 1, 0x68, 0xee, 0, 0, 0, 1, 0x65];
+            let start = if is_key { &sets[..] } else { &[0, 0, 0, 1, 0x41] };
+            let data = [start, &[1, n as u8 | 1]].concat();
+            packets.push(Packet::Picture(Picture { slot: self.slot, is_key, data }));
+        }
+        for packet in packets {
+            if let Some(tags) = &mut self.tags
+                && self.run.is_some()
+                && !(self.loses)(n)
+            {
+                let sent = tags.of(&packet).into_iter().map(|tag| (self.slot + self.takes, tag));
+                self.way.extend(sent);
+            }
+            let asks = self.output.written(self.slot, Written { run: self.run, packet });
+            assert_eq!(asks, self.run);
+        }
+        while let Some((_, tag)) = self.way.pop_front_if(|(at, _)| *at <= self.slot) {
+            if let Some(packet) = self.reader.read(&tag) {
+                self.output.came(self.slot, self.run.unwrap_or_default(), packet);
+            }
+        }
+        let turn = self.output.turn(self.slot, self.looks);
+        self.slot += 1;
+        turn
+    }
+
+    fn steps(&mut self, count: i64) -> Vec<Turn> {
+        (0..count).map(|_| self.step()).collect()
+    }
+}
+
+/// How loud it is, 0.5 for the tone of the test. What is half a hole is between.
+fn peak(turn: &Turn) -> f32 {
+    turn.sound.iter().fold(0.0, |peak, [left, right]| peak.max(left.abs()).max(right.abs()))
+}
+
+fn is_heard(turn: &Turn) -> bool {
+    peak(turn) > 0.45
+}
+
+/// The places of what the page decodes.
+fn places(turn: &Turn) -> Vec<i64> {
+    turn.pictures.iter().map(|it| it.slot).collect()
+}
+
+fn last(turns: &[Turn]) -> Counts {
+    turns.last().unwrap().counts
+}
+
+/// Without the number of all pictures.
+fn faults(turns: &[Turn]) -> Counts {
+    Counts { pictures: 0, ..last(turns) }
+}
+
+#[test]
+fn while_nothing_is_broadcast_the_page_shows_what_the_encoders_write() {
+    let mut rig = Rig::new();
+    let turns = rig.steps(200);
+    let (first, rest) = turns.split_at(DELAY as usize);
+    assert!(first.iter().all(|it| it.comes == Comes::No && it.pictures.is_empty() && peak(it) == 0.0));
+    for (n, turn) in (0..).zip(rest) {
+        assert_eq!((turn.comes, places(turn)), (Comes::FromEngine, vec![FIRST + n]), "{n}");
+        assert!(n < 2 || is_heard(turn), "{n}: {}", peak(turn));
+    }
+    assert_eq!(last(&turns), Counts { pictures: 200 - DELAY as u64, ..Counts::default() });
+}
+
+#[test]
+fn in_a_broadcast_it_shows_what_restreamer_gives_back() {
+    let mut rig = Rig::new();
+    rig.steps(100);
+    rig.broadcasts(7);
+    // Restreamer begins with the next key picture, the 120th. Until then the other one goes on.
+    let turns = rig.steps(200);
+    let begins = (20 + rig.takes + DELAY) as usize;
+    for (n, turn) in turns.iter().enumerate() {
+        assert!(is_heard(turn), "{n}: {}", peak(turn));
+        let (comes, place) = match n < begins {
+            true => (Comes::FromEngine, FIRST + 100 + n as i64 - DELAY),
+            false => (Comes::FromRestreamer, (n - begins) as i64),
+        };
+        assert_eq!((turn.comes, places(turn)), (comes, vec![place]), "{n}");
+    }
+    assert_eq!(faults(&turns), Counts::default());
+    // It is over, and the picture of the encoders is there at once, with what the decoder needs for it.
+    rig.run = None;
+    let turns = rig.steps(10);
+    let place = FIRST + 300 - DELAY;
+    assert_eq!(places(&turns[0]), (FIRST + 240..=place).collect::<Vec<_>>());
+    assert!(turns[0].pictures[0].is_key);
+    assert_eq!(places(&turns[1]), [place + 1]);
+    assert!(turns.iter().all(|it| it.comes == Comes::FromEngine && is_heard(it)));
+    assert_eq!(faults(&turns), Counts::default());
+}
+
+#[test]
+fn a_picture_that_never_comes_is_missing() {
+    let mut rig = Rig::new();
+    rig.broadcasts(1);
+    rig.steps(70);
+    // The encoder had no time for three of them. Their sound is there.
+    rig.spoils = |n| (100..103).contains(&n);
+    let turns = rig.steps(60);
+    let shown: Vec<_> = turns.iter().flat_map(places).collect();
+    let passed = 70 - DELAY - rig.takes;
+    assert_eq!(shown, (passed..passed + 60).filter(|n| !(100..103).contains(n)).collect::<Vec<_>>());
+    assert_eq!(turns.iter().filter(|it| it.pictures.is_empty()).count(), 3, "the one before them stays");
+    assert!(turns.iter().all(is_heard));
+    assert_eq!(faults(&turns), Counts { missing: 3, ..Counts::default() });
+}
+
+#[test]
+fn what_restreamer_did_not_get_is_neither_seen_nor_heard() {
+    let mut rig = Rig::new();
+    rig.broadcasts(1);
+    rig.steps(70);
+    rig.loses = |n| (100..115).contains(&n);
+    let turns = rig.steps(60);
+    assert_eq!(turns.iter().filter(|it| it.pictures.is_empty()).count(), 15);
+    let silent = turns.iter().filter(|it| peak(it) < 0.05).count();
+    assert!((12..=15).contains(&silent), "{silent} of 15 slots");
+    let Counts { missing, late, silent, .. } = last(&turns);
+    assert_eq!((missing, late), (15, 0));
+    // To a piece of the sound.
+    assert!(silent.abs_diff(15 * PICTURE as u64) <= 1024, "{silent}");
+}
+
+#[test]
+fn a_hiccup_that_is_shorter_than_the_delay_is_seen_by_nobody() {
+    let mut rig = Rig::new();
+    rig.broadcasts(1);
+    rig.steps(70);
+    let passed = 70 - DELAY - rig.takes;
+    // All of it comes at once afterwards. A piece of the sound is written only when it is whole, so that comes later than
+    // the picture even so, by some 40 ms.
+    let lasts = DELAY - 2;
+    let mut turns = Vec::new();
+    for n in 0..60 {
+        rig.takes = if (20..20 + lasts).contains(&n) { 20 + lasts - n } else { 1 };
+        turns.extend(rig.steps(1));
+    }
+    assert_eq!(
+        turns.iter().map(places).collect::<Vec<_>>(),
+        (passed..passed + 60).map(|n| vec![n]).collect::<Vec<_>>()
+    );
+    assert!(turns.iter().all(is_heard));
+    assert_eq!(faults(&turns), Counts::default());
+}
+
+#[test]
+fn what_comes_late_is_seen_as_a_stutter_and_then_it_goes_on_in_time() {
+    let mut rig = Rig::new();
+    rig.broadcasts(1);
+    rig.steps(70);
+    let passed = 70 - DELAY - rig.takes;
+    let mut turns = Vec::new();
+    for n in 0..60 {
+        rig.takes = if (20..40).contains(&n) { 40 - n } else { 1 };
+        turns.extend(rig.steps(1));
+    }
+    let shown: Vec<_> = turns.iter().map(places).collect();
+    let stands = shown.iter().filter(|it| it.is_empty()).count();
+    assert_eq!(stands, 20 - DELAY as usize - 1, "{shown:?}");
+    // What came too late is decoded, and only the last one of it is seen.
+    assert_eq!(shown[40].len(), stands + 1);
+    assert_eq!(shown[41..], (passed + 41..passed + 60).map(|n| vec![n]).collect::<Vec<_>>());
+    let counts = faults(&turns);
+    assert_eq!((counts.missing, counts.late), (0, stands as u64));
+    assert!(counts.silent > 10 * PICTURE as u64, "{counts:?}");
+}
+
+#[test]
+fn what_is_always_late_gets_a_new_time() {
+    let mut rig = Rig::new();
+    rig.broadcasts(1);
+    rig.steps(70);
+    // From now on all of it takes half a second longer.
+    rig.takes = 16;
+    let turns = rig.steps(200);
+    assert!(turns[120..].iter().all(|it| it.pictures.len() == 1 && is_heard(it)));
+    assert_eq!(last(&turns).late, 60);
+    let before = last(&turns);
+    // And when it is quick again, nobody waits longer than needed.
+    rig.takes = 0;
+    let turns = rig.steps(200);
+    assert!(turns[120..].iter().all(|it| it.pictures.len() == 1 && is_heard(it)));
+    assert_eq!((last(&turns).late, last(&turns).missing), (before.late, before.missing));
+    assert_eq!(places(turns.last().unwrap()), [470 - 1 - DELAY]);
+}
+
+#[test]
+fn an_output_that_does_not_come_is_not_covered_up() {
+    let mut rig = Rig::new();
+    rig.steps(100);
+    // Restreamer is not there.
+    (rig.run, rig.tags) = (Some(1), None);
+    let turns = rig.steps(PATIENCE + 100);
+    let (waits, gone) = turns.split_at(PATIENCE as usize);
+    assert!(waits.iter().all(|it| it.comes == Comes::FromEngine && it.pictures.len() == 1 && is_heard(it)));
+    assert!(gone.iter().all(|it| it.comes == Comes::No && it.pictures.is_empty() && peak(it) == 0.0));
+    assert_eq!(faults(&turns), Counts { silent: 100 * PICTURE as u64, ..Counts::default() });
+    // It begins after all.
+    rig.connects();
+    let turns = rig.steps(120);
+    assert!(turns[70..].iter().all(|it| it.comes == Comes::FromRestreamer && is_heard(it)));
+}
+
+#[test]
+fn a_connection_that_breaks_is_seen_for_as_long_as_it_lasts() {
+    let mut rig = Rig::new();
+    rig.broadcasts(1);
+    rig.steps(150);
+    // It is there again after a second and begins with the next key picture, the 180th.
+    rig.tags = None;
+    let mut turns = rig.steps(30);
+    rig.connects();
+    turns.extend(rig.steps(60));
+    let stands = turns.iter().filter(|it| it.pictures.is_empty()).count();
+    assert_eq!(stands as i64, 30);
+    assert!(turns.iter().all(|it| it.comes == Comes::FromRestreamer), "the picture stands that long");
+    assert!(turns[40..].iter().all(|it| it.pictures.len() == 1 && is_heard(it)));
+    let after = turns.iter().skip_while(|it| !it.pictures.is_empty()).find_map(|it| it.pictures.first());
+    assert_eq!(after.map(|it| (it.slot, it.is_key)), Some((0, true)));
+    // And now for good.
+    rig.tags = None;
+    let turns = rig.steps(GONE + 50);
+    let comes = turns.iter().filter(|it| it.comes == Comes::FromRestreamer).count();
+    assert!((GONE..GONE + 10).contains(&(comes as i64)), "{comes}");
+    assert_eq!(turns.last().unwrap().comes, Comes::No, "and never the picture of the encoders");
+}
+
+#[test]
+fn whoever_comes_later_sees_the_picture_at_once() {
+    let mut rig = Rig::new();
+    rig.looks = false;
+    let turns = rig.steps(100);
+    assert!(turns.iter().all(|it| it.pictures.is_empty()), "nobody decodes for nobody");
+    assert_eq!(last(&turns).pictures, 100 - DELAY as u64);
+    rig.looks = true;
+    let turn = rig.step();
+    assert_eq!(places(&turn), (FIRST + 60..=FIRST + 100 - DELAY).collect::<Vec<_>>());
+    assert!(turn.pictures[0].is_key);
+    assert_eq!(rig.step().pictures.len(), 1);
+}
+
+#[test]
+fn a_new_engine_begins_anew() {
+    let mut rig = Rig::new();
+    rig.steps(200);
+    // Its clock was set back.
+    rig.slot = FIRST;
+    rig.aac = Aac::new(320_000, FIRST * PICTURE as i64).unwrap();
+    rig.output.engine_begins();
+    let turns = rig.steps(100);
+    assert!(turns[DELAY as usize..].iter().all(|it| it.comes == Comes::FromEngine && it.pictures.len() == 1));
+    // One that is away for good is no fault of a broadcast.
+    let before = last(&turns);
+    let turns: Vec<_> = (0..200).map(|n| rig.output.turn(rig.slot + n, true)).collect();
+    assert_eq!(turns.last().unwrap().comes, Comes::No);
+    assert!(last(&turns).silent - before.silent <= (GONE as u64 + 1) * PICTURE as u64);
+}
+
+#[test]
+fn what_is_of_another_broadcast_is_left_out() {
+    let mut rig = Rig::new();
+    rig.broadcasts(1);
+    rig.steps(100);
+    let old = Arc::new(Picture { slot: 5000, is_key: true, data: vec![0, 0, 0, 1, 0x65, 1] });
+    rig.run = Some(2);
+    rig.tags = None;
+    rig.step();
+    rig.output.begins(1);
+    rig.output.came(rig.slot, 1, Packet::Picture((*old).clone()));
+    let turns = rig.steps(PATIENCE - 10);
+    assert!(turns.iter().all(|it| it.comes == Comes::FromEngine && !places(it).contains(&5000)));
+}
+
+#[test]
+fn what_the_decoder_says_is_counted() {
+    let mut output = Output::default();
+    output.damaged(2);
+    output.damaged(1);
+    assert_eq!(output.turn(FIRST, true).counts, Counts { damaged: 3, ..Counts::default() });
+}

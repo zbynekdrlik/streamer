@@ -1,0 +1,18 @@
+[package]
+name = "st-final"
+description = "Plays what really goes out, for PGM on streamer's page"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+st-beside.workspace = true
+st-send.workspace = true
+st-sound.workspace = true
+symphonia-codec-aac.workspace = true
+symphonia-core.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

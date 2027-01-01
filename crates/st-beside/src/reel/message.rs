@@ -1,6 +1,7 @@
 use st_send::{Packet, Picture, Sound};
 
 use crate::Said;
+use crate::wire::{heard_maybe, maybe};
 
 /// What the engine says.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,21 +55,6 @@ const FAILS: u8 = 7;
 const ROOM: u8 = 8;
 const FINISHED: u8 = 9;
 const FREE: u8 = 10;
-
-/// A number, or that nobody knows it.
-fn maybe(number: Option<u64>) -> Vec<u8> {
-    number.map_or(vec![0], |number| [&[1], &number.to_be_bytes()[..]].concat())
-}
-
-/// The same, and what follows it.
-fn heard_maybe(bytes: &[u8]) -> Option<(Option<u64>, &[u8])> {
-    let (is_known, rest) = bytes.split_first()?;
-    match is_known {
-        0 => Some((None, rest)),
-        1 => rest.split_first_chunk().map(|(number, rest)| (Some(u64::from_be_bytes(*number)), rest)),
-        _ => None,
-    }
-}
 
 fn bytes(kind: u8, number: [u8; 8], data: &[u8]) -> Vec<u8> {
     [&[kind], &number[..], data].concat()

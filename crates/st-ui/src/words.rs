@@ -103,7 +103,7 @@ pub fn faults(back: &OutputBack) -> Vec<String> {
     let missing = plural(back.missing, ["chýbal", "chýbali", "chýbalo"]);
     let all = [(missing, back.missing), (late, back.late), (damaged, back.damaged)];
     let pictures = all.into_iter().filter(|(_, many)| *many > 0).map(|(verb, many)| format!("{verb} {many}"));
-    pictures.chain((back.silent_ms > 0).then(|| sound(48 * back.silent_ms))).collect()
+    pictures.chain((back.silent_ms > 0).then(|| format!("chýbalo {}", sound(48 * back.silent_ms)))).collect()
 }
 
 /// How long so many samples of the sound last.

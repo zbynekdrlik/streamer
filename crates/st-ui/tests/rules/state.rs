@@ -457,7 +457,7 @@ fn the_faults_of_the_output_are_said() {
         "from": "restreamer", "missing": 3, "late": 1, "damaged": 2, "silentMs": 40, "faultAtMs": NOW - 59_999,
     });
     let bad = of(faults.clone());
-    let more = "chýbali 3, meškal 1, poškodené boli 2, 40 ms zvuku, naposledy o @59";
+    let more = "chýbali 3, meškal 1, poškodené boli 2, chýbalo 40 ms zvuku, naposledy o @59";
     assert_eq!(lines(std::slice::from_ref(&bad)), [(Bad, "Výstup", about, "6 zlých obrazov", more)]);
     assert!(!bad.is_news(), "it is over");
     let over = |fields: Value| {
@@ -469,7 +469,7 @@ fn the_faults_of_the_output_are_said() {
     let first = json!({"missing": 1, "late": 0, "damaged": 0, "silentMs": 0, "faultAtMs": NOW - 60_000});
     assert_eq!(over(first), (Good, "1 zlý obraz".into(), "chýbal 1, naposledy o @60".into()));
     let silent = json!({"missing": 0, "late": 0, "damaged": 0});
-    assert_eq!(over(silent), (Bad, "výpadok zvuku".into(), "40 ms zvuku, naposledy o @59".into()));
+    assert_eq!(over(silent), (Bad, "výpadok zvuku".into(), "chýbalo 40 ms zvuku, naposledy o @59".into()));
 
     // It does not come back, or what looks at it does not run. An outage has an alert.
     let gone = of(json!({"from": null, "missing": 3}));

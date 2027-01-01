@@ -1,5 +1,8 @@
 //! The whole program between a played engine, a played restreamer and a browser. It needs a card that encodes and decodes
 //! H.264, and without `--release` it is too slow: `cargo nextest run --release -p st-final --test program`.
+//!
+//! On a stream computer, which has no cargo, this test runs as a program of its own, with the other one beside it:
+//! `STREAMER_FINAL=./streamer-final ./program-… --nocapture`.
 
 #[path = "../../st-send/tests/common/mod.rs"]
 mod common;
@@ -249,7 +252,8 @@ async fn a_page_gets_what_comes_back_with_its_faults() {
     tokio::spawn(st_beside::serve(UnixListener::bind(at("written")).unwrap(), "broadcast", says.clone()));
     tokio::spawn(engine(packets, says, run, air));
 
-    let mut program = Command::new(env!("CARGO_BIN_EXE_streamer-final"));
+    let program = std::env::var("STREAMER_FINAL");
+    let mut program = Command::new(program.as_deref().unwrap_or(env!("CARGO_BIN_EXE_streamer-final")));
     for option in ["written", "back", "view"] {
         program.arg(format!("--{option}")).arg(at(option));
     }

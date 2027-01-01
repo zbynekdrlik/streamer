@@ -112,7 +112,7 @@ test('a fault in what comes back is seen, and when it was', async ({ page, press
   await expect(figure.locator('.dot.bad')).toHaveCount(1);
   await press(link(page, 'Stav'));
   const output = line(page, 'Odchádza', 'Výstup');
-  await expect(output).toHaveText(/3 zlé obrazychýbali 2, poškodený bol 1, 40 ms zvuku, naposledy o \d+:\d\d$/);
+  await expect(output).toHaveText(/3 zlé obrazychýbali 2, poškodený bol 1, chýbalo 40 ms zvuku, naposledy o \d+:\d\d$/);
   await expect(output).toHaveClass(/bad/);
 });
 

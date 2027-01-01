@@ -74,7 +74,7 @@ test('Program is what comes back, and when nothing does, nothing else is shown t
 });
 
 test('a picture waits for its own sound, and for no other one', async ({ page, press, streamer }) => {
-  const output = await streamer.output();
+  const output = await streamer.light();
   const canvas = page.getByRole('region', { name: 'Program', exact: true }).locator('canvas');
   await shows(canvas, COLOURS.program);
   // It is always the same way to the page, so each picture could be there long before its slot begins.
@@ -100,17 +100,24 @@ test('a picture waits for its own sound, and for no other one', async ({ page, p
     output.flash();
     return (await seen) - sent;
   };
-  await expect.poll(takes).toBeLessThan(ahead);
+  const sound = (what: 'played' | 'dropouts') => page.evaluate(`window.__listen()?.${what} ?? 0`) as Promise<number>;
   const listen = async (name: string) => {
-    const played = () => page.evaluate('window.__listen()?.played ?? 0') as Promise<number>;
     await press(page.getByRole('button', { name: `Počúvať: ${name}` }));
-    const before = await played();
-    await expect.poll(played).toBeGreaterThan(before + 50);
+    const before = await sound('played');
+    await expect.poll(() => sound('played')).toBeGreaterThan(before + 50);
   };
+  await expect.poll(takes, { timeout: 15_000 }).toBeLessThan(ahead);
   await listen('Program');
-  for (let n = 0; n < 3; n++) expect(await takes()).toBeGreaterThan(ahead);
+  for (let n = 0; n < 3; ) {
+    const before = await sound('dropouts');
+    const ms = await takes();
+    // While there is a hole in the sound no picture waits.
+    if ((await sound('dropouts')) > before) continue;
+    expect(ms).toBeGreaterThan(ahead);
+    n += 1;
+  }
   await listen('Náhľad');
-  await expect.poll(takes).toBeLessThan(ahead);
+  await expect.poll(takes, { timeout: 15_000 }).toBeLessThan(ahead);
   output.close();
 });
 

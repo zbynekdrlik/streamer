@@ -94,6 +94,11 @@ export class Streamer {
     return Card.at(path.join(this.folder, 'output.sock'), 'live-program.h264', [1920, 1080]);
   }
 
+  /** The same with so few points that a browser has them at once, also where no card decodes them. It can flash. */
+  async light(): Promise<Card> {
+    return Card.at(path.join(this.folder, 'output.sock'), 'live-small.h264', [320, 180]);
+  }
+
   private async ask(method: string, where: string, body: object): Promise<void> {
     const answer = await fetch(this.address + where, {
       method,
@@ -161,7 +166,7 @@ export class Card {
     for (const socket of this.open) socket.write(says(isWritten ? LIVE : NO_WRITER));
   }
 
-  /** Is white for a third of a second. */
+  /** Is white for a third of a second. Only of a light one. */
   flash(): void {
     this.flashes = 10 * this.takers;
   }

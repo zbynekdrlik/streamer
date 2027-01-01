@@ -1,0 +1,177 @@
+//! The player with a film that decodes nothing and remembers what it got.
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use st_beside::back::{Comes, Counts};
+use st_beside::written::Written;
+use st_final::{DELAY, Film, GONE, News, Player, Screen};
+use st_send::{Packet, Picture};
+
+const SOON: Duration = Duration::from_secs(10);
+
+/// Each picture that a film got, by its last byte, and when it is to be seen.
+#[derive(Default)]
+struct Cinema {
+    got: Mutex<Vec<(u8, Option<i64>)>>,
+    films: AtomicUsize,
+    /// How many of them are over.
+    over: AtomicUsize,
+    lookers: AtomicUsize,
+    hangs: AtomicBool,
+}
+
+struct Pretended(Arc<Cinema>);
+
+impl Film for Pretended {
+    fn decode(&mut self, data: &[u8], due: Option<i64>) -> anyhow::Result<Option<String>> {
+        while self.0.hangs.load(Ordering::Acquire) {
+            sleep(Duration::from_millis(5));
+        }
+        let last = *data.last().unwrap();
+        self.0.got.lock().unwrap().push((last, due));
+        match last {
+            200 => Ok(Some("a part of it did not come".into())),
+            201 => anyhow::bail!("the card is lost"),
+            _ => Ok(None),
+        }
+    }
+
+    fn lookers(&self) -> usize {
+        self.0.lookers.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for Pretended {
+    fn drop(&mut self) {
+        self.0.over.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+fn cinema(lookers: usize) -> (Arc<Cinema>, Screen) {
+    let cinema = Arc::new(Cinema { lookers: lookers.into(), ..Cinema::default() });
+    let theirs = Arc::clone(&cinema);
+    let open = move || {
+        theirs.films.fetch_add(1, Ordering::AcqRel);
+        Ok(Pretended(Arc::clone(&theirs)))
+    };
+    (cinema, Screen::start(open).unwrap())
+}
+
+fn until(what: &str, mut is_so: impl FnMut() -> bool) {
+    let begins = Instant::now();
+    while !is_so() {
+        assert!(begins.elapsed() < SOON, "{what}");
+        sleep(Duration::from_millis(2));
+    }
+}
+
+/// The picture of a slot, with this as its last byte.
+fn picture(slot: i64, last: u8) -> News {
+    let data = vec![0, 0, 0, 1, 0x65, last];
+    let packet = Packet::Picture(Picture { slot, is_key: slot % 60 == 0, data });
+    News::Written(Written { run: None, packet })
+}
+
+#[test]
+fn whoever_looks_sees_each_picture_in_its_time() {
+    let (cinema, screen) = cinema(1);
+    let mut player = Player::new(screen);
+    let due = |slot: i64| slot * 100;
+    for slot in 0..20 {
+        let back = player.turn(slot, due(slot), [picture(slot, slot as u8)].into_iter());
+        let (comes, length) = if slot < DELAY { (Comes::No, 0) } else { (Comes::FromEngine, 1600) };
+        assert_eq!((back.comes, back.sound.len()), (comes, length), "{slot}");
+        assert_eq!(back.counts, Counts { pictures: (slot - DELAY + 1).max(0) as u64, ..Counts::default() });
+    }
+    let got = || cinema.got.lock().unwrap().clone();
+    until("they do not come", || got().len() == 20 - DELAY as usize);
+    assert_eq!(got(), (DELAY..20).map(|slot| ((slot - DELAY) as u8, Some(due(slot)))).collect::<Vec<_>>());
+    assert_eq!(cinema.films.load(Ordering::Acquire), 1);
+    assert!(player.is_well());
+}
+
+#[test]
+fn nobody_decodes_for_nobody_and_who_comes_later_sees_it_at_once() {
+    let (cinema, screen) = cinema(0);
+    let mut player = Player::new(screen);
+    let got = || cinema.got.lock().unwrap().clone();
+    for slot in 0..20 {
+        player.turn(slot, slot, [picture(slot, slot as u8)].into_iter());
+        // Somebody can look only when there is a film, so the first picture makes one.
+        until("there is no film", || slot < DELAY || cinema.films.load(Ordering::Acquire) == 1);
+        sleep(Duration::from_millis(5));
+    }
+    assert!(got().len() < 10, "{:?}", got());
+    cinema.lookers.store(1, Ordering::Release);
+    sleep(Duration::from_millis(300));
+    cinema.got.lock().unwrap().clear();
+    player.turn(20, 7, [picture(20, 20)].into_iter());
+    until("the picture does not come", || got().len() == 15);
+    // All since the key picture, and only the last one is seen.
+    let expected: Vec<_> = (0..14).map(|n| (n, None)).chain([(14, Some(7))]).collect();
+    assert_eq!(got(), expected);
+}
+
+#[test]
+fn when_nothing_comes_any_more_the_film_is_over() {
+    let (cinema, screen) = cinema(1);
+    let mut player = Player::new(screen);
+    for slot in 0..10 {
+        player.turn(slot, slot, [picture(slot, 0)].into_iter());
+    }
+    // The last one was seen so much later.
+    let last = 9 + DELAY + GONE;
+    let comes: Vec<_> = (10..=last).map(|slot| player.turn(slot, slot, [].into_iter()).comes).collect();
+    assert_eq!(comes.iter().filter(|it| **it == Comes::No).count(), 1, "the last one: {comes:?}");
+    until("it is still seen", || cinema.over.load(Ordering::Acquire) == 1);
+    // The engine is there again.
+    for slot in last + 1..last + 30 {
+        let news = [News::Engine].into_iter().filter(|_| slot == last + 1);
+        player.turn(slot, slot, news.chain([picture(slot * 60, 1)]));
+    }
+    until("there is no new one", || cinema.films.load(Ordering::Acquire) == 2);
+}
+
+#[test]
+fn what_the_film_says_is_counted_and_its_end_is_told() {
+    let (cinema, screen) = cinema(1);
+    let mut player = Player::new(screen);
+    let bytes = [0, 200, 200, 1];
+    for (slot, byte) in (0..).zip(bytes) {
+        player.turn(slot, slot, [picture(slot, byte)].into_iter());
+    }
+    for slot in 4..4 + DELAY {
+        player.turn(slot, slot, [].into_iter());
+    }
+    until("they do not come", || cinema.got.lock().unwrap().len() == 4);
+    sleep(Duration::from_millis(50));
+    assert_eq!(player.turn(20, 20, [picture(20, 201)].into_iter()).counts.damaged, 2);
+    assert!(player.is_well());
+    for slot in 21..=20 + DELAY {
+        player.turn(slot, slot, [].into_iter());
+    }
+    until("nobody says that the card is lost", || !player.is_well());
+}
+
+#[test]
+fn a_film_that_hangs_is_told_and_holds_nobody_up() {
+    let (cinema, mut screen) = cinema(1);
+    cinema.hangs.store(true, Ordering::Release);
+    let one = || vec![Arc::new(Picture { slot: 0, is_key: true, data: vec![1] })];
+    let begins = Instant::now();
+    let mut given = 0;
+    while screen.looks() {
+        screen.show(one(), 0);
+        given += 1;
+        assert!(given < 1000, "it takes them without an end");
+    }
+    assert!(begins.elapsed() < Duration::from_secs(1));
+    assert!(screen.is_well(SOON));
+    until("it does not hang", || !screen.is_well(Duration::from_millis(50)));
+    cinema.hangs.store(false, Ordering::Release);
+    until("it does not go on", || screen.looks() && screen.is_well(Duration::from_millis(50)));
+    assert_eq!(screen.damaged(), 0);
+}

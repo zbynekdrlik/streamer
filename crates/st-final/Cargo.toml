@@ -7,12 +7,19 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+anyhow.workspace = true
 st-beside.workspace = true
 st-send.workspace = true
 st-sound.workspace = true
 symphonia-codec-aac.workspace = true
 symphonia-core.workspace = true
-thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+rml_rtmp.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
 
 [lints]
 workspace = true

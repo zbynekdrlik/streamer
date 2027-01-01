@@ -28,7 +28,7 @@ async function shows(canvas: Locator, expected: number[]): Promise<void> {
 test.use({ givesPicture: true });
 
 test('each part is in its place, and only while somebody watches', async ({ page, streamer }) => {
-  const card = await streamer.card();
+  const [card, output] = [await streamer.card(), await streamer.output()];
   const [preview, program] = ['Náhľad', 'Program'].map((name) => page.getByRole('region', { name }));
   await expect(program!.locator('canvas')).toBeVisible();
   await shows(program!.locator('canvas'), COLOURS.program);
@@ -38,24 +38,49 @@ test('each part is in its place, and only while somebody watches', async ({ page
     await shows(key.locator('canvas'), COLOURS[name]);
   }
   await expect(program!.getByRole('note')).toHaveCount(0);
-  expect(card.takers).toBeGreaterThan(0);
+  for (const it of [card, output]) expect(it.takers).toBeGreaterThan(0);
 
   // Its program ends, and begins again.
   card.close();
-  await expect(program!.getByRole('note')).toHaveText('Živý obraz na počítači nie je spustený');
-  const again = await streamer.card();
+  await expect(preview!.getByRole('note')).toHaveText('Živý obraz na počítači nie je spustený');
   await expect(program!.getByRole('note')).toHaveCount(0);
+  const again = await streamer.card();
+  await expect(preview!.getByRole('note')).toHaveCount(0);
   await page.goto('about:blank');
-  await expect.poll(() => again.takers).toBe(0);
-  again.close();
+  for (const it of [again, output]) {
+    await expect.poll(() => it.takers).toBe(0);
+    it.close();
+  }
+});
+
+test('Program is what comes back, and when nothing does, nothing else is shown there', async ({ page, streamer }) => {
+  const [card, output] = [await streamer.card(), await streamer.output()];
+  const [preview, program] = ['Náhľad', 'Program'].map((name) => page.getByRole('region', { name, exact: true }));
+  await shows(program!.locator('canvas'), COLOURS.program);
+  // It has all the points of its own picture, and not those of a part of the other one.
+  const size = () => program!.locator('canvas').evaluate((it: HTMLCanvasElement) => [it.width, it.height]);
+  await expect.poll(size).toEqual([1920, 1080]);
+  output.writes(false);
+  await expect(program!.getByRole('note')).toHaveText('Výstup sa nevracia');
+  await expect(program!.locator('canvas')).toBeHidden();
+  await shows(preview!.locator('canvas'), COLOURS.preview);
+  await expect(preview!.getByRole('note')).toHaveCount(0);
+  output.writes(true);
+  await expect(program!.getByRole('note')).toHaveCount(0);
+  await expect(program!.locator('canvas')).toBeVisible();
+  output.close();
+  await expect(program!.getByRole('note')).toHaveText('Kontrola výstupu na počítači nie je spustená');
+  card.close();
 });
 
 test('Nastavenia show what PRE and POST look like', async ({ page, streamer }) => {
-  const card = await streamer.card();
+  const [card, output] = [await streamer.card(), await streamer.output()];
   await page.getByRole('navigation').getByRole('link', { name: 'Nastavenia' }).click();
   for (const name of ['PRE', 'POST'] as const) {
     await shows(page.getByRole('group', { name, exact: true }).locator('canvas'), COLOURS[name]);
   }
+  // Nobody sees what goes out there.
+  await expect.poll(() => output.takers).toBe(0);
   const pages = page.getByRole('navigation');
   await pages.getByRole('link', { name: 'Stav', exact: true }).click();
   await expect.poll(() => card.takers).toBe(0);
@@ -72,23 +97,24 @@ test('Nastavenia show what PRE and POST look like', async ({ page, streamer }) =
   await shows(page.getByRole('group', { name: 'POST', exact: true }).locator('canvas'), COLOURS.POST);
   card.close();
   await expect(page.getByRole('group', { name: 'PRE', exact: true }).locator('b')).toHaveText('PREŽivý obraz na počítači nie je spustený');
+  output.close();
 });
 
 test('nothing is encoded for a page on which Stav is open', async ({ page, streamer }) => {
-  const card = await streamer.card();
+  const both = [await streamer.card(), await streamer.output()];
   const canvas = page.getByRole('region', { name: 'Program', exact: true }).locator('canvas');
   await shows(canvas, COLOURS.program);
   const pages = page.getByRole('navigation');
   await pages.getByRole('link', { name: 'Stav', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Programy' })).toBeVisible();
-  await expect.poll(() => card.takers).toBe(0);
+  for (const it of both) await expect.poll(() => it.takers).toBe(0);
   await pages.getByRole('link', { name: 'Ovládanie' }).click();
   await shows(canvas, COLOURS.program);
-  card.close();
+  for (const it of both) it.close();
 });
 
 test('a page that was hidden does not say at once that the picture takes long', async ({ page, streamer }) => {
-  const card = await streamer.card();
+  const both = [await streamer.card(), await streamer.output()];
   const program = page.getByRole('region', { name: 'Program' });
   await expect(program.locator('canvas')).toBeVisible();
   const turn = (state: string) =>
@@ -98,7 +124,7 @@ test('a page that was hidden does not say at once that the picture takes long', 
       document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     }, state);
   await turn('hidden');
-  await expect.poll(() => card.takers, { timeout: 15_000 }).toBe(0);
+  for (const it of both) await expect.poll(() => it.takers, { timeout: 15_000 }).toBe(0);
   await page.waitForTimeout(7000);
   const said = page.evaluate(async () => {
     const all = new Set<string>();
@@ -112,5 +138,5 @@ test('a page that was hidden does not say at once that the picture takes long', 
   await turn('visible');
   expect(await said).toEqual([]);
   await expect(program.locator('canvas')).toBeVisible();
-  card.close();
+  for (const it of both) it.close();
 });

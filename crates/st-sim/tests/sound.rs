@@ -3,7 +3,7 @@
 mod common;
 
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::{post, pretend};
 use futures_util::{SinkExt, StreamExt};
@@ -16,6 +16,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+use wstack_listen::untimed;
 
 const SOON: Duration = Duration::from_secs(8);
 
@@ -75,8 +76,12 @@ async fn hertz(socket: &mut Socket) -> usize {
     while left.len() < 14_400 {
         let message = timeout(SOON, socket.next()).await.expect("nothing to hear").unwrap().unwrap();
         let Message::Binary(packet) = message else { continue };
+        // The pictures have the time of the same clock.
+        let (at, packet) = untimed(&packet).unwrap();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        assert!((now.as_millis() as i64 - at / 1_000_000).abs() < 1000, "{at}");
         let mut samples = vec![0.0; 2 * 960];
-        assert_eq!(decoder.decode_float(&packet, &mut samples, false).unwrap(), 960);
+        assert_eq!(decoder.decode_float(packet, &mut samples, false).unwrap(), 960);
         left.extend(samples.iter().step_by(2).copied());
     }
     let last = &left[left.len() - 12_000..];

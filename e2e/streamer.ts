@@ -113,8 +113,14 @@ export class Card {
   /** With `false` it has no picture to give: nobody writes one. */
   private isWritten = true;
 
+  /** The next pictures belong to a slot that begins so many ms from now. */
+  ahead = 0;
+  /** So many of the next ones are another one. */
+  private flashes = 0;
+
   private constructor(
     private readonly picture: Buffer,
+    private readonly flashed: Buffer,
     private readonly size: readonly [number, number],
   ) {
     const serve = (socket: Socket) => {
@@ -136,7 +142,8 @@ export class Card {
   }
 
   static async at(socket: string, picture: string, size: readonly [number, number]): Promise<Card> {
-    const card = new Card(await readFile(path.join(import.meta.dirname, picture)), size);
+    const read = (name: string) => readFile(path.join(import.meta.dirname, name));
+    const card = new Card(await read(picture), await read('live-flash.h264'), size);
     for (const [n, at] of [socket, socket.replace('.sock', '-small.sock')].entries()) {
       await new Promise<void>((resolve) => card.servers[n]!.listen(at, resolve));
     }
@@ -154,6 +161,11 @@ export class Card {
     for (const socket of this.open) socket.write(says(isWritten ? LIVE : NO_WRITER));
   }
 
+  /** Is white for a third of a second. */
+  flash(): void {
+    this.flashes = 10 * this.takers;
+  }
+
   close(): void {
     for (const server of this.servers) server.close();
     for (const socket of this.open) socket.destroy();
@@ -162,14 +174,16 @@ export class Card {
   /** As in `message.rs` of wstack-view. */
   private message(number: bigint): Buffer {
     const head = Buffer.alloc(32);
-    const now = BigInt(Date.now()) * 1_000_000n;
+    const now = BigInt(Date.now() + this.ahead) * 1_000_000n;
     head.set([1, 1, 1, 1]);
     head.writeUInt16LE(this.size[0], 4);
     head.writeUInt16LE(this.size[1], 6);
     head.writeBigUInt64LE(number, 8);
     head.writeBigInt64LE(now, 16);
     head.writeBigInt64LE(now, 24);
-    const whole = Buffer.concat([head, this.picture]);
+    const isFlash = this.flashes > 0;
+    this.flashes -= Number(isFlash);
+    const whole = Buffer.concat([head, isFlash ? this.flashed : this.picture]);
     return Buffer.concat([length(whole), whole]);
   }
 }

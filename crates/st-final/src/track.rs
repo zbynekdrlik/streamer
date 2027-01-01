@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::VecDeque;
 
 use st_sound::Frame;
@@ -49,10 +50,10 @@ impl Track {
                 }
                 whole = whole.max(ends);
             }
-            if end > from + sound.len() as i64 {
-                break;
-            }
-            self.pieces.pop_front();
+            match end.cmp(&(from + sound.len() as i64)) {
+                Ordering::Greater => break,
+                _ => self.pieces.pop_front(),
+            };
         }
         if self.has_begun {
             holes += sound.len() - whole;

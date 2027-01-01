@@ -25,9 +25,8 @@ pub struct Output {
     since: i64,
     /// When restreamer gave something of it back for the last time.
     came: Option<i64>,
-    /// What the decoder got the last time, and how many connections there were until then.
-    knows: Option<(Way, u64)>,
-    connections: u64,
+    /// What the decoder got the last time. A new connection begins with a key picture.
+    knows: Option<Way>,
     /// The slots for which this program had no time the last time, and until which one nobody knows whether anything comes
     /// late because of them.
     unseen: Range<i64>,
@@ -59,7 +58,6 @@ impl Output {
     /// The engine is there, and not the one from before.
     pub fn engine_begins(&mut self) {
         self.engine = Line::default();
-        self.connections += 1;
     }
 
     /// This program had no time for some slots. What comes late because of that is no fault of the output.
@@ -89,7 +87,6 @@ impl Output {
     pub fn begins(&mut self, next: Next, run: u64) {
         if self.run == Some(run) {
             self.ends(next);
-            self.connections += 1;
         }
     }
 
@@ -135,13 +132,12 @@ impl Output {
             self.counts.add(counted);
         }
         let comes = if is_there { comes } else { Comes::No };
-        let id = (way, self.connections);
         let (pictures, fresh) = match is_there && looks {
-            true => line.pictures(self.knows == Some(id)),
+            true => line.pictures(self.knows == Some(way)),
             false => (&[][..], 0),
         };
         let pictures = pictures.to_vec();
-        self.knows = (is_there && looks).then_some(id);
+        self.knows = (is_there && looks).then_some(way);
         Turn { comes, counts: self.counts, sound: sounds[n], pictures, fresh }
     }
 

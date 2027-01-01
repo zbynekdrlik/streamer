@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use st_beside::back::{Comes, Counts};
 use st_beside::written::{Run, Written};
-use st_final::{DELAY, GONE, News, Next, Output, PATIENCE, Turn};
+use st_final::{DELAY, GONE, Line, News, Next, Output, PATIENCE, Turn};
 use st_send::{Packet, Picture, Reader, Tag, Tags};
 use st_sound::{Aac, PICTURE, RATE};
 
@@ -260,6 +260,57 @@ fn a_hiccup_that_is_shorter_than_the_delay_is_seen_by_nobody() {
     );
     assert!(turns.iter().all(is_heard));
     assert_eq!(faults(&turns), Counts::default());
+}
+
+#[test]
+fn a_way_that_is_always_uneven_is_seen_by_nobody() {
+    let mut rig = Rig::new();
+    rig.broadcasts(1);
+    rig.takes = 3;
+    rig.steps(70);
+    let passed = 70 - DELAY - rig.takes;
+    let mut turns = Vec::new();
+    for n in 0..300 {
+        rig.takes = [3, 1, 2, 3, 2, 1, 1][n % 7];
+        turns.extend(rig.steps(1));
+    }
+    let shown: Vec<_> = turns.iter().map(places).collect();
+    assert_eq!(shown, (passed..passed + 300).map(|n| vec![n]).collect::<Vec<_>>());
+    assert_eq!(faults(&turns), Counts::default());
+}
+
+#[test]
+fn what_comes_twice_counts_once() {
+    let mut rig = Rig::new();
+    rig.broadcasts(1);
+    let mut turns = Vec::new();
+    for _ in 0..200 {
+        rig.engine();
+        let twice = |news| match news {
+            News::Came(run, packet @ Packet::Picture(_)) => {
+                vec![News::Came(run, packet.clone()), News::Came(run, packet)]
+            }
+            news => vec![news],
+        };
+        rig.came = std::mem::take(&mut rig.came).into_iter().flat_map(twice).collect();
+        turns.extend(rig.page());
+    }
+    assert!(turns[20..].iter().all(|it| it.pictures.len() == 1 && is_heard(it)));
+    assert_eq!(faults(&turns), Counts::default());
+}
+
+#[test]
+fn what_was_counted_outlasts_a_new_beginning() {
+    let at = |slot| Next { first: slot, now: slot };
+    let picture = |slot, is_key| Packet::Picture(Picture { slot, is_key, data: Vec::new() });
+    let (mut line, mut sound) = (Line::default(), [[0.0; 2]; PICTURE]);
+    for n in 0..40 {
+        line.take(at(n), picture(n, n == 0));
+        line.turn(n, &mut sound);
+    }
+    line.take(at(60), picture(40, false));
+    line.take(at(60), picture(0, true));
+    assert_eq!(line.turn(60, &mut sound).late, 1);
 }
 
 #[test]

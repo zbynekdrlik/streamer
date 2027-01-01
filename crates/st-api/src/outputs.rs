@@ -184,3 +184,24 @@ pub enum BackFrom {
     #[schemars(skip)]
     Unknown,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_fault_of_the_output_counts() {
+        let back = OutputBack {
+            since_ms: 100,
+            from: None,
+            pictures: 200,
+            missing: 1,
+            late: 2,
+            damaged: 4,
+            silent_ms: 8,
+            unseen: 400,
+            fault_at_ms: None,
+        };
+        assert_eq!(back.faults(), 15);
+    }
+}

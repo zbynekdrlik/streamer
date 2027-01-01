@@ -44,15 +44,15 @@ pub(super) async fn play(mut backs: Receiver<Arc<Back>>, inner: Arc<Inner>) {
             Err(RecvError::Closed) => return,
         };
         let comes = back.comes != Comes::No;
-        inner.program.is_there.send_if_modified(|was| std::mem::replace(was, comes) != comes);
-        if comes && inner.levels.receiver_count() > 0 {
+        inner.program.is_there.send_replace(comes);
+        if comes && inner.levels.receiver_count() != 0 {
             let meter: &mut Meter = meter.get_or_insert_default();
             inner.loudest.hear(Some(meter.hear(&back.sound)));
         } else {
             meter = None;
             inner.loudest.hear(None);
         }
-        if comes && inner.program.packets.receiver_count() > 0 {
+        if comes && inner.program.packets.receiver_count() != 0 {
             inner.program.say(voice.get_or_insert_default(), back.at_ns, &back.sound);
         } else {
             voice = None::<Voice>;

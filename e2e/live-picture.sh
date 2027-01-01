@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Makes live-picture.h264 and live-program.h264 anew: one key picture each. The first is divided as `Part` in
-# crates/st-api/src/view.rs says, each part in another colour, the second is what goes out. Needs an ffmpeg with libx264.
+# Makes live-picture.h264, live-program.h264 and live-flash.h264 anew: one key picture each. The first is divided as `Part` in
+# crates/st-api/src/view.rs says, each part in another colour, the second is what goes out, and the third the same in white. Needs an ffmpeg with libx264.
 # tests/live.spec.ts knows the colours.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -27,3 +27,6 @@ picture live-picture.h264 1280x900 4.0
 
 part 0x8a1c26 0 0 1920 1080    # the program
 picture live-program.h264 1920x1080 4.0
+
+part 0xffffff 0 0 1920 1080    # the program in a flash
+picture live-flash.h264 1920x1080 4.0

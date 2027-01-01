@@ -73,6 +73,47 @@ test('Program is what comes back, and when nothing does, nothing else is shown t
   card.close();
 });
 
+test('a picture waits for its own sound, and for no other one', async ({ page, press, streamer }) => {
+  const output = await streamer.output();
+  const canvas = page.getByRole('region', { name: 'Program', exact: true }).locator('canvas');
+  await shows(canvas, COLOURS.program);
+  // It is always the same way to the page, so each picture could be there long before its slot begins.
+  const ahead = 400;
+  output.ahead = ahead;
+  /** How long after it was sent a picture is seen, in ms. */
+  const takes = async (): Promise<number> => {
+    await shows(canvas, COLOURS.program);
+    const seen = canvas.evaluate((canvas: HTMLCanvasElement) => {
+      const small = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })!;
+      return new Promise<number>((resolve) => {
+        const look = () => {
+          small.drawImage(canvas, 0, 0, 1, 1, 0, 0, 1, 1);
+          if (small.getImageData(0, 0, 1, 1).data[1]! > 200) resolve(Date.now());
+          else requestAnimationFrame(look);
+        };
+        look();
+      });
+    });
+    // The page is looking by then.
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    const sent = Date.now();
+    output.flash();
+    return (await seen) - sent;
+  };
+  await expect.poll(takes).toBeLessThan(ahead);
+  const listen = async (name: string) => {
+    const played = () => page.evaluate('window.__listen()?.played ?? 0') as Promise<number>;
+    await press(page.getByRole('button', { name: `Počúvať: ${name}` }));
+    const before = await played();
+    await expect.poll(played).toBeGreaterThan(before + 50);
+  };
+  await listen('Program');
+  for (let n = 0; n < 3; n++) expect(await takes()).toBeGreaterThan(ahead);
+  await listen('Náhľad');
+  await expect.poll(takes).toBeLessThan(ahead);
+  output.close();
+});
+
 test('Nastavenia show what PRE and POST look like', async ({ page, streamer }) => {
   const [card, output] = [await streamer.card(), await streamer.output()];
   await page.getByRole('navigation').getByRole('link', { name: 'Nastavenia' }).click();

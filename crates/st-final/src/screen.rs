@@ -8,14 +8,16 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use st_send::Picture;
-use tracing::{error, info, warn};
+use tracing::{error, warn};
+
+use crate::diary::Last;
 
 /// How often it is asked whether somebody looks.
 const TURN: Duration = Duration::from_millis(100);
 
 /// So many slots may wait for the decoder. Whoever begins to look has it decode up to two seconds at once, which takes it
 /// a few slots. What waits longer than this is given up, and it begins anew with a key picture.
-const WAITING: usize = 45;
+pub const WAITING: usize = 45;
 
 /// Whatever decodes a picture on the card, and has others see it.
 pub trait Film {
@@ -117,7 +119,7 @@ impl Screen {
     /// Not when the film failed, or does one thing for longer than this: then the driver of the card hangs, and only the
     /// end of the program helps.
     pub fn is_well(&self, patience: Duration) -> bool {
-        let hangs = self.told.busy().is_some_and(|since| since.elapsed() > patience);
+        let hangs = self.told.busy().is_some_and(|since| patience.checked_sub(since.elapsed()).is_none());
         !hangs && !self.told.failed.load(Ordering::Acquire)
     }
 }
@@ -129,8 +131,8 @@ fn work<F: Film>(
     told: &Told,
 ) -> anyhow::Result<()> {
     let mut film = None;
-    // What is wrong with the picture now.
-    let mut wrong = None;
+    // What is wrong with the picture now. Each fault stands in the log once.
+    let mut wrong = Last::default();
     loop {
         match todo.recv_timeout(TURN) {
             Ok(job) => {
@@ -146,7 +148,13 @@ fn work<F: Film>(
                             let now = film.decode(&picture.data, (left == 1).then_some(due))?;
                             let counts = now.is_some() && left <= fresh;
                             told.damaged.fetch_add(u64::from(counts), Ordering::AcqRel);
-                            say(&mut wrong, now);
+                            let words = match &now {
+                                Some(what) => format!("the picture is damaged: {what}"),
+                                None => "the picture is whole again".into(),
+                            };
+                            if wrong.is_new(now) {
+                                warn!("{words}");
+                            }
                             *told.busy() = Some(Instant::now());
                         }
                     }
@@ -160,16 +168,4 @@ fn work<F: Film>(
         }
         told.looks.store(film.as_ref().is_none_or(|film| film.lookers() > 0), Ordering::Release);
     }
-}
-
-/// Each fault stands in the log once.
-fn say(wrong: &mut Option<String>, now: Option<String>) {
-    if *wrong == now {
-        return;
-    }
-    match &now {
-        Some(what) => warn!("the picture is damaged: {what}"),
-        None => info!("the picture is whole again"),
-    }
-    *wrong = now;
 }

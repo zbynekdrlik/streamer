@@ -5,6 +5,7 @@
 //! or not: what is missing then is seen and heard as missing. None of it has a clock, whoever turns it says which slot it
 //! is. A [`Player`] gives them what came ([`News`]), and a [`Screen`] has the picture decoded and seen.
 
+mod diary;
 mod ear;
 mod line;
 mod news;
@@ -17,4 +18,4 @@ pub use line::{DELAY, GONE, Line, Next};
 pub use news::{News, of_engine, of_restreamer};
 pub use output::{Output, PATIENCE, Turn};
 pub use player::Player;
-pub use screen::{Film, Screen};
+pub use screen::{Film, Screen, WAITING};

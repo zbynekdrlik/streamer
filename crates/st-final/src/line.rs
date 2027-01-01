@@ -44,8 +44,9 @@ pub struct Line {
     /// The picture `n` is shown in the slot `n + shift`. Once something was shown so, it stays, so that what comes
     /// unevenly is shown evenly.
     shift: Option<i64>,
-    /// The slot in which the first picture was shown with it.
+    /// The slot in which the first picture was shown with it, and whether it is known how long the way takes.
     begun: Option<i64>,
+    is_settled: bool,
     /// The last picture that was shown, and the slot in which that was.
     shown: Option<(i64, i64)>,
     /// Since which slot all of them come late.
@@ -68,6 +69,7 @@ impl Default for Line {
             track: Track::default(),
             shift: None,
             begun: None,
+            is_settled: false,
             shown: None,
             late: None,
             early: None,
@@ -117,11 +119,12 @@ impl Line {
         self.early = (shift - wish >= EARLY).then(|| self.early.unwrap_or(next.now));
         self.shift = Some(if self.late.or(self.early).is_some_and(|since| next.now - since >= ALWAYS) {
             (self.begun, self.late, self.early) = (None, None, None);
+            self.is_settled = false;
             wish
-        } else if self.begun.is_none_or(|begun| next.now - begun < SETTLES) {
-            shift.min(wish)
-        } else {
+        } else if self.is_settled {
             shift
+        } else {
+            shift.min(wish)
         });
     }
 
@@ -146,6 +149,7 @@ impl Line {
             self.fresh += 1;
         }
         if self.begun.is_some_and(|begun| slot - begun == SETTLES) {
+            self.is_settled = true;
             self.track.begins();
         }
         if self.shown.is_some() {

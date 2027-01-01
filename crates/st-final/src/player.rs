@@ -3,11 +3,9 @@ use std::time::Duration;
 use st_beside::back::{Back, Comes, Counts};
 use tracing::{info, warn};
 
+use crate::diary::Diary;
 use crate::line::Next;
 use crate::{News, Output, Screen};
-
-/// Slots in a second.
-const SECOND: u64 = 30;
 
 /// Longer than a card needs for anything.
 const HANGS: Duration = Duration::from_secs(10);
@@ -19,12 +17,9 @@ pub struct Player {
     slot: i64,
     output: Output,
     screen: Screen,
-    comes: Comes,
     counts: Counts,
     fault_at_ms: u64,
-    /// What the log knows.
-    told: Counts,
-    turns: u64,
+    diary: Diary,
 }
 
 impl Player {
@@ -35,11 +30,9 @@ impl Player {
             slot: 0,
             output: Output::default(),
             screen,
-            comes: Comes::No,
             counts: Counts::default(),
             fault_at_ms: 0,
-            told: Counts::default(),
-            turns: 0,
+            diary: Diary::default(),
         }
     }
 
@@ -47,7 +40,7 @@ impl Player {
     /// before the one that begins now.
     pub fn hear(&mut self, missed: u64, news: impl Iterator<Item = News>) {
         let next = Next { first: self.slot, now: self.slot + missed as i64 };
-        if missed > 0 {
+        if missed != 0 {
             self.output.held_up(next);
         }
         for news in news {
@@ -74,7 +67,12 @@ impl Player {
         if std::mem::replace(&mut self.counts, counts).faults() < counts.faults() {
             self.fault_at_ms = (due / 1_000_000) as u64;
         }
-        self.tell(comes, counts);
+        if let Some(what) = self.diary.comes(comes) {
+            info!("{what}");
+        }
+        if let Some(what) = self.diary.faults(counts) {
+            warn!("{what}");
+        }
         let sound = if comes == Comes::No { Vec::new() } else { turn.sound.into() };
         let (since_ms, fault_at_ms) = (self.since_ms, self.fault_at_ms);
         Back { since_ms, at_ns: due, comes, counts, fault_at_ms, sound }
@@ -83,35 +81,5 @@ impl Player {
     /// Whether the picture can go on. When it cannot, only a new program can.
     pub fn is_well(&self) -> bool {
         self.screen.is_well(HANGS)
-    }
-
-    /// What is new for the log, a fault once a second at most.
-    fn tell(&mut self, comes: Comes, counts: Counts) {
-        if std::mem::replace(&mut self.comes, comes) != comes {
-            match comes {
-                Comes::No => warn!("nothing of the output comes"),
-                Comes::FromEngine => info!("the output is what the engine writes, nothing is broadcast"),
-                Comes::FromRestreamer => info!("the output is what restreamer gives back"),
-            }
-        }
-        self.turns += 1;
-        if !self.turns.is_multiple_of(SECOND) {
-            return;
-        }
-        let before = std::mem::replace(&mut self.told, counts);
-        let unseen = counts.unseen - before.unseen;
-        if unseen > 0 {
-            warn!(
-                "the computer had no time to look at the output for {unseen} slots, which is no fault of the output"
-            );
-        }
-        let Counts { missing, late, silent, .. } = counts;
-        let (missing, late) = (missing - before.missing, late - before.late);
-        let silent = (silent - before.silent) / 48;
-        if missing + late + silent > 0 {
-            warn!(
-                "the output has faults: {missing} pictures missing, {late} late, {silent} ms without sound"
-            );
-        }
     }
 }

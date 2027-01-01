@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use st_beside::back::{Back, Comes, Counts};
 use st_beside::written::Written;
-use st_final::{DELAY, Film, GONE, News, Player, Screen};
+use st_final::{DELAY, Film, GONE, News, Player, Screen, WAITING};
 use st_send::{Packet, Picture};
 
 const SOON: Duration = Duration::from_secs(10);
@@ -215,6 +215,7 @@ fn a_film_that_hangs_is_told_and_holds_nobody_up() {
         given += 1;
         assert!(given < 1000, "it takes them without an end");
     }
+    assert_eq!(given, WAITING);
     assert!(begins.elapsed() < Duration::from_secs(1));
     assert!(screen.is_well(SOON));
     until("it does not hang", || !screen.is_well(Duration::from_millis(50)));

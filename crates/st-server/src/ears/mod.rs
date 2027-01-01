@@ -22,7 +22,7 @@ use tokio::sync::{Notify, broadcast, watch};
 use tokio::time::{sleep, timeout};
 use tracing::{error, info, warn};
 use wstack_listen::encode::Encoder;
-use wstack_listen::{FRAME, RATE};
+use wstack_listen::{FRAME, RATE, timed};
 
 use meter::Meter;
 use output::Loudest;
@@ -122,7 +122,10 @@ impl Side {
         match voice.packets(at_ns, frames) {
             // Nobody may be there any more.
             Ok(packets) => {
-                packets.into_iter().for_each(|(_, packet)| drop(self.packets.send(packet.into())));
+                // The pictures have the times of the same clock, so that the page shows each with its sound.
+                packets
+                    .into_iter()
+                    .for_each(|(at, packet)| drop(self.packets.send(timed(at, &packet).into())));
             }
             Err(e) => error!("a piece of the sound for the pages is missing: {e}"),
         }
@@ -238,6 +241,20 @@ mod tests {
     use st_beside::sound::begins_ns;
 
     use super::*;
+
+    #[test]
+    fn times_that_are_only_rounded_are_no_hole() {
+        let mut voice = Voice::default();
+        let mut begins = |at| voice.packets(at, &[[0.0; 2]; 1600]).unwrap()[0].0;
+        assert_eq!(begins(0), 0);
+        // 640 samples wait for the next ones.
+        assert_eq!(begins(lasts(1600) + HOLE), lasts(1600) + HOLE - lasts(640));
+        assert_eq!(begins(2 * lasts(1600)), 2 * lasts(1600) - lasts(320));
+        let mut voice = Voice::default();
+        voice.packets(0, &[[0.0; 2]; 1600]).unwrap();
+        let at = lasts(1600) + HOLE + 1;
+        assert_eq!(voice.packets(at, &[[0.0; 2]; 1600]).unwrap()[0].0, at);
+    }
 
     #[test]
     fn each_packet_knows_when_its_sound_begins() {

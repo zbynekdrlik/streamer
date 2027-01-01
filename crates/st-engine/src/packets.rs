@@ -26,7 +26,7 @@ impl From<[Arc<Queue>; 2]> for Packets {
 impl Packets {
     /// It waits for nobody.
     pub fn put(&self, packet: Packet) {
-        if self.writings.receiver_count() > 0 {
+        if self.writings.receiver_count() != 0 {
             let run = *self.wanted.borrow();
             let run = run.map(|number| Run { number, to: Arc::clone(&self.to) });
             // The last one may have left just now.

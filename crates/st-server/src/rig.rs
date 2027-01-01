@@ -18,7 +18,7 @@ use rig_service::{CONTRACT, Machine, PowerState, etag, if_match_allows, machine_
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use st_api::{
-    AlertCode, Ask, Changed, Failed, NdiOutput, Program, ProgramId, Runs, Settings, Signal, State,
+    Alert, AlertCode, Ask, Changed, Failed, NdiOutput, Program, ProgramId, Runs, Settings, Signal, State,
     StreamerApi,
 };
 use tokio::time::timeout;
@@ -119,15 +119,18 @@ impl Health {
     }
 }
 
+/// An outage is an alert already.
+fn has_to_come_back(alerts: &[Alert]) -> bool {
+    !alerts.iter().any(|alert| alert.code == AlertCode::BroadcastDown)
+}
+
 async fn status(Shared(rig): Shared<App>, secure: Option<Extension<Secure>>) -> Json<Status> {
     // Each says within a second that it knows nothing, and whoever asks for this waits for two.
     let counts = &rig.counts;
     let (engine, programs, ndi) = tokio::join!(counts.link.watch(), counts.pulse.programs(), counts.ndi());
-    // Without an engine nothing comes back, and an outage is an alert already.
-    let has_to_come_back = engine
-        .as_ref()
-        .is_ok_and(|watch| watch.state.alerts.iter().all(|alert| alert.code != AlertCode::BroadcastDown));
-    let back = counts.returns.trouble(has_to_come_back);
+    // Without an engine nothing comes back.
+    let back =
+        counts.returns.trouble(engine.as_ref().is_ok_and(|watch| has_to_come_back(&watch.state.alerts)));
     let (mut health, mut problems) = match engine {
         Ok(watch) => look(&watch.state),
         Err(failed) => (Health::Bad, vec![format!("Streamer neodpovedá: {}", failed.error.message)]),
@@ -408,6 +411,14 @@ mod tests {
             timeout(Duration::from_millis(1_800), status).await.expect("nobody waits any more");
         assert!(status.health == Health::Bad);
         assert!(status.problems[0].starts_with("Streamer neodpovedá"), "{:?}", status.problems);
+    }
+
+    #[test]
+    fn in_an_outage_nobody_waits_for_the_output() {
+        let of = |code| Alert { code, source: None, text: "x".into() };
+        let (down, other) = (of(AlertCode::BroadcastDown), of(AlertCode::RecordingFailed));
+        assert!(has_to_come_back(&[]) && has_to_come_back(std::slice::from_ref(&other)));
+        assert!(!has_to_come_back(&[other, down]));
     }
 
     #[test]

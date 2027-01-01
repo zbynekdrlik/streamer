@@ -12,7 +12,7 @@ use wstack_view::page::{Area, Player, Shown};
 use wstack_view::rules::Why;
 
 use super::Streamer;
-use super::sound::{Levels, ListenKey};
+use super::sound::{Hearing, Levels, ListenKey};
 use crate::control::{self as rules, Side};
 use crate::words;
 
@@ -26,24 +26,26 @@ type Words = fn(Why, &str, bool) -> Option<String>;
 #[derive(Clone, Copy)]
 pub struct Live {
     path: &'static str,
+    /// Whose sound belongs to it.
+    side: Side,
     words: Words,
     canvases: StoredValue<Vec<(Area, NodeRef<Canvas>)>>,
     shown: RwSignal<Shown>,
 }
 
 impl Live {
-    fn new(path: &'static str, words: Words) -> Self {
-        Self { path, words, canvases: StoredValue::default(), shown: RwSignal::default() }
+    fn new(path: &'static str, side: Side, words: Words) -> Self {
+        Self { path, side, words, canvases: StoredValue::default(), shown: RwSignal::default() }
     }
 
     /// The preview and the sources.
     pub fn sources() -> Self {
-        Self::new("/api/v1/view", words::no_picture)
+        Self::new("/api/v1/view", Side::Preview, words::no_picture)
     }
 
     /// What goes out.
     fn output() -> Self {
-        Self::new("/api/v1/view/program", words::no_output)
+        Self::new("/api/v1/view/program", Side::Program, words::no_output)
     }
 
     fn part(self, part: Area) -> NodeRef<Canvas> {
@@ -60,12 +62,16 @@ impl Live {
     /// It begins when all of them are on the page, and ends with the page.
     pub fn start(self) {
         let player = StoredValue::new_local(None);
+        let hearing = expect_context::<Hearing>();
         Effect::new(move |_| {
             let canvas = |(part, canvas): &(Area, NodeRef<Canvas>)| Some((canvas.get()?, *part));
             let all = self.canvases.with_value(|all| all.iter().map(canvas).collect::<Option<Vec<_>>>());
             if let Some(all) = all {
                 let tell = move |now: &Shown| self.shown.set(now.clone());
-                player.set_value(Some(Player::of(all, self.path, tell)));
+                let film = Player::of(all, self.path, tell);
+                // A picture waits for its sound, so that one sees whether the lips fit.
+                film.follows(move || hearing.time(self.side));
+                player.set_value(Some(film));
             }
         });
     }

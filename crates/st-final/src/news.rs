@@ -90,8 +90,7 @@ async fn give_back(run: &Run, tell: &Sender<News>) {
             return std::future::pending().await;
         }
     };
-    // Since when nothing comes, and whether that is in the log.
-    let (mut since, mut is_told) = (Instant::now(), false);
+    let (mut since, mut outage) = (Instant::now(), Outage::default());
     loop {
         let mut comes = false;
         let why = match connection(&restreamer, run.number, &mut comes, tell).await {
@@ -100,11 +99,24 @@ async fn give_back(run: &Run, tell: &Sender<News>) {
         };
         if comes {
             info!("the broadcast does not come back any more: {why}");
-            (since, is_told) = (Instant::now(), false);
-        } else if since.elapsed() >= BEGINS && !std::mem::replace(&mut is_told, true) {
+            (since, outage) = (Instant::now(), Outage::default());
+        } else if outage.is_news(since.elapsed()) {
             warn!("the broadcast does not come back from {}: {why}", restreamer.address());
         }
         sleep(waits(since.elapsed())).await;
+    }
+}
+
+/// Nothing of a broadcast comes back.
+#[derive(Default)]
+struct Outage {
+    is_told: bool,
+}
+
+impl Outage {
+    /// Whether the log has to hear of it, which lasts for so long. Once is enough.
+    fn is_news(&mut self, since: Duration) -> bool {
+        since >= BEGINS && !std::mem::replace(&mut self.is_told, true)
     }
 }
 
@@ -146,5 +158,12 @@ mod tests {
     fn a_beginning_is_not_missed_and_an_outage_is_not_asked_all_the_time() {
         let waits = [0, 2999, 3000, 100_000].map(|ms| waits(Duration::from_millis(ms)).as_millis());
         assert_eq!(waits, [100, 100, 1000, 1000]);
+    }
+
+    #[test]
+    fn an_outage_is_told_once_when_it_lasts() {
+        let mut outage = Outage::default();
+        let news = [0, 2999, 3000, 4000].map(|ms| outage.is_news(Duration::from_millis(ms)));
+        assert_eq!(news, [false, false, true, false]);
     }
 }

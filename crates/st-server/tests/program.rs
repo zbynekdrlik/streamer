@@ -1,7 +1,7 @@
 //! The server as a program, with an engine at the other end of the socket that comes and goes.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::Path;
@@ -408,18 +408,30 @@ fn certificate(folder: &Path) {
 /// The server with a public name, and where it is served under it.
 fn public(folder: &Path) -> (Server, SocketAddr) {
     let mut command = Server::command(folder);
-    command.args(["--site", NAME, "--secure", "127.0.0.1:0", "--token", "token", "--certificate", "tls"]);
+    // One that is free: the log says only which one was asked for.
+    let secure = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    command.args([
+        "--site",
+        NAME,
+        "--secure",
+        &secure.to_string(),
+        "--token",
+        "token",
+        "--certificate",
+        "tls",
+    ]);
     let (tell, told) = std::sync::mpsc::channel();
     let server = Server::spawn(&mut command, |lines| {
         std::thread::spawn(move || {
             for line in lines {
-                let line = line.unwrap();
-                let address = line.split_once("over HTTPS address=").map(|(_, address)| address.parse());
-                address.map(|address| tell.send(address.expect(&line)));
+                if line.unwrap().contains("the port is open for every program") {
+                    tell.send(()).unwrap();
+                }
             }
         });
     });
-    (server, told.recv_timeout(SOON).expect("nothing is served over HTTPS"))
+    told.recv_timeout(SOON).expect("nothing is served over HTTPS");
+    (server, secure)
 }
 
 #[test]

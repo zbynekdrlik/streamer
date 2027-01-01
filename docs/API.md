@@ -151,7 +151,7 @@ For a page that shows a meter or lets people listen. Each is a WebSocket of its 
 - `lufs` is the loudness of the last three seconds. Silence has none.
 - `{}` comes once a second while the part that makes the sound does not answer.
 
-**`/api/v1/listen/program` and `/api/v1/listen/preview`**: what goes out, as it comes back, and what goes out next. Each binary message is an Opus packet of 20 ms, stereo at 48 kHz. A text says in Slovak why there is no sound. A page takes the player of `wstack-listen`. Whoever is too slow misses packets and goes on with the newest.
+**`/api/v1/listen/program` and `/api/v1/listen/preview`**: what goes out, as it comes back, and what goes out next. Each binary message is the time of its first sample, 8 bytes in ns since 1970 with the smallest first, and then an Opus packet of 20 ms, stereo at 48 kHz. The pictures of `/api/v1/view/program` and `/api/v1/view` have the time of the same clock, so that a page can show each with its sound. A text says in Slovak why there is no sound. A page takes the player of `wstack-listen`, which reads both. Whoever is too slow misses packets and goes on with the newest.
 
 ## Messages
 

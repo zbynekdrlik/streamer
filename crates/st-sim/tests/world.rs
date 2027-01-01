@@ -5,7 +5,7 @@ use st_api::{
     AlertCode, Command, NdiOutput, OnAir, OnArgs, Outputs, PictureInput, PicturesMade, PreviewArgs, Resends,
     Settings, Signal, SoundInput, SourceId, State, Switch, Writing,
 };
-use st_beside::back::Counts as Faults;
+use st_beside::back::{Comes, Counts as Faults};
 use st_core::{News, Now, Setup, Streamer, Wanted};
 use st_desk::Counts;
 use st_sim::{Missing, Pretended, Trouble, World};
@@ -354,6 +354,24 @@ fn only_a_connection_that_is_lost_is_an_outage() {
         bench.pretend(Pretended::Restreamer(is_up)).wait(1_000);
     }
     assert_eq!(bench.world.outputs().broadcast.outages, 2);
+}
+
+#[test]
+fn the_output_comes_back_from_where_it_goes() {
+    let mut bench = Bench::new();
+    let comes = |bench: &Bench| {
+        let back = bench.world.back(0, || vec![[0.5; 2]; 3]);
+        assert_eq!(back.sound.len(), if back.comes == Comes::No { 0 } else { 3 });
+        back.comes
+    };
+    assert_eq!(comes(bench.wait(1_000)), Comes::FromEngine);
+    assert_eq!(comes(bench.broadcast(true).wait(5_000)), Comes::FromRestreamer);
+    assert_eq!(comes(bench.pretend(Pretended::Restreamer(false)).wait(5_000)), Comes::No);
+    // It is there again, and the broadcast is not yet.
+    bench.pretend(Pretended::Restreamer(true));
+    assert_eq!(comes(&bench), Comes::FromEngine);
+    assert_eq!(comes(bench.wait(5_000)), Comes::FromRestreamer);
+    assert_eq!(comes(bench.broadcast(false).wait(1_000)), Comes::FromEngine);
 }
 
 #[test]

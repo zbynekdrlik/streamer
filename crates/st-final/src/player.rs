@@ -47,7 +47,7 @@ impl Player {
             match news {
                 News::Engine => self.output.engine_begins(),
                 News::Written(written) => self.output.written(next, written),
-                News::Begins(run) => self.output.begins(next, run),
+                News::Begins(run) => self.output.begins(run),
                 News::Came(run, packet) => self.output.came(next, run, packet),
             }
         }
@@ -67,8 +67,10 @@ impl Player {
         if std::mem::replace(&mut self.counts, counts).faults() < counts.faults() {
             self.fault_at_ms = (due / 1_000_000) as u64;
         }
-        if let Some(what) = self.diary.comes(comes) {
-            info!("{what}");
+        match self.diary.comes(comes) {
+            Some(what) if comes == Comes::No => warn!("{what}"),
+            Some(what) => info!("{what}"),
+            None => {}
         }
         if let Some(what) = self.diary.faults(counts) {
             warn!("{what}");

@@ -93,7 +93,7 @@ impl Rig {
             match news {
                 News::Engine => self.output.engine_begins(),
                 News::Written(written) => self.output.written(next, written),
-                News::Begins(run) => self.output.begins(next, run),
+                News::Begins(run) => self.output.begins(run),
                 News::Came(run, packet) => self.output.came(next, run, packet),
             }
         }
@@ -388,6 +388,25 @@ fn a_way_that_gets_longer_and_uneven_lets_no_sound_be_missing_for_long() {
         assert_eq!(last(&turns).silent, settles.silent, "{what}");
         assert!(turns.iter().all(|it| it.pictures.len() == 1 && is_heard(it)), "{what}");
     }
+}
+
+/// After it the time stays, and what is wrong then counts as always.
+#[test]
+fn a_hiccup_hides_nothing_that_comes_after_it() {
+    let mut rig = Rig::new();
+    rig.broadcasts(1);
+    rig.steps(70);
+    for n in 0..8 {
+        rig.takes = 8 - n;
+        rig.steps(1);
+    }
+    rig.takes = 1;
+    let before = last(&rig.steps(62));
+    rig.loses = |n| (145..148).contains(&n);
+    let after = last(&rig.steps(40));
+    assert_eq!(after.missing - before.missing, 3);
+    let silent = after.silent - before.silent;
+    assert!(silent.abs_diff(3 * PICTURE as u64) <= 1024, "{silent}");
 }
 
 #[test]

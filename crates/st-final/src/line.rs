@@ -9,11 +9,12 @@ use crate::ear::Ear;
 use crate::track::Track;
 
 /// So many slots each piece waits for its time, 0.2 s. A hiccup on the way that is shorter is none to a viewer, so nobody
-/// sees it here either.
+/// sees it here either. For the sound it is [`SOUND`] less.
 pub const DELAY: i64 = 6;
 
-/// What comes late, or so much earlier than it used to, for so many slots on end is no hiccup: its time is taken anew.
-/// Sound comes up to so many slots after the picture of its slot, and is late before that is.
+/// When nothing was as early as it used to be for so many slots after something was late, that is no hiccup: the way got
+/// longer, and the time is taken anew. So it is when all of it comes so much earlier. Sound comes up to so many slots
+/// after the picture of its slot, and is late before that is.
 const ALWAYS: i64 = 60;
 const EARLY: i64 = 3;
 const SOUND: i64 = 2;
@@ -49,8 +50,8 @@ pub struct Line {
     is_settled: bool,
     /// The last picture that was shown, and the slot in which that was.
     shown: Option<(i64, i64)>,
-    /// Since which slot all of them come late.
-    late: Option<i64>,
+    /// Since which slot some come late, and the least shift that would have been enough for one since then.
+    late: Option<(i64, i64)>,
     /// Since which slot all of them come early.
     early: Option<i64>,
     /// Since the last turn.
@@ -96,7 +97,7 @@ impl Line {
     fn picture(&mut self, next: Next, picture: Picture) {
         let place = picture.slot;
         let mut last = self.waits.back().map(|it| it.slot).or(self.shown.map(|(place, _)| place));
-        // Whoever counts them began anew.
+        // Whoever counts them began anew. The engine does it when its clock was set. A restreamer ends the connection first.
         if picture.is_key && last.is_some_and(|last| place < last) {
             *self = Self { counts: self.counts, ..Self::default() };
             last = None;
@@ -115,12 +116,19 @@ impl Line {
         let shift = self.shift.unwrap_or(wish);
         let ahead = if self.begun.is_some() { place + shift - next.first } else { DELAY };
         self.counts.late += u64::from(ahead < 0);
-        self.late = (ahead < SOUND).then(|| self.late.unwrap_or(next.now));
+        self.late = match self.late {
+            Some((since, least)) => Some((since, least.min(wish))),
+            None => (ahead < SOUND).then_some((next.now, wish)),
+        };
         self.early = (shift - wish >= EARLY).then(|| self.early.unwrap_or(next.now));
-        self.shift = Some(if self.late.or(self.early).is_some_and(|since| next.now - since >= ALWAYS) {
+        let is_always = |since| next.now - since >= ALWAYS;
+        let longer = self.late.take_if(|(since, _)| is_always(*since)).map(|(_, least)| least);
+        let other =
+            longer.filter(|least| *least > shift).or(self.early.is_some_and(is_always).then_some(wish));
+        self.shift = Some(if let Some(other) = other {
             (self.begun, self.late, self.early) = (None, None, None);
             self.is_settled = false;
-            wish
+            other
         } else if self.is_settled {
             shift
         } else {

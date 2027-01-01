@@ -1,6 +1,6 @@
 //! What goes over one connection.
 
-use st_send::{Kind, Packet, Picture, Sound, Tag, Tags};
+use st_send::{Kind, Packet, Picture, Reader, Sound, Tag, Tags};
 
 const CONFIG: [u8; 2] = [0x11, 0x90];
 /// Any place on the grid that is not 0. It is a real one, for the size of the numbers.
@@ -107,4 +107,74 @@ fn a_key_picture_without_the_sets_does_not_begin() {
     assert_eq!(tags.of(&bare(FIRST)), []);
     assert_eq!(tags.of(&key(FIRST + 1, 30)).len(), 3);
     assert_eq!(short(&tags.of(&bare(FIRST + 2))), [(Kind::Picture, 33, [0x17, 1])]);
+}
+
+/// All codes are the long ones afterwards, which is the same to a decoder.
+fn long(packet: Packet, first: i64) -> Packet {
+    let Packet::Picture(Picture { slot, is_key, data }) = packet else { return packet };
+    let mut units = Vec::new();
+    for (n, byte) in data.iter().enumerate() {
+        if data[n..].starts_with(&[0, 0, 1]) && (n == 0 || data[n - 1] != 0) {
+            units.push(0);
+        }
+        units.push(*byte);
+    }
+    Packet::Picture(Picture { slot: slot - first, is_key, data: units })
+}
+
+#[test]
+fn what_comes_back_is_what_was_sent() {
+    let (mut tags, mut reader) = (Tags::new(&CONFIG), Reader::default());
+    let (mut sent, mut came) = (Vec::new(), Vec::new());
+    for n in 0..5000 {
+        let mut packets = Vec::new();
+        // Some are left out, and the decoder is to know something else from 3000 on.
+        if n % 700 != 699 {
+            let level = if n < 3000 { 30 } else { 31 };
+            packets.push(if n % 60 == 0 { key(FIRST + n, level) } else { other(FIRST + n) });
+        }
+        // As many pieces as there are in as many slots, from a place on that is no whole ms, and one is missing.
+        for piece in (n * 1600 / 1024..(n + 1) * 1600 / 1024).filter(|piece| *piece != 2000) {
+            packets.push(sound(FIRST * 1600 + 7 + piece * 1024));
+        }
+        for packet in packets {
+            came.extend(tags.of(&packet).iter().filter_map(|tag| reader.read(tag)));
+            sent.push(packet);
+        }
+    }
+    let first_sound = |packets: &[Packet]| {
+        packets.iter().find_map(|it| if let Packet::Sound(it) = it { Some(it.at) } else { None }).unwrap()
+    };
+    // The sound keeps the place of its first piece, to the next ms, and after a hole it has a new one.
+    let (begins, mut off) = (first_sound(&came), Vec::new());
+    assert_eq!(begins, 0);
+    assert_eq!(came.len(), sent.len());
+    for (came, sent) in came.into_iter().zip(sent) {
+        match (came, long(sent, FIRST)) {
+            (Packet::Sound(came), Packet::Sound(sent)) => {
+                assert_eq!(came.data, sent.data);
+                off.push(came.at - (sent.at - FIRST * 1600));
+            }
+            (came, sent) => assert!(came == sent, "{came:?} and not {sent:?}"),
+        }
+    }
+    off.dedup();
+    assert!(off.len() <= 2 && off.iter().all(|off| off.abs() <= 24), "{off:?}");
+}
+
+#[test]
+fn what_streamer_does_not_send_is_left_out() {
+    let mut reader = Reader::default();
+    let tag = |kind, body: &[u8]| Tag { kind, ms: 0, body: body.into() };
+    for (kind, body) in [
+        (Kind::Picture, &[][..]),
+        (Kind::Picture, &[0x17, 1, 0]),
+        (Kind::Picture, &[0x17, 2, 0, 0, 0]),
+        (Kind::Picture, &[0x12, 1, 0, 0, 0, 7]),
+        (Kind::Sound, &[0xaf]),
+        (Kind::Sound, &[0xaf, 0, 0x11, 0x90]),
+        (Kind::Sound, &[0x2f, 1, 7]),
+    ] {
+        assert_eq!(reader.read(&tag(kind, body)), None, "{kind:?} {body:?}");
+    }
 }

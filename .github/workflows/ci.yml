@@ -58,6 +58,7 @@ jobs:
           cargo clippy --locked -p st-card --test encoder --test offer -- -D warnings
           cargo clippy --locked -p st-engine --test card --test program -- -D warnings
           cargo clippy --locked -p st-view --test card -- -D warnings
+          cargo clippy --locked -p st-final --test program -- -D warnings
           cargo clippy --locked -p st-ndi --test network -- -D warnings
       - name: Tests
         run: |
@@ -88,7 +89,7 @@ jobs:
         run: |
           # Only a real card or a browser can test these, see .cargo/mutants.toml.
           cargo llvm-cov nextest --locked --workspace --fail-under-lines 97 \
-            --ignore-filename-regex 'st-card/src/(encoder|offer)\.rs|st-engine/src/(card|main)\.rs|st-ui/src/(app(/.*)?|lib)\.rs'
+            --ignore-filename-regex 'st-card/src/(encoder|offer)\.rs|st-(engine|final)/src/(card|main)\.rs|st-ui/src/(app(/.*)?|lib)\.rs'
 
   page:
     name: The page in browsers

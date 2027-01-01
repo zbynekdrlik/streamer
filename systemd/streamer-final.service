@@ -1,0 +1,23 @@
+# What really goes out, as a viewer gets it: it comes back from restreamer and is decoded again, for PGM on the page of
+# streamer. How it is installed: docs/INSTALL.md.
+# It is a program of its own, because the driver of the card can end it, and that must not end the broadcast.
+[Unit]
+Description=streamer: the output as it is seen
+PartOf=streamer.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+# Not in the folder of the engine's sockets: that one goes with the engine.
+RuntimeDirectory=streamer-final
+ExecStart=%h/.local/lib/streamer/bin/streamer-final --written %t/streamer/written.sock --back %t/streamer-final/back.sock --view %t/streamer-final/view.sock --share /run/vstack/share
+WatchdogSec=30
+TimeoutStopSec=5
+Restart=always
+RestartSec=1
+# What is on the disk comes late when another program takes the memory, and would look like a fault of the broadcast.
+MemorySwapMax=0
+LimitMEMLOCK=infinity
+
+[Install]
+WantedBy=streamer.target

@@ -7,7 +7,7 @@ StartLimitIntervalSec=0
 [Service]
 # OPTIONS=--site NAME, under which others open the page. It needs the port 443 and the token.
 EnvironmentFile=-%h/.config/streamer/server.env
-ExecStart=%h/.local/lib/streamer/bin/streamer-server --link %t/streamer/engine.sock --sounds %t/streamer/sounds.sock --ndi %t/streamer-ndi/news.sock --view %t/streamer-view/page.sock --token %h/.config/streamer/cloudflare.token --certificate %h/.local/state/streamer/tls $OPTIONS
+ExecStart=%h/.local/lib/streamer/bin/streamer-server --link %t/streamer/engine.sock --sounds %t/streamer/sounds.sock --ndi %t/streamer-ndi/news.sock --back %t/streamer-final/back.sock --view %t/streamer-view/page.sock --program-view %t/streamer-final/view.sock --token %h/.config/streamer/cloudflare.token --certificate %h/.local/state/streamer/tls $OPTIONS
 TimeoutStopSec=5
 Restart=always
 RestartSec=1

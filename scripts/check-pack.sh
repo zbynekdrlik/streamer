@@ -60,7 +60,8 @@ for socket in $(grep -ohE '%t/[a-z/-]+\.sock' "$units"/*.service | sort --unique
         || { echo "$socket is in the folder of another program" >&2; exit 1; }
 done
 
-"$lib/streamer/bin/streamer-server" --listen 127.0.0.1:0 --link "$home/none" --sounds "$home/none" --machine "$home/none" \
+"$lib/streamer/bin/streamer-server" --listen 127.0.0.1:0 --link "$home/none" --sounds "$home/none" --back "$home/none" \
+    --machine "$home/none" \
     > "$home/log" &
 server=$!
 for _ in $(seq 50); do

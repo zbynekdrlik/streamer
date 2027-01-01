@@ -3,7 +3,7 @@ profile = "mutants"
 test_workspace = true
 # The page is a part of the program only with the feature `ui`, and the job with the browsers has it.
 exclude_re = ['st-server/src/page.rs.* replace built_in ']
-# Only a real card can test those of st-card, st-engine and st-view, and CI has none. CLAUDE.md says how that is done by
+# Only a real card can test those of st-card, st-engine, st-final and st-view, and CI has none. CLAUDE.md says how that is done by
 # hand. What draws the page (st-ui) is tested in browsers, `streamer-pages` with Chromium and `streamer-tray` with GTK,
 # each in a job of its own.
 exclude_globs = [
@@ -11,6 +11,8 @@ exclude_globs = [
     "crates/st-card/src/offer.rs",
     "crates/st-engine/src/card.rs",
     "crates/st-engine/src/main.rs",
+    "crates/st-final/src/card.rs",
+    "crates/st-final/src/main.rs",
     "crates/st-ndi/src/main.rs",
     "crates/st-pages/src/main.rs",
     "crates/st-tray/src/main.rs",

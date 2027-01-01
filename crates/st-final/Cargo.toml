@@ -6,8 +6,18 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "streamer-final"
+path = "src/main.rs"
+
 [dependencies]
 anyhow.workspace = true
+card-decode.workspace = true
+card-share.workspace = true
+clap.workspace = true
+grid-source.workspace = true
+rig-memory.workspace = true
+st-api.workspace = true
 st-beside.workspace = true
 st-send.workspace = true
 st-sound.workspace = true
@@ -15,11 +25,23 @@ symphonia-codec-aac.workspace = true
 symphonia-core.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
+wstack-state = { workspace = true, features = ["link"] }
+wstack-view = { workspace = true, features = ["card"] }
 
 [dev-dependencies]
+openh264 = "0.9"
 rml_rtmp.workspace = true
+st-card.workspace = true
+st-engine.workspace = true
+st-picture.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
+
+# It needs a card that encodes and decodes, and fails without one. CI has none, so nobody runs it who does not name it.
+[[test]]
+name = "program"
+test = false
 
 [lints]
 workspace = true

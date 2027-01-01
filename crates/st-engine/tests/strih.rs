@@ -3,9 +3,12 @@
 use std::convert::Infallible;
 use std::net::{SocketAddr, UdpSocket};
 use std::num::NonZeroU32;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use camera_box_jxs::jxs_link::PacketHeader;
 use camera_box_jxs::jxs_send::{
     BppMode, JxsHandoff, JxsSender, LinkConfig, RawFrame, RawLayout, SenderOptions,
 };
@@ -114,6 +117,64 @@ fn the_picture_of_a_slot_is_the_one_that_the_strih_sent_for_it() {
     };
     assert!(last.is_some());
     assert!(strih.input().repeated >= 15);
+}
+
+/// Passes everything on between a sender and a receiver, both ways, but for one piece of the picture with the stamp in
+/// `broken`: that never gets through, however often it is sent.
+fn way(to: SocketAddr, broken: Arc<AtomicU64>) -> SocketAddr {
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let here = socket.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let (mut buffer, mut sender) = (vec![0; 65536], None);
+        loop {
+            let (size, from) = socket.recv_from(&mut buffer).unwrap();
+            let datagram = &buffer[..size];
+            let target = if from == to {
+                sender
+            } else {
+                sender = Some(from);
+                Some(to)
+            };
+            let lost = PacketHeader::decode(datagram)
+                .is_ok_and(|it| it.timecode_100ns == broken.load(Ordering::Relaxed) && it.slice_index == 1);
+            if let Some(target) = target.filter(|_| !lost) {
+                // A receiver that has ended refuses it.
+                let _ = socket.send_to(datagram, target);
+            }
+        }
+    });
+    here
+}
+
+/// With the times of the stream computers.
+#[test]
+fn a_picture_that_cannot_be_repaired_costs_none_of_those_behind_it() {
+    const LATE: u64 = 27;
+    let listen = free_port();
+    let line = Line { from: "strih-test".into(), listen, hold_ms: 800, latency_ms: 893 };
+    let keep = |arrived: &grid_source::Arrived| Ok::<_, Infallible>(grid().slot_of_stamp(arrived.stamp));
+    let mut strih = Strih::start(line, grid(), keep).unwrap();
+    let broken = Arc::new(AtomicU64::new(0));
+    let sender = sender(way(listen, broken.clone()));
+    let mut ticks = Ticks::new(grid());
+    let mut missing = Vec::new();
+    for n in 0..140 {
+        let slot = ticks.wait().slot;
+        let wanted = slot.back(LATE);
+        let got = strih.picture(wanted);
+        // The first ones are held up by the start.
+        if n > 65 && got != Some(wanted) {
+            missing.push(n);
+        }
+        if n == 70 {
+            broken.store(grid().start_of(slot), Ordering::Relaxed);
+        }
+        send(&sender, slot);
+    }
+    let input = strih.input();
+    assert_eq!(input.damaged, Some(1), "{input:?}");
+    // Itself it may miss its turn: it waits until shortly before that.
+    assert!(missing.len() <= 1, "no picture in the slots {missing:?}, {input:?}");
 }
 
 /// PRO and TEST are both the program of the strih, TEST with its marker, and nobody draws the pages.

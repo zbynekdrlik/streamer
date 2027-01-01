@@ -149,7 +149,8 @@ pub struct OutputBack {
     pub from: Option<BackFrom>,
     /// Those that came. The next three are faults that a viewer sees.
     pub pictures: u64,
-    /// Those that never came. They are counted when the next one comes, and each slot while nothing comes back.
+    /// Those that never came. They are counted when the next one comes, or the first one of the next connection. Until a
+    /// broadcast or a connection has given its first one, each slot has lost its picture.
     pub missing: u64,
     /// Those that came after their time.
     pub late: u64,
@@ -159,6 +160,9 @@ pub struct OutputBack {
     pub silent_ms: u64,
     /// For so many the computer had no time to look. PGM stood then, and nobody knows of a fault of the broadcast.
     pub unseen: u64,
+    /// When the last of them was, in ms since 1970. Missing without one.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub unseen_at_ms: Option<u64>,
     /// When the last fault was, in ms since 1970. Missing without one.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub fault_at_ms: Option<u64>,
@@ -200,6 +204,7 @@ mod tests {
             damaged: 4,
             silent_ms: 8,
             unseen: 400,
+            unseen_at_ms: None,
             fault_at_ms: None,
         };
         assert_eq!(back.faults(), 15);

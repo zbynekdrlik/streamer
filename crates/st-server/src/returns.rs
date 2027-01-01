@@ -125,6 +125,11 @@ impl Known {
             Comes::FromRestreamer => Some(BackFrom::Restreamer),
         };
         self.nothing = from.is_none().then(|| self.nothing.unwrap_or_else(Instant::now));
+        let before = self.said.as_ref().ok().filter(|before| before.since_ms == back.since_ms);
+        let unseen_at_ms = match before {
+            Some(before) if before.unseen < counts.unseen => Some(back.at_ns as u64 / 1_000_000),
+            before => before.and_then(|it| it.unseen_at_ms),
+        };
         self.said = Ok(OutputBack {
             since_ms: back.since_ms,
             from,
@@ -134,6 +139,7 @@ impl Known {
             damaged: counts.damaged,
             silent_ms: counts.silent_ms(),
             unseen: counts.unseen,
+            unseen_at_ms,
             fault_at_ms: (back.fault_at_ms > 0).then_some(back.fault_at_ms),
         });
     }
@@ -141,7 +147,24 @@ impl Known {
 
 #[cfg(test)]
 mod tests {
+    use st_beside::back::Counts;
+
     use super::*;
+
+    #[test]
+    fn it_is_known_when_the_last_slot_was_missed() {
+        let mut known = Known { said: Err(Instant::now()), nothing: None };
+        let mut says = |since_ms, unseen, at_ns| {
+            let counts = Counts { unseen, ..Counts::default() };
+            known.take(&Back { since_ms, at_ns, counts, ..Back::default() });
+            known.said.as_ref().unwrap().unseen_at_ms
+        };
+        assert_eq!(says(1, 5, 9_000_000), None, "that was before");
+        assert_eq!(says(1, 6, 20_000_000), Some(20));
+        assert_eq!(says(1, 6, 50_000_000), Some(20));
+        assert_eq!(says(1, 9, 70_999_999), Some(70));
+        assert_eq!(says(2, 10, 90_000_000), None, "it began anew");
+    }
 
     #[tokio::test(start_paused = true)]
     async fn what_is_wrong_for_long_is_told() {

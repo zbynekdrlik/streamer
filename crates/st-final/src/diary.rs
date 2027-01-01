@@ -42,17 +42,23 @@ impl Diary {
             return None;
         }
         let before = std::mem::replace(&mut self.told, counts);
-        let [missing, late, silent, unseen] = [
+        let [unseen, missing, late, silent] = [
+            (
+                counts.unseen,
+                before.unseen,
+                "slots had no time on this computer, and nobody knows what was in them",
+            ),
             (counts.missing, before.missing, "pictures missing"),
             (counts.late, before.late, "late"),
             (counts.silent_ms(), before.silent_ms(), "ms without sound"),
-            (counts.unseen, before.unseen, "slots for which this computer had no time, which is no fault"),
         ]
         .map(|(now, before, what)| {
             now.checked_sub(before).filter(|new| *new != 0).map(|new| format!("{new} {what}"))
         });
-        let all: Vec<_> = [missing, late, silent, unseen].into_iter().flatten().collect();
-        (!all.is_empty()).then(|| format!("the output had faults: {}", all.join(", ")))
+        let faults: Vec<_> = [missing, late, silent].into_iter().flatten().collect();
+        let faults = (!faults.is_empty()).then(|| format!("the output had faults: {}", faults.join(", ")));
+        let all: Vec<_> = [faults, unseen].into_iter().flatten().collect();
+        (!all.is_empty()).then(|| all.join("; "))
     }
 }
 
@@ -87,8 +93,10 @@ mod tests {
         assert_eq!(second(counts).unwrap(), "the output had faults: 2 pictures missing");
         assert_eq!(second(counts), None);
         counts = Counts { missing: 3, late: 4, silent: 480, unseen: 5, ..counts };
-        let all = "the output had faults: 1 pictures missing, 4 late, 10 ms without sound, \
-            5 slots for which this computer had no time, which is no fault";
+        let unseen = "5 slots had no time on this computer, and nobody knows what was in them";
+        let all = format!("the output had faults: 1 pictures missing, 4 late, 10 ms without sound; {unseen}");
         assert_eq!(second(counts).unwrap(), all);
+        counts.unseen = 10;
+        assert_eq!(second(counts).unwrap(), unseen);
     }
 }

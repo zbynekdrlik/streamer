@@ -82,7 +82,7 @@ fn a_page_gets_the_preview_and_the_sources() {
         while let Some(message) = message(&mut server, &mut rest) {
             let Message::Picture(head, stream) = Message::decode(&message).unwrap() else { continue };
             assert_eq!((head.width, head.height, head.key), (VIEW.0 as u16, VIEW.1 as u16, seen == 0));
-            assert!((0..1_000_000_000).contains(&(head.encoded_ns - head.grid_ns)), "{head:?}");
+            assert_eq!(head.grid_ns, 33_333_300, "the time of its slot");
             let picture = decoder.decode(stream).unwrap().expect("a picture for each message");
             let is = |part: Part, grey: u8| {
                 let (x, y) = (part.left + part.width / 2, part.top + part.height / 2);

@@ -390,14 +390,19 @@ fn output(state: &State, back: Option<&OutputBack>, now_ms: u64, at: At<'_>) -> 
         let is_told = has_alert(state, AlertCode::BroadcastDown, None);
         return fact(Mood::Bad, "nevracia sa".into()).about(about).told(is_told);
     }
-    let is_new = it.fault_at_ms.is_some_and(|last| now_ms.saturating_sub(last) < FORGIVEN_MS);
-    let mood = if is_new { Mood::Bad } else { Mood::Good };
+    let is_new = |at: Option<u64>| at.is_some_and(|last| now_ms.saturating_sub(last) < FORGIVEN_MS);
+    let has_looked = !is_new(it.unseen_at_ms);
+    let mood = match is_new(it.fault_at_ms) {
+        true => Mood::Bad,
+        false if has_looked => Mood::Good,
+        false => Mood::Off,
+    };
     let last = it.fault_at_ms.filter(|_| it.faults() > 0);
     let last = last.map(|last| format!("naposledy {}", words::on(&at(last))));
     let unseen = (it.unseen > 0).then(|| words::unseen(it.unseen));
     let more: Vec<_> = words::faults(it).into_iter().chain(last).chain(unseen).collect();
     // As with a picture that was left out: once is over, and it is seen in the picture itself.
-    fact(mood, words::output(it)).about(about).more(more.join(", ")).told(true)
+    fact(mood, words::output(it, has_looked)).about(about).more(more.join(", ")).told(true)
 }
 
 /// When more than this waits to be sent, the way is too slow. At 2 s pictures are left out.

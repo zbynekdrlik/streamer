@@ -1,8 +1,21 @@
 //! The picture for the page is divided as the page expects it.
 
+use std::num::NonZeroU32;
+
+use grid_source::{Grid, Slot};
 use st_api::{Part, SourceId, VIEW};
+use st_beside::sound::begins_ns;
 use st_engine::Pictures;
 use st_picture::{Page, Picture, Size};
+
+/// The picture of a slot and its sound get their time in two places.
+#[test]
+fn a_slot_begins_when_the_grid_says() {
+    let grid = Grid::new(NonZeroU32::new(30).unwrap());
+    for slot in [0, 1, 2, 3, 53_964_420_031, 53_964_420_032] {
+        assert_eq!(begins_ns(slot), grid.start_ns(Slot(slot as u64)), "{slot}");
+    }
+}
 
 #[test]
 fn each_part_is_where_the_page_looks_for_it() {

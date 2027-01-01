@@ -472,10 +472,12 @@ fn the_faults_of_the_output_are_said() {
     assert_eq!(over(silent), (Bad, "výpadok zvuku".into(), "chýbalo 40 ms zvuku, naposledy o @59".into()));
 
     // What the computer had no time for is no fault.
-    let unseen = of(json!({"from": "restreamer", "unseen": 12}));
+    let unseen = |at: u64| of(json!({"from": "restreamer", "unseen": 12, "unseenAtMs": at}));
     let stood = "PGM vynechalo 12, lebo počítač nestíhal";
-    assert_eq!(lines(&[unseen]), [(Good, "Výstup", about, "bez chyby", stood)]);
-    let both = json!({"missing": 0, "late": 0, "damaged": 0, "unseen": 1});
+    assert_eq!(lines(&[unseen(NOW - 60_000)]), [(Good, "Výstup", about, "bez chyby", stood)]);
+    // While that goes on, nobody can say that there is none.
+    assert_eq!(lines(&[unseen(NOW - 59_999)]), [(Off, "Výstup", about, "chybu nevidno", stood)]);
+    let both = json!({"missing": 0, "late": 0, "damaged": 0, "unseen": 1, "unseenAtMs": NOW});
     let stood = "chýbalo 40 ms zvuku, naposledy o @59, PGM vynechalo 1, lebo počítač nestíhal";
     assert_eq!(over(both), (Bad, "výpadok zvuku".into(), stood.into()));
 

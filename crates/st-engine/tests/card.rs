@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 use std::thread::sleep;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use grid_source::Slot;
 use openh264::decoder::Decoder;
@@ -88,7 +88,6 @@ fn the_page_has_a_picture_while_somebody_takes_it() {
     maker.make(1, Slot(1), NOTHING, Shown::only(Pre), Post, true).unwrap();
     let seen = ShareReader::connect(&name).unwrap();
     assert_eq!(seen.offered(), 0, "nobody was there for the first one");
-    let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() as i64;
     let end = Instant::now() + Duration::from_secs(20);
     for number in 2.. {
         maker.make(number, Slot(1), NOTHING, Shown::only(Pre), Post, false).unwrap();
@@ -98,8 +97,7 @@ fn the_page_has_a_picture_while_somebody_takes_it() {
         assert!(Instant::now() < end, "only {} pictures", seen.offered());
         sleep(Duration::from_millis(33));
     }
-    let due = seen.newest().unwrap().grid_ns;
-    assert!((0..30_000_000_000).contains(&(due - before)), "{due} is not a time soon after {before}");
+    assert_eq!(seen.newest().unwrap().grid_ns, 33_333_300, "the time of its slot");
     drop(maker);
     assert!(ShareReader::connect(&name).is_err(), "it goes with the maker");
 }

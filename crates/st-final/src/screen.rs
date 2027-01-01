@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use st_send::Picture;
-use tracing::{error, warn};
+use tracing::{error, info, warn};
 
 use crate::diary::Last;
 
@@ -148,12 +148,11 @@ fn work<F: Film>(
                             let now = film.decode(&picture.data, (left == 1).then_some(due))?;
                             let counts = now.is_some() && left <= fresh;
                             told.damaged.fetch_add(u64::from(counts), Ordering::AcqRel);
-                            let words = match &now {
-                                Some(what) => format!("the picture is damaged: {what}"),
-                                None => "the picture is whole again".into(),
-                            };
-                            if wrong.is_new(now) {
-                                warn!("{words}");
+                            if wrong.is_new(now.clone()) {
+                                match now {
+                                    Some(what) => warn!("the picture is damaged: {what}"),
+                                    None => info!("the picture is whole again"),
+                                }
                             }
                             *told.busy() = Some(Instant::now());
                         }

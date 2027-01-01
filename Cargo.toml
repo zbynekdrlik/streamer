@@ -38,13 +38,13 @@ rig-memory = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.19.0" }
 rig-service = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.19.0" }
 web-chromium = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.19.0" }
 web-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.19.0" }
-wstack-https = { git = "https://github.com/zbynekdrlik/wstack", rev = "db81faa38dd942043e6854a95c5dc38d810906aa" }
-wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", rev = "db81faa38dd942043e6854a95c5dc38d810906aa" }
-wstack-look = { git = "https://github.com/zbynekdrlik/wstack", rev = "db81faa38dd942043e6854a95c5dc38d810906aa" }
-wstack-page = { git = "https://github.com/zbynekdrlik/wstack", rev = "db81faa38dd942043e6854a95c5dc38d810906aa" }
-wstack-state = { git = "https://github.com/zbynekdrlik/wstack", rev = "db81faa38dd942043e6854a95c5dc38d810906aa" }
-wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", rev = "db81faa38dd942043e6854a95c5dc38d810906aa" }
-wstack-view = { git = "https://github.com/zbynekdrlik/wstack", rev = "db81faa38dd942043e6854a95c5dc38d810906aa" }
+wstack-https = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0" }
+wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0" }
+wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0" }
+wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0" }
+wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0" }
+wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0" }
+wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0" }
 astack-core = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.15.0" }
 astack-loudness = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.15.0" }
 aide = { version = "0.15", features = ["axum", "axum-json"] }

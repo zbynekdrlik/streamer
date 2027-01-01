@@ -83,11 +83,13 @@ pub fn missed(pictures: u64) -> String {
     format!("{verb} {pictures} {}", plural(pictures, ["obraz", "obrazy", "obrazov"]))
 }
 
-/// What a viewer saw and heard of the output, such as `bez chyby` and `3 zlé obrazy`.
-pub fn output(back: &OutputBack) -> String {
+/// What a viewer saw and heard of the output, such as `bez chyby` and `3 zlé obrazy`. Whoever has not looked all the time
+/// cannot say that there was no fault.
+pub fn output(back: &OutputBack, has_looked: bool) -> String {
     let pictures = back.missing + back.late + back.damaged;
     match pictures {
-        0 if back.silent_ms == 0 => "bez chyby".into(),
+        0 if back.silent_ms == 0 && has_looked => "bez chyby".into(),
+        0 if back.silent_ms == 0 => "chybu nevidno".into(),
         0 => "výpadok zvuku".into(),
         _ => format!("{pictures} {}", plural(pictures, ["zlý obraz", "zlé obrazy", "zlých obrazov"])),
     }

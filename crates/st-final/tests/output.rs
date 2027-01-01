@@ -482,7 +482,7 @@ fn a_way_that_gets_longer_lets_each_sound_be_missing_once() {
         rig.broadcasts(1);
         rig.steps(70);
         rig.takes += longer;
-        let before = last(&rig.steps(60 + longer));
+        let before = last(&rig.steps(61 + longer));
         assert!(before.silent > 0, "{longer} slots");
         let turns = rig.steps(100);
         assert_eq!(last(&turns).silent, before.silent, "{longer} slots");

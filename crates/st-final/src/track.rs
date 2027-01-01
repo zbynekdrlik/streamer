@@ -13,6 +13,8 @@ pub struct Track {
     pieces: VecDeque<(i64, Vec<Frame>)>,
     /// Something was heard, or should have been.
     has_begun: bool,
+    /// Up to here it was read.
+    known: i64,
 }
 
 impl Track {
@@ -29,15 +31,18 @@ impl Track {
     }
 
     /// Fills `sound` from this place on, with silence where there is none, and says how many samples of it are such a hole.
-    /// What is before the first sound of all is none. What is read is gone.
+    /// What is before the first sound of all is none, and neither is what was read already: it was heard, or counted. What
+    /// is read is gone.
     pub fn read(&mut self, from: i64, sound: &mut [Frame]) -> u64 {
         sound.fill([0.0; 2]);
-        // Up to there it is there, or was never to be.
-        let mut whole = 0;
+        let length = sound.len() as i64;
+        // Up to there it is there, or need not be.
+        let mut whole = (self.known - from).clamp(0, length) as usize;
+        self.known = self.known.max(from + length);
         let mut holes = 0;
         while let Some((at, frames)) = self.pieces.front() {
             let end = at + frames.len() as i64;
-            let place = |at: i64| (at - from).clamp(0, sound.len() as i64) as usize;
+            let place = |at: i64| (at - from).clamp(0, length) as usize;
             let (begins, ends) = (place(*at), place(end));
             if begins == sound.len() {
                 break;
@@ -50,7 +55,7 @@ impl Track {
                 }
                 whole = whole.max(ends);
             }
-            match end.cmp(&(from + sound.len() as i64)) {
+            match end.cmp(&(from + length)) {
                 Ordering::Greater => break,
                 _ => self.pieces.pop_front(),
             };

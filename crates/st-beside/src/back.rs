@@ -147,7 +147,8 @@ mod tests {
         let counts = Counts { pictures: u64::MAX, missing: 2, late: 3, damaged: 4, silent: 5, unseen: 6 };
         for comes in [Comes::No, Comes::FromEngine, Comes::FromRestreamer] {
             for sound in [vec![], vec![[0.5, -0.25]; 1600]] {
-                let back = Back { since_ms: 7, at_ns: -8, comes, counts, fault_at_ms: 9, sound };
+                let back =
+                    Back { since_ms: 7, at_ns: -8, comes, counts, fault_at_ms: 9, unseen_at_ms: 10, sound };
                 let bytes = back.to_bytes();
                 assert_eq!(Back::from_bytes(bytes[0], &bytes[1..]), Some(back));
             }
@@ -156,8 +157,8 @@ mod tests {
 
     #[test]
     fn what_is_no_slot_is_refused() {
-        assert_eq!(Back::from_bytes(4, &[0; 72]), None);
-        for wrong in [0, 7, 15, 23, 71, 73, 76] {
+        assert_eq!(Back::from_bytes(4, &[0; 80]), None);
+        for wrong in [0, 7, 15, 23, 31, 79, 81, 84] {
             assert_eq!(Back::from_bytes(NO, &vec![0; wrong]), None, "{wrong} bytes");
         }
     }

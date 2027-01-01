@@ -204,6 +204,21 @@ fn slots_that_were_missed_have_their_turns() {
 }
 
 #[test]
+fn it_is_known_when_the_last_slot_was_missed() {
+    let (_cinema, screen) = cinema(1);
+    let mut player = Player::new(7, screen);
+    let ms = 1_000_000;
+    let mut turns = |missed, dues: &[i64]| {
+        player.hear(missed, std::iter::empty());
+        dues.iter().map(|due| player.turn(due * ms).unseen_at_ms).collect::<Vec<_>>()
+    };
+    assert_eq!(turns(0, &[10]), [0]);
+    assert_eq!(turns(2, &[20, 30, 40]), [20, 30, 30], "it has time for the last one");
+    assert_eq!(turns(0, &[50]), [30]);
+    assert_eq!(turns(1, &[60, 70]), [60, 60]);
+}
+
+#[test]
 fn a_film_that_hangs_is_told_and_holds_nobody_up() {
     let (cinema, mut screen) = cinema(1);
     cinema.hangs.store(true, Ordering::Release);

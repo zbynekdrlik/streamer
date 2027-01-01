@@ -304,14 +304,19 @@ fn the_output_is_counted_as_it_comes_back() {
         "sinceMs": 7, "pictures": 9, "missing": 1, "late": 2, "damaged": 3, "silentMs": 4, "unseen": 5,
     });
     let froms = [(Comes::FromRestreamer, json!("restreamer")), (Comes::FromEngine, json!("engine"))];
-    for ((comes, from), fault_at_ms) in froms.into_iter().chain([(Comes::No, Value::Null)]).zip([0, 5, 6]) {
+    let times = [(0, 0), (5, 0), (6, 8)];
+    for ((comes, from), (fault, unseen)) in froms.into_iter().chain([(Comes::No, Value::Null)]).zip(times) {
         server.until("/api/v1/outputs", |_, outputs| {
-            let _ = backs.send(Arc::new(Back { since_ms: 7, comes, counts, fault_at_ms, ..Back::default() }));
+            let times = Back { fault_at_ms: fault, unseen_at_ms: unseen, ..Back::default() };
+            let _ = backs.send(Arc::new(Back { since_ms: 7, comes, counts, ..times }));
             let mut now = back(outputs);
             let Some(now_has) = now.as_object_mut() else { return false };
-            let fault_at = now_has.remove("faultAtMs").and_then(|it| it.as_u64());
+            let mut has = |name: &str, at: u64| {
+                now_has.remove(name).and_then(|it| it.as_u64()) == (at > 0).then_some(at)
+            };
+            let has_times = has("faultAtMs", fault) && has("unseenAtMs", unseen);
             let is_from = now_has.remove("from").unwrap_or_default() == from;
-            is_from && fault_at == (fault_at_ms > 0).then_some(fault_at_ms) && now == right
+            is_from && has_times && now == right
         });
     }
     serves.abort();

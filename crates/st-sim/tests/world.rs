@@ -395,13 +395,16 @@ fn a_fault_of_the_output_has_its_time() {
     let back = |bench: &Bench| {
         let back = bench.world.back(5, Vec::new);
         assert_eq!(back.at_ns, 5);
-        (back.counts.faults(), back.fault_at_ms)
+        (back.counts.faults(), back.fault_at_ms, back.unseen_at_ms)
     };
-    assert_eq!(back(&bench), (0, 0));
+    assert_eq!(back(&bench), (0, 0, 0));
     let at = bench.wait(3_000).now.wall_ms;
     let faults = Faults { missing: 2, silent: 480, ..Faults::default() };
     bench.pretend(Pretended::Trouble(Trouble { back: faults, ..Trouble::default() }));
-    assert_eq!(back(&bench), (12, at));
+    assert_eq!(back(&bench), (12, at, 0));
     bench.wait(1_000).pretend(Pretended::Trouble(Trouble { late: 1, ..Trouble::default() }));
-    assert_eq!(back(&bench), (12, at));
+    assert_eq!(back(&bench), (12, at, 0));
+    let unseen = Faults { unseen: 3, ..Faults::default() };
+    bench.pretend(Pretended::Trouble(Trouble { back: unseen, ..Trouble::default() }));
+    assert_eq!(back(&bench), (12, at, at + 1_000));
 }

@@ -139,10 +139,6 @@ pub struct Hand {
     before: Vec<(SourceId, u64)>,
     /// When the last fade ended.
     ended_ms: Option<u64>,
-    /// When somebody has chosen what goes out next, here or elsewhere. None once it has gone out.
-    ready_ms: Option<u64>,
-    /// When that was somebody else, and nothing was chosen before it.
-    opened_ms: Option<u64>,
 }
 
 impl Hand {
@@ -150,10 +146,9 @@ impl Hand {
     ///
     /// It is asked for also when this page shows it there: the server may be further already, and otherwise it changes
     /// nothing. The number is for [`Hand::is_heard`].
-    pub fn choose(&mut self, source: SourceId, now_ms: u64) -> (Command, u32) {
+    pub fn choose(&mut self, source: SourceId) -> (Command, u32) {
         self.turn = self.turn.wrapping_add(1);
         (self.chosen, self.ended_ms) = (Some(source), None);
-        (self.ready_ms, self.opened_ms) = (Some(now_ms), None);
         (Command::Preview(PreviewArgs { source }), self.turn)
     }
 
@@ -162,7 +157,6 @@ impl Hand {
     pub fn is_heard(&mut self, turn: u32, shown: Shown, now_ms: u64) {
         self.sees(shown, now_ms);
         if turn == self.turn {
-            self.ready_ms = self.ready_ms.filter(|_| self.chosen == Some(shown.preview));
             self.before = self.chosen.take().map(|chosen| (chosen, now_ms)).into_iter().collect();
         }
     }
@@ -174,42 +168,8 @@ impl Hand {
             self.before.retain(|&(_, at)| is_unseen(at, now_ms));
             self.before.push((was.preview, now_ms));
         }
-        if was.program != shown.program {
-            // What this person has chosen since is for the next change.
-            let is_next = self.chosen.is_some_and(|chosen| chosen != shown.program);
-            self.ready_ms = self.ready_ms.filter(|_| is_next);
-        } else if was.preview != shown.preview {
-            if !self.is_ready(now_ms) {
-                self.opened_ms = Some(now_ms);
-            }
-            self.ready_ms = Some(now_ms);
-        }
         if was.is_fading && !shown.is_fading {
             self.ended_ms = Some(now_ms);
-        }
-    }
-
-    /// Whether Fade and Cut do anything. For hours nobody wants to change what goes out, and there is always something in
-    /// the preview. So each change has to be chosen first, and a stray press does nothing. What was chosen long ago, as
-    /// POST at the beginning of a service, is chosen once more.
-    pub fn is_ready(&self, now_ms: u64) -> bool {
-        self.ready_ms.is_some_and(|at| now_ms.saturating_sub(at) < READY_MS)
-    }
-
-    /// A press of one of these two. In the place of a command there can be the words for whoever pressed it in vain.
-    pub fn press(
-        &mut self,
-        shown: Shown,
-        kind: TransitionKind,
-        now_ms: u64,
-    ) -> Result<Option<Command>, &'static str> {
-        match self.change(shown, kind, now_ms) {
-            // Cut ends the fade, and that was chosen.
-            command if shown.is_fading => Ok(command),
-            Some(_) if !self.is_ready(now_ms) => Err(words::CHOOSE_FIRST),
-            // It was meant for keys that did nothing, and what they would do now nobody has seen yet.
-            Some(_) if self.opened_ms.is_some_and(|at| is_unseen(at, now_ms)) => Ok(None),
-            command => Ok(command),
         }
     }
 
@@ -234,15 +194,11 @@ impl Hand {
     }
 }
 
-/// So long a choice counts. It is enough to wait for the last words of a service.
-const READY_MS: u64 = 5 * 60 * 1000;
-
 /// What Fade and Cut would do now.
-pub fn next(state: &State, is_ready: bool) -> String {
-    match is_ready {
-        _ if fade(state).is_some() => "Fade ide, Cut ho ukončí".into(),
-        true => format!("Do programu pôjde {}", name(state, state.preview)),
-        false => words::CHOOSE_FIRST.into(),
+pub fn next(state: &State) -> String {
+    match fade(state) {
+        Some(_) => "Fade ide, Cut ho ukončí".into(),
+        None => format!("Do programu pôjde {}", name(state, state.preview)),
     }
 }
 

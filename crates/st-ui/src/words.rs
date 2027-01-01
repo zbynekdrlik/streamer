@@ -24,9 +24,6 @@ pub fn notice(notice: Notice<'_, StreamerApi>) -> String {
     words.into()
 }
 
-/// Somebody pressed Fade or Cut, and nobody has chosen anything for it.
-pub const CHOOSE_FIRST: &str = "Najprv vyber, čo má ísť do programu";
-
 /// While nothing came yet.
 pub fn waiting(is_off: bool) -> &'static str {
     match is_off {

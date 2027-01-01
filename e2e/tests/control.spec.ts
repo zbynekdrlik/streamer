@@ -321,14 +321,6 @@ test('what was chosen on the Stream Deck goes out too', async ({ page, press, st
   await expect(key(page, 'PRO')).toHaveAccessibleName('PRO v programe');
 });
 
-test('a double click is one change', async ({ page, streamer }) => {
-  await expect(next(page)).toHaveText('Do programu pôjde POST');
-  await cut(page).dblclick();
-  await expect(key(page, 'POST')).toHaveAccessibleName('POST v programe');
-  await page.waitForTimeout(600);
-  expect((await streamer.state()).program).toBe('post');
-});
-
 test('the keys of a change are no larger than a finger needs, and nothing lies close to them', async ({ page }) => {
   const [first, second] = [(await fade(page).boundingBox())!, (await cut(page).boundingBox())!];
   for (const { width, height } of [first, second]) {

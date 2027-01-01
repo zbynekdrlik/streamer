@@ -5014,6 +5014,7 @@ dependencies = [
  "st-card",
  "st-engine",
  "st-picture",
+ "st-send",
  "tempfile",
  "tracing-subscriber",
  "wstack-view",

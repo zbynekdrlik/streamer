@@ -53,7 +53,7 @@ pub(super) async fn play(mut backs: Receiver<Arc<Back>>, inner: Arc<Inner>) {
             inner.loudest.hear(None);
         }
         if comes && inner.program.packets.receiver_count() > 0 {
-            inner.program.say(voice.get_or_insert_default(), &back.sound);
+            inner.program.say(voice.get_or_insert_default(), back.at_ns, &back.sound);
         } else {
             voice = None::<Voice>;
         }

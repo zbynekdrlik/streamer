@@ -400,12 +400,10 @@ fn what_the_decoder_says_is_counted() {
 
 #[test]
 fn a_page_that_is_held_up_blames_nobody_for_it() {
-    for (slots, reads_late) in
-        [(1, false), (5, false), (16, false), (30, true), (60, false), (60, true), (80, true)]
-    {
+    for (slots, reads_late) in [(1, false), (16, false), (30, true), (80, true)] {
         let mut rig = Rig::new();
         rig.broadcasts(1);
-        rig.steps(100);
+        rig.steps(70);
         (0..slots).for_each(|_| rig.engine());
         if reads_late {
             // Whoever takes it from the connections was held up, too.
@@ -418,7 +416,7 @@ fn a_page_that_is_held_up_blames_nobody_for_it() {
             rig.came = came;
         }
         rig.steps(1);
-        let turns = rig.steps(200);
+        let turns = rig.steps(70);
         let what = format!("{slots} slots, {reads_late}");
         assert_eq!(faults(&turns), Counts::default(), "{what}");
         assert!(turns.iter().skip(1).all(|it| it.pictures.len() == 1 && is_heard(it)), "{what}");

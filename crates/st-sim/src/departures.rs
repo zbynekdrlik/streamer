@@ -146,10 +146,10 @@ impl Departures {
     }
 
     /// The output as it comes back.
-    pub fn back(&self, comes: Comes, sound: impl FnOnce() -> Vec<[f32; 2]>) -> Back {
+    pub fn back(&self, at_ns: i64, comes: Comes, sound: impl FnOnce() -> Vec<[f32; 2]>) -> Back {
         let sound = if comes == Comes::No { Vec::new() } else { sound() };
         let (since_ms, fault_at_ms) = (self.since_ms, self.fault_at_ms);
-        Back { since_ms, at_ns: 0, comes, counts: self.back, fault_at_ms, sound }
+        Back { since_ms, at_ns, comes, counts: self.back, fault_at_ms, sound }
     }
 }
 

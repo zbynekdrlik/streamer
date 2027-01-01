@@ -20,6 +20,18 @@ pub struct Heard {
     pub preview: Vec<[f32; 2]>,
 }
 
+impl Heard {
+    /// When its slot begins, in ns since 1970. The picture of the preview that belongs to it says the same.
+    pub fn at_ns(&self) -> i64 {
+        begins_ns(self.slot)
+    }
+}
+
+/// When a slot begins, in ns since 1970. The grid counts in steps of 100 ns.
+pub fn begins_ns(slot: i64) -> i64 {
+    (slot * 10_000_000).div_euclid(30) * 100
+}
+
 const HEARD: u8 = 1;
 
 impl Said for Heard {
@@ -53,6 +65,14 @@ pub fn sounds() -> Sounds {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slot_has_its_time() {
+        let heard = |slot| Heard { slot, program: vec![], preview: vec![] };
+        // The last one is on 1.1.2027.
+        let at = [0, 1, 2, 30, 53_961_000_001].map(|slot| heard(slot).at_ns());
+        assert_eq!(at, [0, 33_333_300, 66_666_600, 1_000_000_000, 1_798_700_000_033_333_300]);
+    }
 
     #[test]
     fn a_slot_is_heard_as_it_was_said() {

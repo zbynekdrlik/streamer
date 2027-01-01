@@ -145,15 +145,15 @@ impl World {
         news
     }
 
-    /// The output as it comes back. `sound` is what there is to hear.
-    pub fn back(&self, sound: impl FnOnce() -> Vec<[f32; 2]>) -> Back {
+    /// The output as it comes back in a slot. `sound` is what there is to hear.
+    pub fn back(&self, at_ns: i64, sound: impl FnOnce() -> Vec<[f32; 2]>) -> Back {
         let comes = match self.broadcast.map(|air| air.is_connected) {
             Some(true) => Comes::FromRestreamer,
             Some(false) if !self.is_restreamer_up => Comes::No,
             // Until the broadcast comes back it is what the encoders write.
             _ => Comes::FromEngine,
         };
-        self.departures.back(comes, sound)
+        self.departures.back(at_ns, comes, sound)
     }
 
     /// How the computer is.

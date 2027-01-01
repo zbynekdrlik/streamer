@@ -3,13 +3,14 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, ensure};
 use card_encode::vulkan::EncodeError;
 use grid_source::Slot;
 use st_api::{Second, SourceId};
 use st_beside::sight::Sights;
+use st_beside::sound::begins_ns;
 use st_card::{Both, Encoded, Encoder, Held, Offer, Shelf};
 use st_picture::{Picture, Share, Size};
 use st_send::Packet;
@@ -56,9 +57,9 @@ impl OnCard {
         Ok(Self { encoder, taking, page, network, black, last: None })
     }
 
-    fn show(&mut self, sources: Pictures<Held>, preview: usize) {
+    /// `due` is when the slot begins, in ns since 1970.
+    fn show(&mut self, sources: Pictures<Held>, preview: usize, due: i64) {
         let Some(page) = self.page.as_mut().filter(|page| page.is_seen()) else { return };
-        let due = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos() as i64);
         if let Err(e) = page.show(sources.0, preview, due) {
             error!("the page has no picture any more: {e}");
             // Its end waits for the card, and the broadcast does not.
@@ -96,7 +97,7 @@ impl Maker<Held> for OnCard {
             network.show(slot, sources.of(first), fade.map(|fade| (sources.of(fade.to), share(&fade))));
         }
         if is_in_time {
-            self.show(sources, Pictures::<Held>::place(preview));
+            self.show(sources, Pictures::<Held>::place(preview), begins_ns(slot.0 as i64));
         }
         Ok(())
     }

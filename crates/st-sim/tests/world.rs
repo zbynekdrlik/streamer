@@ -360,7 +360,8 @@ fn only_a_connection_that_is_lost_is_an_outage() {
 fn a_fault_of_the_output_has_its_time() {
     let mut bench = Bench::new();
     let back = |bench: &Bench| {
-        let back = bench.world.back(Vec::new);
+        let back = bench.world.back(5, Vec::new);
+        assert_eq!(back.at_ns, 5);
         (back.counts.faults(), back.fault_at_ms)
     };
     assert_eq!(back(&bench), (0, 0));

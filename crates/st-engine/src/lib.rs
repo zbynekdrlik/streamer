@@ -6,6 +6,7 @@
 mod card;
 mod dante;
 mod engine;
+mod first;
 mod keeper;
 mod live;
 mod marker;
@@ -18,6 +19,7 @@ mod takes;
 pub use card::OnCard;
 pub use dante::{Channel, Dante, Timing, device};
 pub use engine::{CATCHES_UP, Engine, KEY_MS, Maker, Out, Pictures, Sources, Way, keeps_free, wants};
+pub use first::first_runtime;
 pub use keeper::Keeper;
 pub use live::Live;
 pub use marker::{Need, Twin};

@@ -154,7 +154,7 @@ test('each picture can be as large as the screen, and small again', async ({ pag
     await press(shrink(name));
     await expect(cut).toBeVisible();
     await expect.poll(() => film.boundingBox()).toEqual(before);
-    expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
   }
 
   // Whoever looks at one picture sees too that something is wrong.
@@ -173,6 +173,24 @@ test('each picture can be as large as the screen, and small again', async ({ pag
   await press(notice);
   await expect(page.getByRole('region', { name: 'Prichádza' })).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+});
+
+test('a picture made small at once leaves no whole screen behind', async ({ page, press }) => {
+  // The browser takes its time, as it may on a busy computer.
+  await page.evaluate(() => {
+    const ask = Element.prototype.requestFullscreen;
+    Element.prototype.requestFullscreen = async function () {
+      await new Promise((goes) => setTimeout(goes, 500));
+      // An iPhone has none.
+      await ask?.call(this);
+      document.body.dataset.came = 'yes';
+    };
+  });
+  await press(page.getByRole('button', { name: 'Zväčšiť: Program' }));
+  await press(page.getByRole('button', { name: 'Zmenšiť: Program' }));
+  await expect(page.locator('body[data-came=yes]')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+  await expect(page.getByRole('button', { name: 'Zväčšiť: Program' })).toBeVisible();
 });
 
 test('a long notice does not move the keys of a tablet', async ({ page, streamer }) => {

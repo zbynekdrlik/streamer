@@ -60,7 +60,10 @@ jobs:
           cargo clippy --locked -p st-view --test card -- -D warnings
           cargo clippy --locked -p st-ndi --test network -- -D warnings
       - name: Tests
-        run: cargo nextest run --locked --workspace
+        run: |
+          # As a stream computer allows it to the engine (docs/INSTALL.md). The jobs below test without it.
+          sudo prlimit --pid $$ --rtprio=10
+          cargo nextest run --locked --workspace
       - name: The card's work under Vulkan's validation layer
         run: sudo apt-get install -y -q vulkan-validationlayers && scripts/card_validated.sh
 

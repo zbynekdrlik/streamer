@@ -4684,7 +4684,7 @@ dependencies = [
 
 [[package]]
 name = "st-api"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "schemars",
  "serde",
@@ -4694,7 +4694,7 @@ dependencies = [
 
 [[package]]
 name = "st-beside"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "sd-notify",
  "st-send",
@@ -4706,7 +4706,7 @@ dependencies = [
 
 [[package]]
 name = "st-card"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "card-compute",
  "card-encode 2.12.0",
@@ -4720,7 +4720,7 @@ dependencies = [
 
 [[package]]
 name = "st-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -4730,7 +4730,7 @@ dependencies = [
 
 [[package]]
 name = "st-desk"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -4745,7 +4745,7 @@ dependencies = [
 
 [[package]]
 name = "st-engine"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "burn-geom",
@@ -4772,6 +4772,7 @@ dependencies = [
  "symphonia-codec-aac",
  "symphonia-core",
  "tempfile",
+ "thread-priority",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -4780,7 +4781,7 @@ dependencies = [
 
 [[package]]
 name = "st-ndi"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "av-ndi",
@@ -4797,7 +4798,7 @@ dependencies = [
 
 [[package]]
 name = "st-out"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -4818,7 +4819,7 @@ dependencies = [
 
 [[package]]
 name = "st-pages"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -4835,14 +4836,14 @@ dependencies = [
 
 [[package]]
 name = "st-picture"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "thiserror 2.0.27",
 ]
 
 [[package]]
 name = "st-send"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "rml_rtmp",
  "tokio",
@@ -4851,7 +4852,7 @@ dependencies = [
 
 [[package]]
 name = "st-server"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "aide",
  "anyhow",
@@ -4887,7 +4888,7 @@ dependencies = [
 
 [[package]]
 name = "st-sim"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -4912,7 +4913,7 @@ dependencies = [
 
 [[package]]
 name = "st-sound"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "oxideav-aac",
  "symphonia-codec-aac",
@@ -4922,7 +4923,7 @@ dependencies = [
 
 [[package]]
 name = "st-tray"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -4940,7 +4941,7 @@ dependencies = [
 
 [[package]]
 name = "st-ui"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "console_error_panic_hook",
  "futures-util",
@@ -4961,7 +4962,7 @@ dependencies = [
 
 [[package]]
 name = "st-view"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -5235,6 +5236,20 @@ dependencies = [
  "quote",
  "syn 3.0.12",
  "unicode-ident",
+]
+
+[[package]]
+name = "thread-priority"
+version = "3.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d2e834949be5111506bb252643498af1514f600d9e1dceedaa42afae155b67f"
+dependencies = [
+ "bitflags 2.13.3",
+ "cfg-if",
+ "libc",
+ "log",
+ "rustversion",
+ "windows 0.62.2",
 ]
 
 [[package]]

@@ -25,6 +25,7 @@ st-desk.workspace = true
 st-picture.workspace = true
 st-send.workspace = true
 st-sound.workspace = true
+thread-priority.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

@@ -5,7 +5,7 @@ members = ["crates/*"]
 exclude = ["crates/st-intake"]
 
 [workspace.package]
-version = "1.0.1"
+version = "1.0.2"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
@@ -63,6 +63,7 @@ symphonia-codec-aac = "0.6"
 symphonia-core = "0.6"
 tempfile = "3"
 thiserror = "2"
+thread-priority = "3"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-tungstenite = "0.29"
 tracing = "0.1"

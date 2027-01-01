@@ -12,9 +12,12 @@ Type=notify
 RuntimeDirectory=streamer-final
 ExecStart=%h/.local/lib/streamer/bin/streamer-final --written %t/streamer/written.sock --back %t/streamer-final/back.sock --view %t/streamer-final/view.sock --share /run/vstack/share
 WatchdogSec=30
+# It aborts when the card does not go on. Its memory is as large as the card's and says nothing that the log does not.
+LimitCORE=0
 TimeoutStopSec=5
 Restart=always
-# Each start opens the card. One that does not go on is tried less and less often, up to 10 s.
+# Each start opens the card. After the first few since the target began, each waits 10 s: systemd does not forget them when
+# the program ran well in between.
 RestartSec=1
 RestartSteps=4
 RestartMaxDelaySec=10

@@ -198,7 +198,8 @@ fn slots_that_were_missed_have_their_turns() {
     }
     player.hear(20, (10..31).map(|slot| picture(slot, 0)));
     let backs: Vec<_> = (10..31).map(|slot| player.turn(slot)).collect();
-    assert_eq!(backs.last().unwrap().counts, Counts { pictures: 31 - DELAY as u64, ..Counts::default() });
+    let counts = Counts { pictures: 31 - DELAY as u64, unseen: 20, ..Counts::default() };
+    assert_eq!(backs.last().unwrap().counts, counts);
     until("they do not come", || cinema.got.lock().unwrap().len() as i64 == 31 - DELAY);
 }
 

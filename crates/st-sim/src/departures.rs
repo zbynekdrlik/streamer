@@ -76,8 +76,8 @@ impl Departures {
         self.late = self.late.saturating_add(trouble.late);
         self.left_out = self.left_out.saturating_add(trouble.left_out);
         self.ndi = trouble.ndi.unwrap_or(self.ndi.take());
+        self.back.add(trouble.back);
         if trouble.back.faults() > 0 {
-            self.back.add(trouble.back);
             self.fault_at_ms = now.wall_ms;
         }
     }

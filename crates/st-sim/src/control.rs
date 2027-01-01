@@ -64,6 +64,7 @@ struct TroubleBack {
     late: u32,
     damaged: u32,
     silent_ms: u32,
+    unseen: u32,
 }
 
 #[derive(Default, Deserialize)]
@@ -126,6 +127,7 @@ pub fn router(control: Control, pages: watch::Receiver<Wants>) -> Router {
             late: back.late.into(),
             damaged: back.damaged.into(),
             silent: 48 * u64::from(back.silent_ms),
+            unseen: back.unseen.into(),
         };
         pretend(&control, Pretended::Trouble(Trouble { late, left_out, ndi, back })).await
     };

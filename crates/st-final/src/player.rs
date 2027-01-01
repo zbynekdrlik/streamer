@@ -17,8 +17,6 @@ pub struct Player {
     since_ms: u64,
     /// So many slots passed. The number that the clock of the computer gives them leaps when the clock is set.
     slot: i64,
-    /// So many of them passed without a turn of their own since the log was told.
-    held_up: u64,
     output: Output,
     screen: Screen,
     comes: Comes,
@@ -35,7 +33,6 @@ impl Player {
         Self {
             since_ms,
             slot: 0,
-            held_up: 0,
             output: Output::default(),
             screen,
             comes: Comes::No,
@@ -51,7 +48,6 @@ impl Player {
     pub fn hear(&mut self, missed: u64, news: impl Iterator<Item = News>) {
         let next = Next { first: self.slot, now: self.slot + missed as i64 };
         if missed > 0 {
-            self.held_up += missed;
             self.output.held_up(next);
         }
         for news in news {
@@ -102,13 +98,13 @@ impl Player {
         if !self.turns.is_multiple_of(SECOND) {
             return;
         }
-        let held_up = std::mem::take(&mut self.held_up);
-        if held_up > 0 {
+        let before = std::mem::replace(&mut self.told, counts);
+        let unseen = counts.unseen - before.unseen;
+        if unseen > 0 {
             warn!(
-                "the computer had no time to look at the output for {held_up} slots, which is no fault of the output"
+                "the computer had no time to look at the output for {unseen} slots, which is no fault of the output"
             );
         }
-        let before = std::mem::replace(&mut self.told, counts);
         let Counts { missing, late, silent, .. } = counts;
         let (missing, late) = (missing - before.missing, late - before.late);
         let silent = (silent - before.silent) / 48;

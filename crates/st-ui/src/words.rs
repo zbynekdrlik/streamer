@@ -106,6 +106,11 @@ pub fn faults(back: &OutputBack) -> Vec<String> {
     pictures.chain((back.silent_ms > 0).then(|| format!("chýbalo {}", sound(48 * back.silent_ms)))).collect()
 }
 
+/// So many pictures of the output had no time on this computer, which is nothing that a viewer sees.
+pub fn unseen(pictures: u64) -> String {
+    format!("PGM vynechalo {pictures}, lebo počítač nestíhal")
+}
+
 /// How long so many samples of the sound last.
 pub fn sound(samples: u64) -> String {
     match samples / 48 {

@@ -299,9 +299,9 @@ fn the_output_is_counted_as_it_comes_back() {
     let socket = wstack_state::bind(&folder.path().join("back.sock")).unwrap();
     let serves = runtime.spawn(st_beside::serve(socket, "output", backs.clone()));
     drop(inside);
-    let counts = Counts { pictures: 9, missing: 1, late: 2, damaged: 3, silent: 4 * 48 + 47 };
+    let counts = Counts { pictures: 9, missing: 1, late: 2, damaged: 3, silent: 4 * 48 + 47, unseen: 5 };
     let right = json!({
-        "sinceMs": 7, "pictures": 9, "missing": 1, "late": 2, "damaged": 3, "silentMs": 4,
+        "sinceMs": 7, "pictures": 9, "missing": 1, "late": 2, "damaged": 3, "silentMs": 4, "unseen": 5,
     });
     let froms = [(Comes::FromRestreamer, json!("restreamer")), (Comes::FromEngine, json!("engine"))];
     for ((comes, from), fault_at_ms) in froms.into_iter().chain([(Comes::No, Value::Null)]).zip([0, 5, 6]) {

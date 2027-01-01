@@ -3,7 +3,7 @@ mod card;
 use std::io::IsTerminal;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
-use std::process::exit;
+use std::process::abort;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -62,7 +62,7 @@ fn watched() -> anyhow::Result<Arc<AtomicBool>> {
             thread::sleep(HANGS);
         }
         // The log is not told: it may be what the program waits for.
-        exit(3);
+        abort();
     })?;
     Ok(goes_on)
 }
@@ -102,7 +102,7 @@ fn main() -> anyhow::Result<()> {
     thread::Builder::new().name("view".into()).spawn(move || {
         let Err(e) = run(&source);
         error!("the output is not encoded for the page any more: {e}");
-        exit(1);
+        abort();
     })?;
     let screen = Screen::start(move || OnCard::open(&share))?;
 
@@ -122,7 +122,8 @@ fn main() -> anyhow::Result<()> {
         }
         goes_on.store(true, Ordering::Release);
     }
-    // Without the usual end: letting go of a card that hangs can take for ever. systemd starts it again.
+    // Without the usual end, also of the libraries: letting go of a card that hangs can take for ever. systemd starts it
+    // again.
     error!("the output is not watched any more");
-    exit(1);
+    abort();
 }

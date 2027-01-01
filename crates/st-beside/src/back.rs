@@ -40,7 +40,8 @@ pub enum Comes {
 pub struct Counts {
     /// The pictures that came. The others do not count as such.
     pub pictures: u64,
-    /// Those that never came. While nothing of a broadcast comes back, each slot has lost its picture.
+    /// Those that never came. They are counted when the next one comes, or the next connection. While a broadcast has none,
+    /// each slot has lost its picture.
     pub missing: u64,
     /// Those that came after their time.
     pub late: u64,

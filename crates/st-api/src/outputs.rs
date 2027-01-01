@@ -149,7 +149,7 @@ pub struct OutputBack {
     pub from: Option<BackFrom>,
     /// Those that came. The next three are faults that a viewer sees.
     pub pictures: u64,
-    /// Those that never came.
+    /// Those that never came. They are counted when the next one comes, and each slot while nothing comes back.
     pub missing: u64,
     /// Those that came after their time.
     pub late: u64,
@@ -157,6 +157,8 @@ pub struct OutputBack {
     pub damaged: u64,
     /// How long there was no sound where there should have been some.
     pub silent_ms: u64,
+    /// For so many the computer had no time to look. PGM stood then, and nobody knows of a fault of the broadcast.
+    pub unseen: u64,
     /// When the last fault was, in ms since 1970. Missing without one.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub fault_at_ms: Option<u64>,

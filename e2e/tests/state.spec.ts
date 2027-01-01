@@ -107,12 +107,13 @@ test('what is wrong is seen there', async ({ page, press, streamer }) => {
 test('a fault in what comes back is seen, and when it was', async ({ page, press, streamer }) => {
   const figure = page.getByRole('region', { name: 'Von zo streamera' }).getByRole('listitem').filter({ hasText: 'Výstup' });
   await expect(figure).toHaveText('Výstupbez chyby');
-  await streamer.pretends('outputs', { back: { missing: 2, damaged: 1, silentMs: 40 } });
+  await streamer.pretends('outputs', { back: { missing: 2, damaged: 1, silentMs: 40, unseen: 3 } });
   await expect(figure).toHaveText('Výstup3 zlé obrazy');
   await expect(figure.locator('.dot.bad')).toHaveCount(1);
   await press(link(page, 'Stav'));
   const output = line(page, 'Odchádza', 'Výstup');
-  await expect(output).toHaveText(/3 zlé obrazychýbali 2, poškodený bol 1, chýbalo 40 ms zvuku, naposledy o \d+:\d\d$/);
+  const faults = /3 zlé obrazychýbali 2, poškodený bol 1, chýbalo 40 ms zvuku, naposledy o \d+:\d\d/;
+  await expect(output).toHaveText(new RegExp(`${faults.source}, PGM vynechalo 3, lebo počítač nestíhal$`));
   await expect(output).toHaveClass(/bad/);
 });
 

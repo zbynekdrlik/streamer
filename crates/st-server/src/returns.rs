@@ -133,6 +133,7 @@ impl Known {
             late: counts.late,
             damaged: counts.damaged,
             silent_ms: counts.silent_ms(),
+            unseen: counts.unseen,
             fault_at_ms: (back.fault_at_ms > 0).then_some(back.fault_at_ms),
         });
     }

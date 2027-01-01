@@ -292,7 +292,7 @@ fn outputs(other: Value) -> Outputs {
         "recording": {"freeBytes": 742_000_000_000_u64, "leftOut": 0},
         "ndi": {"name": "STREAM-SNV (stream)", "signal": "ok", "receivers": 2},
         "back": {
-            "sinceMs": NOW, "from": "engine", "pictures": 900, "missing": 0, "late": 0, "damaged": 0, "silentMs": 0,
+            "sinceMs": NOW, "from": "engine", "pictures": 900, "missing": 0, "late": 0, "damaged": 0, "silentMs": 0, "unseen": 0,
             "faultAtMs": null,
         },
     });
@@ -470,6 +470,14 @@ fn the_faults_of_the_output_are_said() {
     assert_eq!(over(first), (Good, "1 zlý obraz".into(), "chýbal 1, naposledy o @60".into()));
     let silent = json!({"missing": 0, "late": 0, "damaged": 0});
     assert_eq!(over(silent), (Bad, "výpadok zvuku".into(), "chýbalo 40 ms zvuku, naposledy o @59".into()));
+
+    // What the computer had no time for is no fault.
+    let unseen = of(json!({"from": "restreamer", "unseen": 12}));
+    let stood = "PGM vynechalo 12, lebo počítač nestíhal";
+    assert_eq!(lines(&[unseen]), [(Good, "Výstup", about, "bez chyby", stood)]);
+    let both = json!({"missing": 0, "late": 0, "damaged": 0, "unseen": 1});
+    let stood = "chýbalo 40 ms zvuku, naposledy o @59, PGM vynechalo 1, lebo počítač nestíhal";
+    assert_eq!(over(both), (Bad, "výpadok zvuku".into(), stood.into()));
 
     // It does not come back, or what looks at it does not run. An outage has an alert.
     let gone = of(json!({"from": null, "missing": 3}));

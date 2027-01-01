@@ -300,7 +300,7 @@ async fn it_says_what_goes_out() {
     assert_eq!(first["pictures"]["leftOut"], 0);
     let lost =
         json!({"name": "STREAM-TEST (stream)", "signal": "lost", "receivers": 0, "error": "no nstack"});
-    let back = json!({"missing": 3, "late": 2, "damaged": 1, "silentMs": 40});
+    let back = json!({"missing": 3, "late": 2, "damaged": 1, "silentMs": 40, "unseen": 5});
     let trouble = json!({"pictures": {"late": 2, "leftOut": 1}, "ndi": lost, "back": back});
     assert_eq!(pretend(address, "/sim/outputs", trouble).await, 204);
     let counted = async {

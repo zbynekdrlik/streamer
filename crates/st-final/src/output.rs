@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::sync::Arc;
 
 use st_beside::back::{Comes, Counts};
@@ -27,7 +28,9 @@ pub struct Output {
     /// What the decoder got the last time, and how many connections there were until then.
     knows: Option<(Way, u64)>,
     connections: u64,
-    /// This program was held up, and until this slot nobody knows whether anything comes late.
+    /// The slots for which this program had no time the last time, and until which one nobody knows whether anything comes
+    /// late because of them.
+    unseen: Range<i64>,
     unsure: i64,
     counts: Counts,
 }
@@ -61,7 +64,15 @@ impl Output {
 
     /// This program had no time for some slots. What comes late because of that is no fault of the output.
     pub fn held_up(&mut self, next: Next) {
-        self.unsure = next.now + DELAY;
+        self.unseen = next.first..next.now;
+        let slots = next.now - next.first;
+        self.counts.unseen += slots as u64;
+        // Nobody waited for restreamer then.
+        self.since += slots;
+        // What waits for its time outlasts a short one. One that misses a slot again and again would else never see a fault.
+        if slots >= DELAY / 2 {
+            self.unsure = next.now + DELAY;
+        }
     }
 
     /// The engine wrote something.
@@ -84,8 +95,11 @@ impl Output {
 
     /// Nothing more comes over the last connection. What it did not give is in no gap between two of its pictures.
     fn ends(&mut self, next: Next) {
-        let shown = std::mem::take(&mut self.restreamer).shown();
-        self.counts.missing += shown.map_or(0, |shown| next.first - 1 - shown) as u64;
+        if let Some(shown) = std::mem::take(&mut self.restreamer).shown() {
+            let without = shown + 1..next.first;
+            let unseen = without.end.min(self.unseen.end) - without.start.max(self.unseen.start);
+            self.counts.missing += (without.end - without.start - unseen.max(0)) as u64;
+        }
     }
 
     /// Restreamer gave this back of a broadcast.
@@ -111,7 +125,7 @@ impl Output {
         // An engine that is not there has nothing to lose. A broadcast has.
         if is_there || way == Way::Restreamer {
             let mut counted = counted[n];
-            if line.shown().is_none() {
+            if line.shown().is_none() && !self.unseen.contains(&slot) {
                 counted.missing += 1;
                 counted.silent += PICTURE as u64;
             }

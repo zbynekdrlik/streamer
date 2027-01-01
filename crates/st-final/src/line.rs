@@ -13,8 +13,10 @@ use crate::track::Track;
 pub const DELAY: i64 = 6;
 
 /// What comes late, or so much earlier than it used to, for so many slots on end is no hiccup: its time is taken anew.
+/// Sound comes up to so many slots after the picture of its slot, and is late before that is.
 const ALWAYS: i64 = 60;
 const EARLY: i64 = 3;
+const SOUND: i64 = 2;
 
 /// So many slots after the first picture it is known how long the way takes. What waited somewhere comes all at once, and
 /// the last one of it is the one in time. Sound that did not come until then is missing.
@@ -93,7 +95,7 @@ impl Line {
         let place = picture.slot;
         let mut last = self.waits.back().map(|it| it.slot).or(self.shown.map(|(place, _)| place));
         // Whoever counts them began anew.
-        if picture.is_key && last.is_some_and(|last| place < last - GONE) {
+        if picture.is_key && last.is_some_and(|last| place < last) {
             *self = Self { counts: self.counts, ..Self::default() };
             last = None;
         }
@@ -109,9 +111,9 @@ impl Line {
     fn time(&mut self, next: Next, place: i64) {
         let wish = next.now + DELAY - place;
         let shift = self.shift.unwrap_or(wish);
-        let is_late = self.begun.is_some() && place + shift < next.first;
-        self.counts.late += u64::from(is_late);
-        self.late = is_late.then(|| self.late.unwrap_or(next.now));
+        let ahead = if self.begun.is_some() { place + shift - next.first } else { DELAY };
+        self.counts.late += u64::from(ahead < 0);
+        self.late = (ahead < SOUND).then(|| self.late.unwrap_or(next.now));
         self.early = (shift - wish >= EARLY).then(|| self.early.unwrap_or(next.now));
         self.shift = Some(if self.late.or(self.early).is_some_and(|since| next.now - since >= ALWAYS) {
             (self.begun, self.late, self.early) = (None, None, None);

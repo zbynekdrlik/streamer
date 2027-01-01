@@ -99,7 +99,7 @@ async fn own(
                 None => return,
             },
             Some(what) = pretended.recv() => {
-                world.pretend(what);
+                world.pretend(what, clock.now());
                 shown.computer.send_replace(world.computer().clone());
             }
         }

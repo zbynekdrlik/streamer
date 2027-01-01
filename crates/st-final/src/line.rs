@@ -12,14 +12,26 @@ use crate::track::Track;
 /// sees it here either.
 pub const DELAY: i64 = 6;
 
-/// What comes so much earlier than it used to is no hiccup: its time is taken anew.
-const EARLY: i64 = 15;
+/// What comes late, or so much earlier than it used to, for so many slots on end is no hiccup: its time is taken anew.
+const ALWAYS: i64 = 60;
+const EARLY: i64 = 3;
 
-/// So is that of what always comes late, after so many pictures.
-const ALWAYS: u32 = 60;
+/// So many slots after the first picture it is known how long the way takes. What waited somewhere comes all at once, and
+/// the last one of it is the one in time. Sound that did not come until then is missing.
+const SETTLES: i64 = 30;
 
 /// After so many slots without a picture nothing comes any more.
 pub const GONE: i64 = 90;
+
+/// Which slots can show what comes now.
+#[derive(Clone, Copy, Debug)]
+pub struct Next {
+    /// The first of them. What was due before it is late.
+    pub first: i64,
+    /// The newest. The ones before it are over already when this program was held up, and nobody knows in which of them it
+    /// came.
+    pub now: i64,
+}
 
 /// One of the ways on which the output comes, from a key picture on.
 pub struct Line {
@@ -30,11 +42,14 @@ pub struct Line {
     /// The picture `n` is shown in the slot `n + shift`. Once something was shown so, it stays, so that what comes
     /// unevenly is shown evenly.
     shift: Option<i64>,
-    is_settled: bool,
+    /// The slot in which the first picture was shown with it.
+    begun: Option<i64>,
     /// The last picture that was shown, and the slot in which that was.
     shown: Option<(i64, i64)>,
-    /// So many came late, one after the other.
-    late: u32,
+    /// Since which slot all of them come late.
+    late: Option<i64>,
+    /// Since which slot all of them come early.
+    early: Option<i64>,
     /// Since the last turn.
     counts: Counts,
     /// What a decoder needs for the picture that is shown now: the last key picture and what was shown after it.
@@ -50,9 +65,10 @@ impl Default for Line {
             ear: Ear::new(),
             track: Track::default(),
             shift: None,
-            is_settled: false,
+            begun: None,
             shown: None,
-            late: 0,
+            late: None,
+            early: None,
             counts: Counts::default(),
             group: Vec::new(),
             fresh: 0,
@@ -61,8 +77,8 @@ impl Default for Line {
 }
 
 impl Line {
-    /// Something came, and `next` is the first slot that can show it.
-    pub fn take(&mut self, next: i64, packet: Packet) {
+    /// Something came.
+    pub fn take(&mut self, next: Next, packet: Packet) {
         match packet {
             Packet::Picture(picture) => self.picture(next, picture),
             Packet::Sound(Sound { at, data }) => {
@@ -73,26 +89,38 @@ impl Line {
         }
     }
 
-    fn picture(&mut self, next: i64, picture: Picture) {
+    fn picture(&mut self, next: Next, picture: Picture) {
         let place = picture.slot;
-        let last = self.waits.back().map(|it| it.slot).or(self.shown.map(|(place, _)| place));
+        let mut last = self.waits.back().map(|it| it.slot).or(self.shown.map(|(place, _)| place));
+        // Whoever counts them began anew.
+        if picture.is_key && last.is_some_and(|last| place < last - GONE) {
+            *self = Self { counts: self.counts, ..Self::default() };
+            last = None;
+        }
         // Nobody can decode what is before the first key picture.
         if !last.map_or(picture.is_key, |last| place > last) {
             return;
         }
-        let wish = next + DELAY - place;
-        let shift = self.shift.unwrap_or(wish);
-        let is_late = self.is_settled && place + shift < next;
-        self.counts.late += u64::from(is_late);
-        self.late = if is_late { self.late + 1 } else { 0 };
-        let is_early = wish < shift - EARLY;
-        if self.late == ALWAYS || is_early {
-            (self.shift, self.is_settled, self.late) = (Some(wish), false, 0);
-        } else if !self.is_settled {
-            // What waited somewhere comes at once, and the last one of it is the one in time.
-            self.shift = Some(shift.min(wish));
-        }
+        self.time(next, place);
         self.waits.push_back(Arc::new(picture));
+    }
+
+    /// Finds the slot for what came now, and sees whether that is over.
+    fn time(&mut self, next: Next, place: i64) {
+        let wish = next.now + DELAY - place;
+        let shift = self.shift.unwrap_or(wish);
+        let is_late = self.begun.is_some() && place + shift < next.first;
+        self.counts.late += u64::from(is_late);
+        self.late = is_late.then(|| self.late.unwrap_or(next.now));
+        self.early = (shift - wish >= EARLY).then(|| self.early.unwrap_or(next.now));
+        self.shift = Some(if self.late.or(self.early).is_some_and(|since| next.now - since >= ALWAYS) {
+            (self.begun, self.late, self.early) = (None, None, None);
+            wish
+        } else if self.begun.is_none_or(|begun| next.now - begun < SETTLES) {
+            shift.min(wish)
+        } else {
+            shift
+        });
     }
 
     /// What a slot shows and lets hear, and what was counted since the last one. The slots come one after the other.
@@ -107,13 +135,16 @@ impl Line {
             }
             self.counts.pictures += 1;
             self.shown = Some((picture.slot, slot));
-            self.is_settled = true;
+            self.begun.get_or_insert(slot);
             if picture.is_key {
                 self.group.clear();
                 self.fresh = 0;
             }
             self.group.push(picture);
             self.fresh += 1;
+        }
+        if self.begun.is_some_and(|begun| slot - begun == SETTLES) {
+            self.track.begins();
         }
         if self.shown.is_some() {
             self.counts.silent += self.track.read(due * PICTURE as i64, sound);
@@ -127,9 +158,9 @@ impl Line {
     }
 
     /// What a decoder has to get now: everything since the last key picture when it knows nothing of this way, and else
-    /// what is new. Only the last one is to be seen.
-    pub fn pictures(&self, knows: bool) -> &[Arc<Picture>] {
-        let is_new = knows && self.fresh < self.group.len();
-        if is_new { &self.group[self.group.len() - self.fresh..] } else { &self.group }
+    /// what is new. Only the last one is to be seen. Also says how many of them are new.
+    pub fn pictures(&self, knows: bool) -> (&[Arc<Picture>], usize) {
+        let old = if knows { self.group.len() - self.fresh } else { 0 };
+        (&self.group[old..], self.fresh)
     }
 }

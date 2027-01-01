@@ -36,7 +36,7 @@ st-card.workspace = true
 st-engine.workspace = true
 st-picture.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["io-util"] }
+tokio = { workspace = true, features = ["io-util", "test-util"] }
 
 # It needs a card that encodes and decodes, and fails without one. CI has none, so nobody runs it who does not name it.
 [[test]]

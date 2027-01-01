@@ -9,11 +9,11 @@ use tokio::sync::watch;
 use tokio::time::{Instant, sleep, timeout};
 use tracing::{info, warn};
 
-/// Between two tries to get the broadcast back.
-const AGAIN: Duration = Duration::from_millis(100);
-
 /// It takes a moment until restreamer has something of a broadcast. After this it is no beginning any more.
 const BEGINS: Duration = Duration::from_secs(3);
+
+/// An engine that is away for longer than a new start takes broadcasts nothing.
+const AWAY: Duration = Duration::from_secs(5);
 
 /// Something comes more than seventy times a second. After this a new connection is worth a try.
 const SILENT: Duration = Duration::from_secs(5);
@@ -32,7 +32,13 @@ pub enum News {
 /// Takes what the engine writes, whenever it is there, and says which broadcast it wants. It ends when nobody hears it.
 pub async fn of_engine(engine: &Path, asks: &watch::Sender<Option<Run>>, tell: &Sender<News>) {
     loop {
-        let mut from = connected(engine).await;
+        let mut from = match timeout(AWAY, connected(engine)).await {
+            Ok(from) => from,
+            Err(_) => {
+                asks.send_if_modified(|run| run.take().is_some());
+                connected(engine).await
+            }
+        };
         info!("the engine is there");
         if tell.send(News::Engine).is_err() {
             return;
@@ -98,8 +104,13 @@ async fn give_back(run: &Run, tell: &Sender<News>) {
         } else if since.elapsed() >= BEGINS && !std::mem::replace(&mut is_told, true) {
             warn!("the broadcast does not come back from {}: {why}", restreamer.address());
         }
-        sleep(AGAIN).await;
+        sleep(waits(since.elapsed())).await;
     }
+}
+
+/// Until the next try to get a broadcast back, of which nothing came for so long. Restreamer writes each of them into its log.
+fn waits(since: Duration) -> Duration {
+    if since < BEGINS { Duration::from_millis(100) } else { Duration::from_secs(1) }
 }
 
 /// Until nobody hears it, or something is wrong with the connection. `comes` says that something came over it.
@@ -124,5 +135,16 @@ async fn connection(
         {
             return Ok(());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_beginning_is_not_missed_and_an_outage_is_not_asked_all_the_time() {
+        let waits = [0, 2999, 3000, 100_000].map(|ms| waits(Duration::from_millis(ms)).as_millis());
+        assert_eq!(waits, [100, 100, 1000, 1000]);
     }
 }

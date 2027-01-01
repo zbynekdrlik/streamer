@@ -5,6 +5,7 @@ use st_api::{
     AlertCode, Command, NdiOutput, OnAir, OnArgs, Outputs, PictureInput, PicturesMade, PreviewArgs, Resends,
     Settings, Signal, SoundInput, SourceId, State, Switch, Writing,
 };
+use st_beside::back::Counts as Faults;
 use st_core::{News, Now, Setup, Streamer, Wanted};
 use st_desk::Counts;
 use st_sim::{Missing, Pretended, Trouble, World};
@@ -46,7 +47,7 @@ impl Bench {
     }
 
     fn pretend(&mut self, pretended: Pretended) -> &mut Self {
-        self.world.pretend(pretended);
+        self.world.pretend(pretended, self.now);
         self.wait(0)
     }
 
@@ -262,7 +263,7 @@ fn how_much_fits_is_news_once() {
         hours.collect::<Vec<_>>()
     };
     assert_eq!([said(), said(), said()], [vec![40], vec![], vec![]]);
-    world.pretend(Pretended::Room(3));
+    world.pretend(Pretended::Room(3), now);
     let said = |world: &mut World| world.follow(&Wanted::default(), now).len();
     assert_eq!([said(&mut world), said(&mut world)], [1, 0]);
 }
@@ -353,4 +354,20 @@ fn only_a_connection_that_is_lost_is_an_outage() {
         bench.pretend(Pretended::Restreamer(is_up)).wait(1_000);
     }
     assert_eq!(bench.world.outputs().broadcast.outages, 2);
+}
+
+#[test]
+fn a_fault_of_the_output_has_its_time() {
+    let mut bench = Bench::new();
+    let back = |bench: &Bench| {
+        let back = bench.world.back(Vec::new);
+        (back.counts.faults(), back.fault_at_ms)
+    };
+    assert_eq!(back(&bench), (0, 0));
+    let at = bench.wait(3_000).now.wall_ms;
+    let faults = Faults { missing: 2, silent: 480, ..Faults::default() };
+    bench.pretend(Pretended::Trouble(Trouble { back: faults, ..Trouble::default() }));
+    assert_eq!(back(&bench), (12, at));
+    bench.wait(1_000).pretend(Pretended::Trouble(Trouble { late: 1, ..Trouble::default() }));
+    assert_eq!(back(&bench), (12, at));
 }

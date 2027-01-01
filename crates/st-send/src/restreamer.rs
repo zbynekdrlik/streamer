@@ -77,7 +77,7 @@ impl Target for Restreamer {
     type Error = Trouble;
 
     async fn connect(&self) -> Result<Publishing, Trouble> {
-        let mut line = Line::to(self).await?;
+        let mut line = Line::to(self, None).await?;
         let request = line.session.request_publishing(self.key.clone(), PublishRequestType::Live);
         line.ask(request, ClientSessionEvent::PublishRequestAccepted).await?;
         Ok(Publishing(line))
@@ -87,7 +87,7 @@ impl Target for Restreamer {
 impl Restreamer {
     /// Gives the broadcast back as restreamer took it in, from its last key picture on.
     pub async fn play(&self) -> Result<Playing, Trouble> {
-        let mut line = Line::to(self).await?;
+        let mut line = Line::to(self, Some(Broadcast::default())).await?;
         let request = line.session.request_playback(self.key.clone());
         line.ask(request, ClientSessionEvent::PlaybackRequestAccepted).await?;
         Ok(Playing(line))
@@ -137,7 +137,9 @@ fn some(heard: &[u8]) -> Result<&[u8], Trouble> {
 struct Line {
     stream: TcpStream,
     session: ClientSession,
-    broadcast: Broadcast,
+    /// Only where one comes back. It reads all that the session reads, and nothing that it alone does not understand may
+    /// end a broadcast that goes out.
+    broadcast: Option<Broadcast>,
 }
 
 /// The pictures and the sound that came and that nobody has asked for yet. The library's session leaves out what comes
@@ -145,6 +147,12 @@ struct Line {
 struct Broadcast {
     reader: ChunkDeserializer,
     came: VecDeque<Tag>,
+}
+
+impl Default for Broadcast {
+    fn default() -> Self {
+        Self { reader: ChunkDeserializer::new(), came: VecDeque::new() }
+    }
 }
 
 impl Broadcast {
@@ -167,11 +175,10 @@ impl Broadcast {
 }
 
 impl Line {
-    async fn to(restreamer: &Restreamer) -> Result<Self, Trouble> {
+    async fn to(restreamer: &Restreamer, broadcast: Option<Broadcast>) -> Result<Self, Trouble> {
         let mut stream = dial(&restreamer.address).await?;
         let early = shake_hands(&mut stream).await?;
         let (session, _) = ClientSession::new(ClientSessionConfig::new())?;
-        let broadcast = Broadcast { reader: ChunkDeserializer::new(), came: VecDeque::new() };
         let mut it = Self { stream, session, broadcast };
         it.answer(&early).await?;
         let request = it.session.request_connection(restreamer.app.clone());
@@ -207,7 +214,9 @@ impl Line {
     /// Hears what the server says, and answers what wants an answer. Gives what it means.
     async fn answer(&mut self, heard: &[u8]) -> Result<Vec<ClientSessionEvent>, Trouble> {
         let mut events = Vec::new();
-        read(|| self.broadcast.take(heard))?;
+        if let Some(broadcast) = &mut self.broadcast {
+            read(|| broadcast.take(heard))?;
+        }
         for result in read(|| self.session.handle_input(heard))? {
             match result {
                 ClientSessionResult::RaisedEvent(
@@ -261,7 +270,7 @@ impl Playing {
         // A key picture in 4K has some 400 KB.
         let mut heard = vec![0; 1 << 16];
         loop {
-            if let Some(tag) = line.broadcast.came.pop_front() {
+            if let Some(tag) = line.broadcast.as_mut().and_then(|it| it.came.pop_front()) {
                 return Ok(tag);
             }
             let count = line.stream.read(&mut heard).await?;

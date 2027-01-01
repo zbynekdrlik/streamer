@@ -49,6 +49,7 @@ pub(crate) struct Departures {
     file: Option<(String, u64)>,
     ndi: Option<NdiOutput>,
     back: Faults,
+    fault_at_ms: u64,
 }
 
 impl Departures {
@@ -67,14 +68,18 @@ impl Departures {
             file: None,
             ndi: Some(NdiOutput { name, signal: Signal::Ok, receivers: 2, error: None }),
             back: Faults::default(),
+            fault_at_ms: 0,
         }
     }
 
-    pub fn trouble(&mut self, trouble: Trouble) {
+    pub fn trouble(&mut self, trouble: Trouble, now: Now) {
         self.late = self.late.saturating_add(trouble.late);
         self.left_out = self.left_out.saturating_add(trouble.left_out);
         self.ndi = trouble.ndi.unwrap_or(self.ndi.take());
-        self.back.add(trouble.back);
+        if trouble.back.faults() > 0 {
+            self.back.add(trouble.back);
+            self.fault_at_ms = now.wall_ms;
+        }
     }
 
     /// `takes` says whether restreamer takes the broadcast, and is none while nothing is broadcast. `file` is the one that
@@ -143,7 +148,8 @@ impl Departures {
     /// The output as it comes back.
     pub fn back(&self, comes: Comes, sound: impl FnOnce() -> Vec<[f32; 2]>) -> Back {
         let sound = if comes == Comes::No { Vec::new() } else { sound() };
-        Back { since_ms: self.since_ms, comes, counts: self.back, sound }
+        let (since_ms, fault_at_ms) = (self.since_ms, self.fault_at_ms);
+        Back { since_ms, at_ns: 0, comes, counts: self.back, fault_at_ms, sound }
     }
 }
 

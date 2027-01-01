@@ -14,7 +14,10 @@ ExecStart=%h/.local/lib/streamer/bin/streamer-final --written %t/streamer/writte
 WatchdogSec=30
 TimeoutStopSec=5
 Restart=always
+# Each start opens the card. One that does not go on is tried less and less often, up to 10 s.
 RestartSec=1
+RestartSteps=4
+RestartMaxDelaySec=10
 # What is on the disk comes late when another program takes the memory, and would look like a fault of the broadcast.
 MemorySwapMax=0
 LimitMEMLOCK=infinity

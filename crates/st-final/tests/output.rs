@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use st_beside::back::{Comes, Counts};
 use st_beside::written::{Run, Written};
-use st_final::{DELAY, GONE, Output, PATIENCE, Turn};
+use st_final::{DELAY, GONE, News, Next, Output, PATIENCE, Turn};
 use st_send::{Packet, Picture, Reader, Tag, Tags};
 use st_sound::{Aac, PICTURE, RATE};
 
@@ -17,6 +17,9 @@ const FIRST: i64 = 53_961_000_000;
 struct Rig {
     aac: Aac,
     slot: i64,
+    /// The first slot that the page has not had yet, and what came for it.
+    turns: i64,
+    came: Vec<News>,
     run: Option<u64>,
     /// The connection to restreamer, and so many slots until what goes there is back.
     tags: Option<Tags>,
@@ -26,6 +29,8 @@ struct Rig {
     reader: Reader,
     output: Output,
     looks: bool,
+    /// Restreamer gets no sound.
+    is_mute: bool,
     /// What the encoder leaves out.
     spoils: fn(i64) -> bool,
     /// What restreamer does not get.
@@ -37,6 +42,8 @@ impl Rig {
         Self {
             aac: Aac::new(320_000, FIRST * PICTURE as i64).unwrap(),
             slot: FIRST,
+            turns: FIRST,
+            came: Vec::new(),
             run: None,
             tags: None,
             takes: 1,
@@ -44,6 +51,7 @@ impl Rig {
             reader: Reader::default(),
             output: Output::default(),
             looks: true,
+            is_mute: false,
             spoils: |_| false,
             loses: |_| false,
         }
@@ -60,7 +68,7 @@ impl Rig {
         self.reader = Reader::default();
         self.way.clear();
         // The number counts only for who is asked.
-        self.output.begins(self.run.unwrap_or_default());
+        self.came.push(News::Begins(self.run.unwrap_or_default()));
     }
 
     /// How many slots since the first one.
@@ -70,6 +78,29 @@ impl Rig {
 
     /// One slot of the engine, and what the page has of it.
     fn step(&mut self) -> Turn {
+        self.engine();
+        self.page().pop().unwrap()
+    }
+
+    /// All slots since the last time.
+    fn page(&mut self) -> Vec<Turn> {
+        let next = Next { first: self.turns, now: self.slot - 1 };
+        self.turns = self.slot;
+        if next.first < next.now {
+            self.output.held_up(next);
+        }
+        for news in self.came.drain(..) {
+            match news {
+                News::Engine => self.output.engine_begins(),
+                News::Written(written) => self.output.written(next, written),
+                News::Begins(run) => self.output.begins(next, run),
+                News::Came(run, packet) => self.output.came(next, run, packet),
+            }
+        }
+        (next.first..=next.now).map(|slot| self.output.turn(slot, self.looks)).collect()
+    }
+
+    fn engine(&mut self) {
         let n = self.passed();
         let tone = |place: usize| {
             let at = (n as usize * PICTURE + place) as f32 / RATE as f32;
@@ -92,21 +123,20 @@ impl Rig {
             if let Some(tags) = &mut self.tags
                 && self.run.is_some()
                 && !(self.loses)(n)
+                && !(self.is_mute && matches!(packet, Packet::Sound(_)))
             {
                 let sent = tags.of(&packet).into_iter().map(|tag| (self.slot + self.takes, tag));
                 self.way.extend(sent);
             }
             let run = self.run.map(|number| Run { number, to: "".into() });
-            self.output.written(self.slot, Written { run, packet });
+            self.came.push(News::Written(Written { run, packet }));
         }
         while let Some((_, tag)) = self.way.pop_front_if(|(at, _)| *at <= self.slot) {
             if let Some(packet) = self.reader.read(&tag) {
-                self.output.came(self.slot, self.run.unwrap_or_default(), packet);
+                self.came.push(News::Came(self.run.unwrap_or_default(), packet));
             }
         }
-        let turn = self.output.turn(self.slot, self.looks);
         self.slot += 1;
-        turn
     }
 
     fn steps(&mut self, count: i64) -> Vec<Turn> {
@@ -263,7 +293,7 @@ fn what_is_always_late_gets_a_new_time() {
     rig.takes = 16;
     let turns = rig.steps(200);
     assert!(turns[120..].iter().all(|it| it.pictures.len() == 1 && is_heard(it)));
-    assert_eq!(last(&turns).late, 60);
+    assert_eq!(last(&turns).late, 61);
     let before = last(&turns);
     // And when it is quick again, nobody waits longer than needed.
     rig.takes = 0;
@@ -283,7 +313,7 @@ fn an_output_that_does_not_come_is_not_covered_up() {
     let (waits, gone) = turns.split_at(PATIENCE as usize);
     assert!(waits.iter().all(|it| it.comes == Comes::FromEngine && it.pictures.len() == 1 && is_heard(it)));
     assert!(gone.iter().all(|it| it.comes == Comes::No && it.pictures.is_empty() && peak(it) == 0.0));
-    assert_eq!(faults(&turns), Counts { silent: 100 * PICTURE as u64, ..Counts::default() });
+    assert_eq!(faults(&turns), Counts { missing: 100, silent: 100 * PICTURE as u64, ..Counts::default() });
     // It begins after all.
     rig.connects();
     let turns = rig.steps(120);
@@ -302,6 +332,7 @@ fn a_connection_that_breaks_is_seen_for_as_long_as_it_lasts() {
     turns.extend(rig.steps(60));
     let stands = turns.iter().filter(|it| it.pictures.is_empty()).count();
     assert_eq!(stands as i64, 30);
+    assert_eq!((last(&turns).missing, last(&turns).late), (30, 0));
     assert!(turns.iter().all(|it| it.comes == Comes::FromRestreamer), "the picture stands that long");
     assert!(turns[40..].iter().all(|it| it.pictures.len() == 1 && is_heard(it)));
     let after = turns.iter().skip_while(|it| !it.pictures.is_empty()).find_map(|it| it.pictures.first());
@@ -333,9 +364,9 @@ fn a_new_engine_begins_anew() {
     let mut rig = Rig::new();
     rig.steps(200);
     // Its clock was set back.
-    rig.slot = FIRST;
+    (rig.slot, rig.turns) = (FIRST, FIRST);
     rig.aac = Aac::new(320_000, FIRST * PICTURE as i64).unwrap();
-    rig.output.engine_begins();
+    rig.came.push(News::Engine);
     let turns = rig.steps(100);
     assert!(turns[DELAY as usize..].iter().all(|it| it.comes == Comes::FromEngine && it.pictures.len() == 1));
     // One that is away for good is no fault of a broadcast.
@@ -354,8 +385,7 @@ fn what_is_of_another_broadcast_is_left_out() {
     rig.run = Some(2);
     rig.tags = None;
     rig.step();
-    rig.output.begins(1);
-    rig.output.came(rig.slot, 1, Packet::Picture((*old).clone()));
+    rig.came.extend([News::Begins(1), News::Came(1, Packet::Picture((*old).clone()))]);
     let turns = rig.steps(PATIENCE - 10);
     assert!(turns.iter().all(|it| it.comes == Comes::FromEngine && !places(it).contains(&5000)));
 }
@@ -366,4 +396,94 @@ fn what_the_decoder_says_is_counted() {
     output.damaged(2);
     output.damaged(1);
     assert_eq!(output.turn(FIRST, true).counts, Counts { damaged: 3, ..Counts::default() });
+}
+
+#[test]
+fn a_page_that_is_held_up_blames_nobody_for_it() {
+    for (slots, reads_late) in
+        [(1, false), (5, false), (16, false), (30, true), (60, false), (60, true), (80, true)]
+    {
+        let mut rig = Rig::new();
+        rig.broadcasts(1);
+        rig.steps(100);
+        (0..slots).for_each(|_| rig.engine());
+        if reads_late {
+            // Whoever takes it from the connections was held up, too.
+            let mut came = Vec::new();
+            for _ in 0..4 {
+                rig.engine();
+                came.append(&mut rig.came);
+                rig.page();
+            }
+            rig.came = came;
+        }
+        rig.steps(1);
+        let turns = rig.steps(200);
+        let what = format!("{slots} slots, {reads_late}");
+        assert_eq!(faults(&turns), Counts::default(), "{what}");
+        assert!(turns.iter().skip(1).all(|it| it.pictures.len() == 1 && is_heard(it)), "{what}");
+        assert_eq!(places(turns.last().unwrap()), [rig.passed() - 1 - rig.takes - DELAY], "{what}");
+    }
+}
+
+#[test]
+fn what_is_wrong_while_the_page_has_time_again_is_counted() {
+    let mut rig = Rig::new();
+    rig.broadcasts(1);
+    rig.steps(100);
+    (0..30).for_each(|_| rig.engine());
+    rig.steps(DELAY + 1);
+    rig.loses = |n| (150..152).contains(&n);
+    let turns = rig.steps(100);
+    let Counts { missing, late, silent, .. } = last(&turns);
+    assert_eq!((missing, late), (2, 0));
+    assert!(silent.abs_diff(2 * PICTURE as u64) <= 1024, "{silent}");
+}
+
+#[test]
+fn what_restreamer_had_already_may_come_in_two_parts() {
+    for after in [0, 1, 5, 10, 14, 20] {
+        let mut rig = Rig::new();
+        rig.broadcasts(1);
+        let mut turns = Vec::new();
+        for n in 0..120 {
+            // The first thirty come all at once, but for the last ones of them.
+            rig.takes = if n < 30 - after {
+                30 - n
+            } else if n < 30 {
+                31 - n
+            } else {
+                1
+            };
+            turns.extend(rig.steps(1));
+        }
+        assert_eq!(faults(&turns), Counts::default(), "{after}");
+        assert!(turns[40..].iter().all(|it| it.pictures.len() == 1 && is_heard(it)), "{after}");
+        assert_eq!(places(turns.last().unwrap()), [119 - 1 - DELAY], "{after}");
+    }
+}
+
+#[test]
+fn a_broadcast_without_any_sound_is_told() {
+    let mut rig = Rig::new();
+    rig.broadcasts(1);
+    rig.is_mute = true;
+    let turns = rig.steps(300);
+    let silent = turns.iter().filter(|it| it.comes == Comes::FromRestreamer).count() as u64;
+    assert!(silent > 280);
+    // In the first second it may still come.
+    assert_eq!(faults(&turns), Counts { silent: (silent - 30) * PICTURE as u64, ..Counts::default() });
+}
+
+#[test]
+fn a_time_that_begins_anew_is_taken_as_it_is() {
+    let mut rig = Rig::new();
+    rig.broadcasts(1);
+    rig.steps(300);
+    // In the same connection.
+    rig.tags = Some(Tags::new(rig.aac.config()));
+    let turns = rig.steps(200);
+    assert!(turns[100..].iter().all(|it| it.pictures.len() == 1 && is_heard(it)));
+    assert_eq!(places(turns.last().unwrap()), [199 - rig.takes - DELAY]);
+    assert_eq!(last(&turns).late, 0);
 }

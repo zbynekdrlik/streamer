@@ -66,6 +66,33 @@ async fn it_hears_every_engine_and_which_broadcast_it_wants() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_engine_that_stays_away_wants_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let socket = folder.path().join("written");
+    let (tell, _news) = channel();
+    let (asks, mut asked) = watch::channel(None);
+    let follows = socket.clone();
+    tokio::spawn(async move { of_engine(&follows, &asks, &tell).await });
+    let live = writings();
+    let engine =
+        tokio::spawn(st_beside::serve(UnixListener::bind(&socket).unwrap(), "packets", live.clone()));
+    while live.receiver_count() == 0 {
+        sleep(Duration::from_millis(5)).await;
+    }
+    let run = Some(Run { number: 3, to: "rtmp://here:1/live/x".into() });
+    live.send(Arc::new(Written { run: run.clone(), packet: picture(1) })).unwrap();
+    asked.changed().await.unwrap();
+    assert_eq!(*asked.borrow_and_update(), run);
+    engine.abort();
+    drop(live);
+    std::fs::remove_file(&socket).unwrap();
+    // It may only have begun anew.
+    assert!(timeout(Duration::from_secs(4), asked.changed()).await.is_err());
+    timeout(SOON, asked.changed()).await.expect("it is wanted for ever").unwrap();
+    assert_eq!(*asked.borrow_and_update(), None);
+}
+
 #[tokio::test]
 async fn a_broadcast_is_taken_back_for_as_long_as_it_is_wanted() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

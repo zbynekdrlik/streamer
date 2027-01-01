@@ -14,8 +14,12 @@ const WAIT: usize = 8;
 pub struct Back {
     /// When the program began, in ms since 1970.
     pub since_ms: u64,
+    /// When the slot begins, in ns since 1970. The picture that is shown in it says the same.
+    pub at_ns: i64,
     pub comes: Comes,
     pub counts: Counts,
+    /// When the last fault was, in ms since 1970. 0 without one.
+    pub fault_at_ms: u64,
     /// What there was to hear, left and right, 48,000 a second. Empty while nothing comes back.
     pub sound: Vec<[f32; 2]>,
 }
@@ -36,7 +40,7 @@ pub enum Comes {
 pub struct Counts {
     /// The pictures that came. The others do not count as such.
     pub pictures: u64,
-    /// Those that never came.
+    /// Those that never came. While nothing of a broadcast comes back, each slot has lost its picture.
     pub missing: u64,
     /// Those that came after their time.
     pub late: u64,
@@ -47,6 +51,15 @@ pub struct Counts {
 }
 
 impl Counts {
+    /// It grows with each fault.
+    pub fn faults(&self) -> u64 {
+        self.missing + self.late + self.damaged + self.silent_ms()
+    }
+
+    pub fn silent_ms(&self) -> u64 {
+        self.silent / 48
+    }
+
     /// What was counted after it, too.
     pub fn add(&mut self, more: Self) {
         self.pictures += more.pictures;
@@ -70,8 +83,13 @@ impl Said for Back {
         };
         let Counts { pictures, missing, late, damaged, silent } = self.counts;
         let counts = [pictures, missing, late, damaged, silent].into_iter().flat_map(u64::to_be_bytes);
-        let since = self.since_ms.to_be_bytes();
-        [kind].into_iter().chain(since).chain(counts).chain(bytes_of(&self.sound)).collect()
+        let times = [self.since_ms.to_be_bytes(), self.at_ns.to_be_bytes(), self.fault_at_ms.to_be_bytes()];
+        [kind]
+            .into_iter()
+            .chain(times.into_iter().flatten())
+            .chain(counts)
+            .chain(bytes_of(&self.sound))
+            .collect()
     }
 
     fn from_bytes(kind: u8, rest: &[u8]) -> Option<Self> {
@@ -82,12 +100,21 @@ impl Said for Back {
             _ => return None,
         };
         let (since, rest) = rest.split_first_chunk()?;
+        let (at, rest) = rest.split_first_chunk()?;
+        let (fault_at, rest) = rest.split_first_chunk()?;
         let (counts, sound) = rest.split_first_chunk::<40>()?;
         let (counts, _) = counts.as_chunks();
         let [pictures, missing, late, damaged, silent] =
             std::array::from_fn(|n| u64::from_be_bytes(counts[n]));
         let counts = Counts { pictures, missing, late, damaged, silent };
-        Some(Self { since_ms: u64::from_be_bytes(*since), comes, counts, sound: frames_of(sound)? })
+        Some(Self {
+            since_ms: u64::from_be_bytes(*since),
+            at_ns: i64::from_be_bytes(*at),
+            comes,
+            counts,
+            fault_at_ms: u64::from_be_bytes(*fault_at),
+            sound: frames_of(sound)?,
+        })
     }
 }
 
@@ -104,11 +131,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_fault_counts_when_it_is_told() {
+        let counts = Counts { pictures: 9, missing: 1, late: 2, damaged: 4, silent: 8 * 48 - 1 };
+        assert_eq!((counts.silent_ms(), counts.faults()), (7, 14));
+        assert_eq!(Counts { silent: 47, ..Counts::default() }.faults(), 0);
+    }
+
+    #[test]
     fn a_slot_is_heard_as_it_was_said() {
         let counts = Counts { pictures: u64::MAX, missing: 2, late: 3, damaged: 4, silent: 5 };
         for comes in [Comes::No, Comes::FromEngine, Comes::FromRestreamer] {
             for sound in [vec![], vec![[0.5, -0.25]; 1600]] {
-                let back = Back { since_ms: 7, comes, counts, sound };
+                let back = Back { since_ms: 7, at_ns: -8, comes, counts, fault_at_ms: 9, sound };
                 let bytes = back.to_bytes();
                 assert_eq!(Back::from_bytes(bytes[0], &bytes[1..]), Some(back));
             }
@@ -117,8 +151,8 @@ mod tests {
 
     #[test]
     fn what_is_no_slot_is_refused() {
-        assert_eq!(Back::from_bytes(4, &[0; 48]), None);
-        for wrong in [0, 47, 49, 52] {
+        assert_eq!(Back::from_bytes(4, &[0; 64]), None);
+        for wrong in [0, 7, 15, 23, 63, 65, 68] {
             assert_eq!(Back::from_bytes(NO, &vec![0; wrong]), None, "{wrong} bytes");
         }
     }

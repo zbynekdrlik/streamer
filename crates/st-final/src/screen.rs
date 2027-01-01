@@ -28,7 +28,7 @@ pub trait Film {
 }
 
 enum Job {
-    Show(Vec<Arc<Picture>>, i64),
+    Show { pictures: Vec<Arc<Picture>>, fresh: usize, due: i64 },
     Ends,
 }
 
@@ -87,11 +87,12 @@ impl Screen {
         self.told.looks.load(Ordering::Acquire) && self.told.waits.load(Ordering::Acquire) < WAITING
     }
 
-    /// Of these only the last one is seen, at its time in ns since 1970.
-    pub fn show(&mut self, pictures: Vec<Arc<Picture>>, due: i64) {
+    /// Of these only the last one is seen, at its time in ns since 1970. Only so many of them, the last ones, are `fresh`:
+    /// what is wrong with the others was counted in their time, or nobody looked.
+    pub fn show(&mut self, pictures: Vec<Arc<Picture>>, fresh: usize, due: i64) {
         if !pictures.is_empty() {
             self.is_shown = true;
-            self.give(Job::Show(pictures, due));
+            self.give(Job::Show { pictures, fresh, due });
         }
     }
 
@@ -134,16 +135,17 @@ fn work<F: Film>(
         match todo.recv_timeout(TURN) {
             Ok(job) => {
                 match job {
-                    Job::Show(pictures, due) => {
+                    Job::Show { pictures, fresh, due } => {
                         *told.busy() = Some(Instant::now());
                         let film = match &mut film {
                             Some(film) => film,
                             none => none.insert(open()?),
                         };
-                        let last = pictures.len() - 1;
                         for (n, picture) in pictures.iter().enumerate() {
-                            let now = film.decode(&picture.data, (n == last).then_some(due))?;
-                            told.damaged.fetch_add(u64::from(now.is_some()), Ordering::AcqRel);
+                            let left = pictures.len() - n;
+                            let now = film.decode(&picture.data, (left == 1).then_some(due))?;
+                            let counts = now.is_some() && left <= fresh;
+                            told.damaged.fetch_add(u64::from(counts), Ordering::AcqRel);
                             say(&mut wrong, now);
                             *told.busy() = Some(Instant::now());
                         }

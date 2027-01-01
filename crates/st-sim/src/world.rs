@@ -94,7 +94,7 @@ impl World {
         }
     }
 
-    pub fn pretend(&mut self, pretended: Pretended) {
+    pub fn pretend(&mut self, pretended: Pretended, now: Now) {
         match pretended {
             Pretended::Signal(source, signal) => {
                 if source == SourceId::Pro {
@@ -107,7 +107,7 @@ impl World {
             Pretended::Restreamer(is_up) => self.is_restreamer_up = is_up,
             Pretended::Disk(is_well) => self.is_disk_well = is_well,
             Pretended::Room(hours) => self.room = (hours, false),
-            Pretended::Trouble(trouble) => self.departures.trouble(trouble),
+            Pretended::Trouble(trouble) => self.departures.trouble(trouble, now),
             Pretended::Computer(computer) => self.computer = computer,
         }
     }

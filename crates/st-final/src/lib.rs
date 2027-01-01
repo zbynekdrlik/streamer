@@ -13,7 +13,7 @@ mod player;
 mod screen;
 mod track;
 
-pub use line::{DELAY, GONE, Line};
+pub use line::{DELAY, GONE, Line, Next};
 pub use news::{News, of_engine, of_restreamer};
 pub use output::{Output, PATIENCE, Turn};
 pub use player::Player;

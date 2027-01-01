@@ -10,7 +10,7 @@ const WAITING: usize = 300;
 pub struct Track {
     /// Where each piece begins, one after the other.
     pieces: VecDeque<(i64, Vec<Frame>)>,
-    /// Something was heard.
+    /// Something was heard, or should have been.
     has_begun: bool,
 }
 
@@ -20,6 +20,11 @@ impl Track {
             self.pieces.pop_front();
         }
         self.pieces.push_back((at, frames));
+    }
+
+    /// From now on silence is a hole, also when nothing was heard yet.
+    pub fn begins(&mut self) {
+        self.has_begun = true;
     }
 
     /// Fills `sound` from this place on, with silence where there is none, and says how many samples of it are such a hole.
@@ -105,6 +110,9 @@ mod tests {
         track.write(100, piece(100, 10));
         assert_eq!(read(&mut track, 95, 3), (vec![0; 3], 0));
         assert_eq!(read(&mut track, 98, 4), ([0, 0, 100, 101].into(), 0));
+        let mut track = Track::default();
+        track.begins();
+        assert_eq!(read(&mut track, 90, 5), (vec![0; 5], 5));
     }
 
     #[test]

@@ -304,14 +304,14 @@ fn the_output_is_counted_as_it_comes_back() {
         "sinceMs": 7, "pictures": 9, "missing": 1, "late": 2, "damaged": 3, "silentMs": 4,
     });
     let froms = [(Comes::FromRestreamer, json!("restreamer")), (Comes::FromEngine, json!("engine"))];
-    for (comes, from) in froms.into_iter().chain([(Comes::No, Value::Null)]) {
+    for ((comes, from), fault_at_ms) in froms.into_iter().chain([(Comes::No, Value::Null)]).zip([0, 5, 6]) {
         server.until("/api/v1/outputs", |_, outputs| {
-            let _ = backs.send(Arc::new(Back { since_ms: 7, comes, counts, sound: vec![] }));
+            let _ = backs.send(Arc::new(Back { since_ms: 7, comes, counts, fault_at_ms, ..Back::default() }));
             let mut now = back(outputs);
             let Some(now_has) = now.as_object_mut() else { return false };
-            let fault_at = now_has.remove("faultAtMs").and_then(|it| it.as_u64()).expect("it had faults");
+            let fault_at = now_has.remove("faultAtMs").and_then(|it| it.as_u64());
             let is_from = now_has.remove("from").unwrap_or_default() == from;
-            is_from && fault_at > 1_700_000_000_000 && now == right
+            is_from && fault_at == (fault_at_ms > 0).then_some(fault_at_ms) && now == right
         });
     }
     serves.abort();

@@ -5,7 +5,7 @@ use st_beside::written::Written;
 use st_send::{Packet, Picture};
 use st_sound::{Frame, PICTURE};
 
-use crate::line::{GONE, Line};
+use crate::line::{DELAY, GONE, Line, Next};
 
 /// So many slots restreamer may take from the beginning of a broadcast until something of it comes back, 3 s.
 pub const PATIENCE: i64 = 90;
@@ -27,6 +27,8 @@ pub struct Output {
     /// What the decoder got the last time, and how many connections there were until then.
     knows: Option<(Way, u64)>,
     connections: u64,
+    /// This program was held up, and until this slot nobody knows whether anything comes late.
+    unsure: i64,
     counts: Counts,
 }
 
@@ -46,6 +48,8 @@ pub struct Turn {
     pub sound: [Frame; PICTURE],
     /// What is to be decoded, one after the other. Only the last one is to be seen. A key picture begins anew.
     pub pictures: Vec<Arc<Picture>>,
+    /// So many of them, the last ones, belong to this slot. The decoder needs the others for these.
+    pub fresh: usize,
 }
 
 impl Output {
@@ -55,26 +59,37 @@ impl Output {
         self.connections += 1;
     }
 
-    /// The engine wrote something, and `next` is the first slot that can show it.
-    pub fn written(&mut self, next: i64, Written { run, packet }: Written) {
+    /// This program had no time for some slots. What comes late because of that is no fault of the output.
+    pub fn held_up(&mut self, next: Next) {
+        self.unsure = next.now + DELAY;
+    }
+
+    /// The engine wrote something.
+    pub fn written(&mut self, next: Next, Written { run, packet }: Written) {
         let run = run.map(|it| it.number);
         if run != self.run {
-            (self.run, self.since, self.came) = (run, next, None);
-            self.restreamer = Line::default();
+            self.ends(next);
+            (self.run, self.since, self.came) = (run, next.now, None);
         }
         self.engine.take(next, packet);
     }
 
     /// Restreamer begins to give back this broadcast, from a key picture on. It does so again when the connection was lost.
-    pub fn begins(&mut self, run: u64) {
+    pub fn begins(&mut self, next: Next, run: u64) {
         if self.run == Some(run) {
-            self.restreamer = Line::default();
+            self.ends(next);
             self.connections += 1;
         }
     }
 
+    /// Nothing more comes over the last connection. What it did not give is in no gap between two of its pictures.
+    fn ends(&mut self, next: Next) {
+        let shown = std::mem::take(&mut self.restreamer).shown();
+        self.counts.missing += shown.map_or(0, |shown| next.first - 1 - shown) as u64;
+    }
+
     /// Restreamer gave this back of a broadcast.
-    pub fn came(&mut self, next: i64, run: u64, packet: Packet) {
+    pub fn came(&mut self, next: Next, run: u64, packet: Packet) {
         if self.run == Some(run) {
             self.restreamer.take(next, packet);
         }
@@ -95,19 +110,25 @@ impl Output {
         let is_there = shown.is_some_and(|shown| slot - shown < GONE);
         // An engine that is not there has nothing to lose. A broadcast has.
         if is_there || way == Way::Restreamer {
-            self.counts.add(counted[n]);
+            let mut counted = counted[n];
             if line.shown().is_none() {
-                self.counts.silent += PICTURE as u64;
+                counted.missing += 1;
+                counted.silent += PICTURE as u64;
             }
+            if slot < self.unsure {
+                (counted.late, counted.silent) = (0, 0);
+            }
+            self.counts.add(counted);
         }
         let comes = if is_there { comes } else { Comes::No };
         let id = (way, self.connections);
-        let pictures = match is_there && looks {
-            true => line.pictures(self.knows == Some(id)).to_vec(),
-            false => Vec::new(),
+        let (pictures, fresh) = match is_there && looks {
+            true => line.pictures(self.knows == Some(id)),
+            false => (&[][..], 0),
         };
+        let pictures = pictures.to_vec();
         self.knows = (is_there && looks).then_some(id);
-        Turn { comes, counts: self.counts, sound: sounds[n], pictures }
+        Turn { comes, counts: self.counts, sound: sounds[n], pictures, fresh }
     }
 
     /// The decoder says that one was not whole.

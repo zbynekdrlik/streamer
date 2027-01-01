@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use st_api::{BackFrom, OutputBack};
 use st_beside::back::{Back, Backs, Comes, backs};
@@ -19,8 +19,6 @@ const SILENT: Duration = Duration::from_secs(2);
 const AGAIN: Duration = Duration::from_secs(1);
 /// It begins anew in a second or two, and a broadcast takes as long until it comes back.
 const GONE: Duration = Duration::from_secs(5);
-/// Samples in a millisecond.
-const MS: u64 = 48;
 
 /// The newest of what `streamer-final` says. A copy is the same one.
 #[derive(Clone)]
@@ -92,8 +90,7 @@ impl Returns {
     }
 
     fn take(&self, back: Arc<Back>) {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-        self.0.now.send_modify(|known| known.take(&back, now.as_millis() as u64));
+        self.0.now.send_modify(|known| known.take(&back));
         // Nobody need play it.
         let _ = self.0.backs.send(back);
     }
@@ -120,7 +117,7 @@ impl Returns {
 }
 
 impl Known {
-    fn take(&mut self, back: &Back, now_ms: u64) {
+    fn take(&mut self, back: &Back) {
         let counts = back.counts;
         let from = match back.comes {
             Comes::No => None,
@@ -128,55 +125,22 @@ impl Known {
             Comes::FromRestreamer => Some(BackFrom::Restreamer),
         };
         self.nothing = from.is_none().then(|| self.nothing.unwrap_or_else(Instant::now));
-        let mut now = OutputBack {
+        self.said = Ok(OutputBack {
             since_ms: back.since_ms,
             from,
             pictures: counts.pictures,
             missing: counts.missing,
             late: counts.late,
             damaged: counts.damaged,
-            silent_ms: counts.silent / MS,
-            fault_at_ms: None,
-        };
-        // The same program as before. Another one began at 0 again.
-        let before = self.said.as_ref().ok().filter(|before| before.since_ms == now.since_ms);
-        let is_new = now.faults() > before.map_or(0, OutputBack::faults);
-        now.fault_at_ms = if is_new { Some(now_ms) } else { before.and_then(|it| it.fault_at_ms) };
-        self.said = Ok(now);
+            silent_ms: counts.silent_ms(),
+            fault_at_ms: (back.fault_at_ms > 0).then_some(back.fault_at_ms),
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use st_beside::back::Counts;
-
     use super::*;
-
-    fn back(since_ms: u64, comes: Comes, counts: Counts) -> Back {
-        Back { since_ms, comes, counts, sound: vec![] }
-    }
-
-    #[test]
-    fn the_last_fault_has_its_time() {
-        let mut known = Known { said: Err(Instant::now()), nothing: None };
-        let mut take = |since_ms, counts, now_ms| {
-            known.take(&back(since_ms, Comes::FromRestreamer, counts), now_ms);
-            let now = known.said.unwrap();
-            (now.faults(), now.fault_at_ms)
-        };
-        let well = Counts { pictures: 7, ..Counts::default() };
-        assert_eq!(take(1, well, 10), (0, None));
-        assert_eq!(take(1, Counts { missing: 1, ..well }, 20), (1, Some(20)));
-        assert_eq!(take(1, Counts { missing: 1, pictures: 8, ..well }, 30), (1, Some(20)));
-        assert_eq!(take(1, Counts { missing: 1, late: 1, ..well }, 40), (2, Some(40)));
-        assert_eq!(take(1, Counts { missing: 1, late: 1, damaged: 1, ..well }, 50), (3, Some(50)));
-        let all = Counts { missing: 1, late: 1, damaged: 1, silent: 96, ..well };
-        assert_eq!(take(1, all, 60), (5, Some(60)));
-        // Another program.
-        assert_eq!(take(2, well, 70), (0, None));
-        // Whoever comes later sees that there was one, and not when.
-        assert_eq!(take(3, all, 80), (5, Some(80)));
-    }
 
     #[tokio::test(start_paused = true)]
     async fn what_is_wrong_for_long_is_told() {
@@ -185,7 +149,7 @@ mod tests {
             sleep(Duration::from_secs(seconds)).await;
             (returns.trouble(true), returns.trouble(false))
         };
-        let says = |comes| returns.take(Arc::new(back(1, comes, Counts::default())));
+        let says = |comes| returns.take(Arc::new(Back { comes, ..Back::default() }));
         assert_eq!(after(4).await, (None, None), "it may be late");
         let gone = Some("Kontrola výstupu neodpovedá");
         assert_eq!(after(1).await, (gone, gone));

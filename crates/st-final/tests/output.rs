@@ -368,6 +368,42 @@ fn a_way_that_gets_a_little_longer_lets_no_sound_be_missing_for_long() {
     }
 }
 
+/// Then some of it is in time, and that must not hide that the rest never is.
+#[test]
+fn a_way_that_gets_longer_and_uneven_lets_no_sound_be_missing_for_long() {
+    for (longer, uneven) in [(3, 2), (4, 2), (4, 3), (5, 1), (6, 3)] {
+        let mut rig = Rig::new();
+        rig.broadcasts(1);
+        rig.steps(70);
+        let mut steps = |count| {
+            let one = |_| {
+                rig.takes = 1 + longer + if rig.passed() % 10 == 0 { uneven } else { 0 };
+                rig.steps(1)
+            };
+            (0..count).flat_map(one).collect::<Vec<_>>()
+        };
+        let settles = last(&steps(100));
+        let turns = steps(600);
+        let what = format!("{longer} slots, now and then {uneven} more");
+        assert_eq!(last(&turns).silent, settles.silent, "{what}");
+        assert!(turns.iter().all(|it| it.pictures.len() == 1 && is_heard(it)), "{what}");
+    }
+}
+
+#[test]
+fn hiccups_alone_change_no_time() {
+    let mut rig = Rig::new();
+    rig.broadcasts(1);
+    rig.steps(70);
+    for n in 0..400 {
+        // Seven slots each two seconds and a half.
+        rig.takes = if n % 75 < 7 { 8 - n % 75 } else { 1 };
+        rig.steps(1);
+    }
+    rig.takes = 1;
+    assert_eq!(places(rig.steps(1).last().unwrap()), [470 - 1 - DELAY]);
+}
+
 #[test]
 fn an_output_that_does_not_come_is_not_covered_up() {
     let mut rig = Rig::new();
@@ -543,6 +579,25 @@ fn a_break_while_the_page_is_held_up_is_as_long_as_what_was_seen_of_it() {
 }
 
 #[test]
+fn a_page_that_is_held_up_again_and_again_in_a_break_counts_what_it_saw_of_it() {
+    let mut rig = Rig::new();
+    rig.broadcasts(1);
+    rig.steps(150);
+    rig.tags = None;
+    // What was on its way.
+    rig.steps(DELAY + 1);
+    let before = last(&rig.steps(1));
+    for _ in 0..4 {
+        (0..4).for_each(|_| rig.engine());
+        // The fifth one has its time again.
+        rig.steps(1);
+    }
+    rig.connects();
+    let counts = last(&rig.steps(1));
+    assert_eq!((counts.unseen - before.unseen, counts.missing - before.missing), (16, 1 + 4 + 1));
+}
+
+#[test]
 fn a_page_that_is_held_up_when_a_broadcast_begins_waits_for_it_as_long() {
     for slots in [30, 89, 120] {
         let mut rig = Rig::new();
@@ -559,6 +614,21 @@ fn a_page_that_is_held_up_when_a_broadcast_begins_waits_for_it_as_long() {
         let turns = rig.steps(70);
         assert_eq!(faults(&turns), Counts::default(), "{slots}");
         assert_eq!(turns.last().unwrap().comes, Comes::FromRestreamer);
+    }
+}
+
+/// Nobody waits for restreamer any more then, so the picture of the encoders must not come again.
+#[test]
+fn a_page_that_is_held_up_after_it_has_waited_does_not_wait_again() {
+    for after in [0, 1, 20] {
+        let mut rig = Rig::new();
+        rig.steps(100);
+        (rig.run, rig.tags) = (Some(1), None);
+        rig.steps(PATIENCE + after);
+        (0..30).for_each(|_| rig.engine());
+        let mut turns = rig.page();
+        turns.extend(rig.steps(40));
+        assert!(turns.iter().all(|it| it.comes == Comes::No && it.pictures.is_empty()), "{after}");
     }
 }
 

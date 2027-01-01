@@ -111,6 +111,16 @@ impl Server {
         self.say(results).await;
     }
 
+    /// Gives something to one who plays. Its stream is the first one of the connection.
+    pub async fn give(&mut self, tag: &Tag) {
+        let (body, time) = (tag.body.clone().into(), RtmpTimestamp::new(tag.ms));
+        let packet = match tag.kind {
+            Kind::Picture => self.session.send_video_data(1, body, time, false),
+            Kind::Sound => self.session.send_audio_data(1, body, time, false),
+        };
+        self.stream.write_all(&packet.unwrap().bytes).await.unwrap();
+    }
+
     pub async fn refuse(&mut self, wanted: &str, why: &str) {
         let number = self.asked(wanted).await;
         let results = self.session.reject_request(number, "NetConnection.Connect.Rejected", why).unwrap();
@@ -124,6 +134,9 @@ impl Server {
             Event::PublishStreamRequested { request_id, app_name, stream_key, .. } => {
                 Some((*request_id, format!("{app_name}/{stream_key}")))
             }
+            Event::PlayStreamRequested { request_id, app_name, stream_key, .. } => {
+                Some((*request_id, format!("{app_name}/{stream_key} back")))
+            }
             _ => None,
         });
         let (number, what) = asked.await.expect("it is gone");
@@ -132,7 +145,7 @@ impl Server {
     }
 }
 
-fn packet(result: ServerSessionResult) -> Option<Vec<u8>> {
+pub fn packet(result: ServerSessionResult) -> Option<Vec<u8>> {
     match result {
         ServerSessionResult::OutboundResponse(packet) => Some(packet.bytes),
         _ => None,

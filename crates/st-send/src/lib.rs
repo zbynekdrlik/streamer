@@ -2,7 +2,8 @@
 //!
 //! What is encoded goes into a [`Queue`], which never makes the encoder wait. [`Tags`] makes of it what goes over one
 //! RTMP connection: picture and sound count their time from the same picture on, and that one is a key picture.
-//! [`broadcast`] keeps such a connection, and [`Restreamer`] makes it.
+//! [`broadcast`] keeps such a connection, and [`Restreamer`] makes it. [`Playing`] is the same broadcast back, for whoever
+//! shows what really goes out.
 
 mod broadcast;
 mod h264;
@@ -12,7 +13,7 @@ mod tags;
 
 pub use broadcast::{Connection, Target, broadcast};
 pub use queue::Queue;
-pub use restreamer::{Publishing, Restreamer, Trouble};
+pub use restreamer::{Playing, Publishing, Restreamer, Trouble};
 pub use tags::{Kind, Tag, Tags};
 
 /// Something encoded, with its place in the broadcast.

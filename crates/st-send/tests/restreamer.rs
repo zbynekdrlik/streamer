@@ -5,9 +5,10 @@ mod common;
 
 use std::time::Duration;
 
-use common::Server;
+use common::{Server, packet};
 use rml_rtmp::sessions::ServerSessionEvent as Event;
-use st_send::{Connection, Kind, Publishing, Restreamer, Tag, Target};
+use rml_rtmp::time::RtmpTimestamp;
+use st_send::{Connection, Kind, Playing, Publishing, Restreamer, Tag, Target};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
 use tokio::time::{sleep, timeout};
@@ -78,6 +79,71 @@ async fn each_tag_arrives_as_it_is() {
     // When it is let go of, the server hears it at once.
     drop(sends.await.unwrap());
     assert_eq!(server.next(|_| Some(())).await, None);
+}
+
+/// Both ends of a connection over which the broadcast comes back.
+async fn played() -> (Playing, Server) {
+    let (listener, restreamer) = listening().await;
+    let serves = async {
+        let mut server = Server::greeted(&listener).await;
+        server.accept("live").await;
+        server.accept("live/stream-test back").await;
+        server
+    };
+    let (playing, server) = timeout(SOON, async { tokio::join!(restreamer.play(), serves) }).await.unwrap();
+    (playing.unwrap(), server)
+}
+
+#[tokio::test]
+async fn the_broadcast_comes_back_as_it_is() {
+    let (mut playing, mut server) = played().await;
+    let long = (0..300_000).map(|n| (n * 7 % 251) as u8).collect::<Vec<_>>();
+    let tags = [
+        tag(Kind::Picture, 0, vec![0x17, 0, 0, 0, 0]),
+        tag(Kind::Sound, 0, vec![0xaf, 0, 0x11, 0x90]),
+        tag(Kind::Picture, 33, long.clone()),
+        tag(Kind::Sound, 21, vec![0xaf, 1, 7]),
+        tag(Kind::Picture, 90_000_000, long),
+        tag(Kind::Sound, 90_000_011, vec![0xaf, 1, 9]),
+    ];
+    let gives = async {
+        for tag in &tags {
+            server.give(tag).await;
+        }
+    };
+    let takes = async {
+        for expected in &tags {
+            let next = timeout(SOON, playing.next()).await.expect("nothing comes").unwrap();
+            assert!(next == *expected, "{:?} at {}", next.kind, next.ms);
+        }
+    };
+    tokio::join!(gives, takes);
+    // Nothing comes while there is nothing, and then it is over.
+    assert!(timeout(Duration::from_millis(50), playing.next()).await.is_err());
+    drop(server);
+    let over = timeout(SOON, playing.next()).await.expect("it still waits");
+    assert_eq!(over.unwrap_err().to_string(), "it was closed");
+}
+
+/// The first pictures can come together with the yes.
+#[tokio::test]
+async fn what_comes_with_the_yes_is_not_lost() {
+    let (listener, restreamer) = listening().await;
+    let first = tag(Kind::Picture, 7, vec![0x17, 1, 2]);
+    let serves = async {
+        let mut server = Server::greeted(&listener).await;
+        server.accept("live").await;
+        let number = server.asked("live/stream-test back").await;
+        let yes = server.session.accept_request(number).unwrap();
+        let body = first.body.clone().into();
+        let given = server.session.send_video_data(1, body, RtmpTimestamp::new(7), false).unwrap();
+        let yes = yes.into_iter().filter_map(packet).flatten();
+        let piece: Vec<_> = yes.chain(given.bytes).collect();
+        server.stream.write_all(&piece).await.unwrap();
+        server
+    };
+    let (playing, _server) = tokio::join!(restreamer.play(), serves);
+    assert_eq!(timeout(SOON, playing.unwrap().next()).await.unwrap().unwrap(), first);
 }
 
 #[tokio::test]

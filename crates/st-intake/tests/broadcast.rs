@@ -8,7 +8,7 @@ use openh264::decoder::Decoder;
 use openh264::encoder::{Encoder, EncoderConfig};
 use openh264::formats::{YUVBuffer, YUVSource};
 use st_intake::{Intake, Tag};
-use st_send::{Connection, Packet, Picture, Queue, Restreamer, Sound, Tags, Target, broadcast};
+use st_send::{Connection, Kind, Packet, Picture, Queue, Restreamer, Sound, Tags, Target, broadcast};
 use st_sound::Aac;
 use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep, timeout};
@@ -169,4 +169,53 @@ async fn a_long_broadcast_keeps_its_times() {
     assert_eq!(times(&got), times(&sent));
     assert!(got == sent, "the bytes are other ones");
     assert!(sent.last().unwrap().0 > 16_777_216);
+}
+
+/// What restreamer took in comes back from it, to one who joins in the middle too: first what the decoders have to know,
+/// then everything from the last key picture on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_broadcast_comes_back_as_it_was_sent() {
+    let intake = Intake::start(Duration::from_secs(600)).await;
+    let restreamer: Restreamer = intake.url().parse().unwrap();
+    // Without a broadcast nothing comes, and it is said at once.
+    let nothing = async { restreamer.play().await?.next().await };
+    let why = timeout(SOON, nothing).await.expect("it still waits").unwrap_err();
+    assert_eq!(why.to_string(), "it was closed");
+    let mut played = Played::from(FIRST);
+    let mut tags = Tags::new(played.aac.config());
+    let mut connection = restreamer.connect().await.unwrap();
+    let sends = tokio::spawn(async move {
+        let mut sent = Vec::new();
+        for n in 0..150 {
+            for packet in played.next(n % 30 == 0) {
+                for tag in tags.of(&packet) {
+                    connection.send(&tag).await.unwrap();
+                    sent.push(tag);
+                }
+            }
+            sleep(Duration::from_millis(33)).await;
+        }
+        sent
+    });
+    sleep(Duration::from_millis(1500)).await;
+    let mut playing = timeout(SOON, restreamer.play()).await.unwrap().unwrap();
+    let mut came = Vec::new();
+    while let Ok(Ok(tag)) = timeout(Duration::from_secs(3), playing.next()).await {
+        came.push(tag);
+    }
+    let sent = sends.await.unwrap();
+    let is_picture = |tag: &&st_send::Tag| tag.kind == Kind::Picture;
+    // What the decoder has to know comes first, and after it a key picture.
+    let pictures: Vec<_> = came.iter().filter(is_picture).collect();
+    assert_eq!(pictures[0].body[..2], [0x17, 0]);
+    assert_eq!(pictures[1].body[..2], [0x17, 1]);
+    for kind in [Kind::Picture, Kind::Sound] {
+        let of = |tags: &[st_send::Tag]| {
+            let it = tags.iter().filter(|tag| tag.kind == kind && tag.body[1] == 1);
+            it.map(|tag| (tag.ms, tag.body.clone())).collect::<Vec<_>>()
+        };
+        let (sent, came) = (of(&sent), of(&came));
+        assert!(came.len() > sent.len() / 2, "{kind:?}: {} of {}", came.len(), sent.len());
+        assert!(sent.ends_with(&came), "{kind:?}: something else came back");
+    }
 }

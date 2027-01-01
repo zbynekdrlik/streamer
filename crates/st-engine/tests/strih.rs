@@ -136,7 +136,7 @@ fn way(to: SocketAddr, broken: Arc<AtomicU64>) -> SocketAddr {
                 Some(to)
             };
             let lost = PacketHeader::decode(datagram)
-                .is_ok_and(|it| it.timecode_100ns == broken.load(Ordering::Relaxed) && it.slice_index == 1);
+                .is_ok_and(|it| it.timecode_100ns == broken.load(Ordering::Relaxed) && it.slice_index < 2);
             if let Some(target) = target.filter(|_| !lost) {
                 // A receiver that has ended refuses it.
                 let _ = socket.send_to(datagram, target);
@@ -162,17 +162,18 @@ fn a_picture_that_cannot_be_repaired_costs_none_of_those_behind_it() {
         let slot = ticks.wait().slot;
         let wanted = slot.back(LATE);
         let got = strih.picture(wanted);
-        // The first ones are held up by the start.
-        if n > 65 && got != Some(wanted) {
+        // Until then it is asked for the time before the first one.
+        if n > LATE && got != Some(wanted) {
             missing.push(n);
         }
-        if n == 70 {
+        // The first one as well, because the strih is always met in the middle of a picture.
+        if n == 0 || n == 70 {
             broken.store(grid().start_of(slot), Ordering::Relaxed);
         }
         send(&sender, slot);
     }
     let input = strih.input();
-    assert_eq!(input.damaged, Some(1), "{input:?}");
+    assert_eq!((input.damaged, input.dropped), (Some(1), 0), "{input:?}");
     // Itself it may miss its turn: it waits until shortly before that.
     assert!(missing.len() <= 1, "no picture in the slots {missing:?}, {input:?}");
 }

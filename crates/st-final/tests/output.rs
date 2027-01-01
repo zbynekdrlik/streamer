@@ -434,21 +434,26 @@ fn hiccups_alone_change_no_time() {
 
 /// The time is that of the earliest, and most of it comes one slot later.
 #[test]
-fn a_hiccup_after_which_all_is_as_before_is_seen_by_nobody() {
-    let mut rig = Rig::new();
-    rig.broadcasts(1);
-    let mut turns = Vec::new();
-    for n in 0..600 {
-        rig.takes = match n {
-            230..235 => 235 - n,
-            _ => i64::from(n % 100 != 10),
-        };
-        turns.extend(rig.steps(1));
+fn a_hiccup_costs_nothing_once_it_is_over() {
+    for lasts in [5, 8, 20] {
+        let mut rig = Rig::new();
+        rig.broadcasts(1);
+        let mut turns = Vec::new();
+        for n in 0..500 {
+            rig.takes = match n - 230 {
+                hiccup if (0..lasts).contains(&hiccup) => lasts - hiccup,
+                _ => i64::from(n % 100 != 10),
+            };
+            turns.extend(rig.steps(1));
+        }
+        let over = 230 + lasts + 2;
+        for (n, turn) in (0..).zip(&turns).skip(50).filter(|(n, _)| !(232..over).contains(n)) {
+            assert_eq!((places(turn), is_heard(turn)), (vec![n - DELAY], true), "{lasts} slots: {n}");
+        }
+        let costs = faults(&turns[..over as usize]);
+        assert_eq!(faults(&turns), costs, "{lasts} slots");
+        assert_eq!(costs == Counts::default(), lasts == 5, "{costs:?}");
     }
-    for (n, turn) in (0..).zip(&turns).skip(50) {
-        assert_eq!((places(turn), is_heard(turn)), (vec![n - DELAY], true), "{n}");
-    }
-    assert_eq!(faults(&turns), Counts::default());
 }
 
 #[test]

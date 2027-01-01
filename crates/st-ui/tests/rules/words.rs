@@ -1,7 +1,7 @@
 use st_api::{ErrorCode, Warning};
 use st_ui::words::{
-    Moment, falls, fits, lasts, length, lost, lufs, missed, moment, no_picture, notice, plural, rate,
-    seconds, since_start, size, sound, unheard, waiting,
+    Moment, falls, fits, lasts, length, lost, lufs, missed, moment, no_output, no_picture, notice, plural,
+    rate, seconds, since_start, size, sound, unheard, waiting,
 };
 use wstack_listen::rules::Phase;
 use wstack_state::ErrorInfo;
@@ -70,6 +70,12 @@ fn a_picture_that_is_only_late_is_told_after_a_while() {
     }
     assert_eq!(said(Why::Refused), "Živý obraz sa nedá ukázať: why");
     assert_eq!(said(Why::Off), said(Why::NotThere));
+    // What goes out comes from another program, and not at all when it does not come back.
+    let output = |why| no_output(why, "why", false).unwrap();
+    assert_eq!(output(Why::NoProgram), "Kontrola výstupu na počítači nie je spustená");
+    assert_eq!(output(Why::NoWriter), "Výstup sa nevracia");
+    assert_eq!([Why::NoDecoder, Why::Refused].map(output), [Why::NoDecoder, Why::Refused].map(said));
+    assert_eq!(no_output(Why::Starting, "", false), None);
 }
 
 #[test]

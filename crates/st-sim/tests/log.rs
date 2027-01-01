@@ -9,7 +9,7 @@ use common::{fetch, get};
 
 use st_api::Settings;
 use st_core::Setup;
-use st_server::{Ears, Engine, Eyes, Identity, Pulse};
+use st_server::{Ears, Engine, Eyes, Identity, Pulse, Returns};
 use tokio::net::TcpListener;
 
 #[derive(Clone, Default)]
@@ -48,8 +48,9 @@ async fn a_change_of_the_settings_is_logged_with_who_and_what() {
     let engine = Engine {
         link: simulator.link,
         ears: Ears::here(simulator.sounds),
-        eyes: Eyes::shut(),
+        eyes: Eyes::to(None, None),
         ndi: None,
+        returns: Returns::here(&simulator.backs),
         pulse: Pulse::pretended(simulator.computer),
     };
     let router = st_server::router("1", Identity::named("x"), engine, axum::Router::new());

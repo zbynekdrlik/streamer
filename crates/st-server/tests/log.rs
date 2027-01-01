@@ -5,9 +5,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
+use st_beside::back::backs;
 use st_beside::serve;
 use st_beside::sound::{Heard, Sounds, sounds};
-use st_server::{Ears, Engine, Eyes, Identity, Pulse};
+use st_server::{Ears, Engine, Eyes, Identity, Pulse, Returns};
 use tokio::net::{TcpListener, UnixListener};
 use tokio::time::{sleep, timeout};
 use tokio_tungstenite::connect_async;
@@ -65,8 +66,9 @@ async fn it_is_told_once_that_the_sound_comes_and_that_it_does_not() {
     let engine = Engine {
         link,
         ears: Ears::to(socket.clone()),
-        eyes: Eyes::shut(),
+        eyes: Eyes::to(None, None),
         ndi: None,
+        returns: Returns::here(&backs()),
         pulse: Pulse::here(([127, 0, 0, 1], 1).into()),
     };
     let router = st_server::router("1", Identity::named("x"), engine, Router::new());

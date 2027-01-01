@@ -1,15 +1,21 @@
-//! How the live picture for a page is divided. All that streamer has is in one picture, so a page decodes only one and
-//! everything in it is of the same moment.
+//! The live pictures for a page. What goes out is one of its own, because it comes back from restreamer. The preview and
+//! the sources are in another one together, so they are of the same moment, and this says how it is divided.
 
 use crate::SourceId;
 
-/// The width and the height of all of it.
-pub const VIEW: (u32, u32) = (1280, 1620);
+/// The width and the height of what goes out.
+pub const PROGRAM: (u32, u32) = (1920, 1080);
 
 /// Its bits a second, and the steps down for those whose line does not carry it.
-pub const VIEW_RATES: (u32, [u32; 3]) = (10_000_000, [5_000_000, 3_000_000, 1_500_000]);
+pub const PROGRAM_RATES: (u32, [u32; 3]) = (16_000_000, [8_000_000, 4_000_000, 2_000_000]);
 
-/// Where something is in the picture.
+/// The width and the height of the other one.
+pub const VIEW: (u32, u32) = (1280, 900);
+
+/// The same for it.
+pub const VIEW_RATES: (u32, [u32; 3]) = (7_000_000, [4_000_000, 2_000_000, 1_000_000]);
+
+/// Where something is in the one with the preview and the sources.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Part {
     pub left: u32,
@@ -19,14 +25,12 @@ pub struct Part {
 }
 
 impl Part {
-    /// What goes out.
-    pub const PROGRAM: Self = Self { left: 0, top: 0, width: 1280, height: 720 };
     /// What goes out next.
-    pub const PREVIEW: Self = Self { left: 0, top: 720, width: 1280, height: 720 };
+    pub const PREVIEW: Self = Self { left: 0, top: 0, width: 1280, height: 720 };
 
-    /// The small one of a source. They stand side by side under both, in the order of [`SourceId::ALL`].
+    /// The small one of a source. They stand side by side under the preview, in the order of [`SourceId::ALL`].
     pub fn of(source: SourceId) -> Option<Self> {
         let n = SourceId::ALL.iter().position(|it| *it == source)?;
-        Some(Self { left: 320 * n as u32, top: 1440, width: 320, height: 180 })
+        Some(Self { left: 320 * n as u32, top: 720, width: 320, height: 180 })
     }
 }

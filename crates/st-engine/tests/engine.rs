@@ -821,6 +821,7 @@ fn what_goes_out_is_counted() {
         broadcast,
         recording,
         ndi: None,
+        back: None,
     };
     assert_eq!(new, nothing);
     // The beat after nine missed ones is the only one that leaves pictures out.

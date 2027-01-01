@@ -303,7 +303,7 @@ fn what_goes_out_is_counted() {
 
     let before = outputs(&bench).pictures;
     let lost = NdiOutput { signal: Signal::Lost, error: Some("no nstack".into()), ..ndi };
-    let trouble = Trouble { late: 4, left_out: 3, ndi: Some(Some(lost.clone())) };
+    let trouble = Trouble { late: 4, left_out: 3, ndi: Some(Some(lost.clone())), ..Trouble::default() };
     bench.pretend(Pretended::Trouble(trouble)).wait(1_000);
     let now = outputs(&bench);
     let (made, wall_ms) = (before.made + 27, bench.now.wall_ms);

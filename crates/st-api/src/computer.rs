@@ -54,6 +54,8 @@ pub enum ProgramId {
     Pages,
     /// Makes the live picture for the page.
     View,
+    /// Takes the output back and shows it on the page.
+    Final,
     /// Something a newer streamer knows and this version of the types does not.
     #[serde(other)]
     #[schemars(skip)]
@@ -61,7 +63,7 @@ pub enum ProgramId {
 }
 
 impl ProgramId {
-    pub const ALL: [Self; 5] = [Self::Engine, Self::Out, Self::Ndi, Self::Pages, Self::View];
+    pub const ALL: [Self; 6] = [Self::Engine, Self::Out, Self::Ndi, Self::Pages, Self::View, Self::Final];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

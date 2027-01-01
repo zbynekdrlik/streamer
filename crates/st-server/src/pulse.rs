@@ -304,6 +304,7 @@ pub(crate) fn unit(program: ProgramId) -> &'static str {
         ProgramId::Ndi => "streamer-ndi.service",
         ProgramId::Pages => "streamer-pages.service",
         ProgramId::View => "streamer-view.service",
+        ProgramId::Final => "streamer-final.service",
         ProgramId::Unknown => "",
     }
 }

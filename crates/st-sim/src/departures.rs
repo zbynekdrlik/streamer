@@ -6,6 +6,7 @@ use st_api::{
     BroadcastSent, Computer, Encoding, Load, NdiOutput, Outputs, PictureEncoding, PicturesMade, Program,
     ProgramId, RecordingWritten, Runs, Signal, SoundEncoding,
 };
+use st_beside::back::{Back, Comes, Counts as Faults};
 use st_core::{Minute, Now};
 
 use crate::arrivals::place;
@@ -27,6 +28,8 @@ pub struct Trouble {
     pub left_out: u64,
     /// From now on. Inside, none is a `streamer-ndi` that says nothing.
     pub ndi: Option<Option<NdiOutput>>,
+    /// So much more is wrong with the output that comes back.
+    pub back: Faults,
 }
 
 #[derive(Clone, Debug)]
@@ -45,6 +48,7 @@ pub(crate) struct Departures {
     /// The file that is written, and how long it is.
     file: Option<(String, u64)>,
     ndi: Option<NdiOutput>,
+    back: Faults,
 }
 
 impl Departures {
@@ -62,6 +66,7 @@ impl Departures {
             outages: 0,
             file: None,
             ndi: Some(NdiOutput { name, signal: Signal::Ok, receivers: 2, error: None }),
+            back: Faults::default(),
         }
     }
 
@@ -69,6 +74,7 @@ impl Departures {
         self.late = self.late.saturating_add(trouble.late);
         self.left_out = self.left_out.saturating_add(trouble.left_out);
         self.ndi = trouble.ndi.unwrap_or(self.ndi.take());
+        self.back.add(trouble.back);
     }
 
     /// `takes` says whether restreamer takes the broadcast, and is none while nothing is broadcast. `file` is the one that
@@ -91,6 +97,9 @@ impl Departures {
         let late = made.min(self.late);
         self.late -= late;
         self.pictures.made += made;
+        if takes != Some(false) {
+            self.back.pictures += made;
+        }
         self.pictures.late += late;
         self.pictures.left_out += left_out;
         if left_out > 0 {
@@ -126,7 +135,15 @@ impl Departures {
                 left_out: 0,
             },
             ndi: self.ndi.clone(),
+            // The server hears it from whoever takes the output back, as on a stream computer.
+            back: None,
         }
+    }
+
+    /// The output as it comes back.
+    pub fn back(&self, comes: Comes, sound: impl FnOnce() -> Vec<[f32; 2]>) -> Back {
+        let sound = if comes == Comes::No { Vec::new() } else { sound() };
+        Back { since_ms: self.since_ms, comes, counts: self.back, sound }
     }
 }
 

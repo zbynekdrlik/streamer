@@ -12,9 +12,10 @@ use serde_json::{Value, json};
 use st_api::{
     Ask, Changed, Computer, ErrorCode, OnAir, Program, ProgramId, Runs, Settings, Signal, StreamerApi,
 };
+use st_beside::back::backs;
 use st_beside::sound::sounds;
 use st_core::Setup;
-use st_server::{Ears, Engine, Eyes, Identity, Pulse};
+use st_server::{Ears, Engine, Eyes, Identity, Pulse, Returns};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
@@ -66,8 +67,9 @@ async fn serve_on(
     let engine = Engine {
         link,
         ears: Ears::here(sounds()),
-        eyes: Eyes::shut(),
+        eyes: Eyes::to(None, None),
         ndi: None,
+        returns: Returns::here(&backs()),
         pulse: Pulse::pretended(computer),
     };
     let router = st_server::router("1.2.3", identity, engine, beside);

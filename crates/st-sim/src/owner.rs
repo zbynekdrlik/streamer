@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use jiff::tz::TimeZone;
 use st_api::{Computer, Settings, StreamerApi};
+use st_beside::back::{Backs, backs};
 use st_beside::pages::Wants;
 use st_beside::sound::{Sounds, sounds};
 use st_core::{News, Setup};
@@ -30,6 +31,8 @@ pub struct Simulator {
     pub pretend: mpsc::Sender<Pretended>,
     /// What there is to hear, a tone for each source.
     pub sounds: Sounds,
+    /// The output as it comes back.
+    pub backs: Backs,
     /// How the computer is.
     pub computer: watch::Receiver<Computer>,
     /// Which pages would be drawn.
@@ -49,17 +52,18 @@ pub fn start(setup: Setup, folder: Option<PathBuf>) -> io::Result<Simulator> {
     desk.hear(News::GoesTo(RESTREAMER.into()), clock.now());
     let (link, requests) = Link::new();
     let (pretend, pretended) = mpsc::channel(8);
-    let sounds = sounds();
+    let (sounds, backs) = (sounds(), backs());
     let (tell, computer) = watch::channel(world.computer().clone());
     let (draw, pages) = watch::channel(wants(&desk));
-    let shown = Shown { sounds: sounds.clone(), computer: tell, pages: draw };
+    let shown = Shown { sounds: sounds.clone(), backs: backs.clone(), computer: tell, pages: draw };
     tokio::spawn(own(desk, world, clock, requests, pretended, shown));
-    Ok(Simulator { link, pretend, sounds, computer, pages })
+    Ok(Simulator { link, pretend, sounds, backs, computer, pages })
 }
 
 /// What there is beside the state, see [`Simulator`].
 struct Shown {
     sounds: Sounds,
+    backs: Backs,
     computer: watch::Sender<Computer>,
     pages: watch::Sender<Wants>,
 }
@@ -81,6 +85,10 @@ async fn own(
                 slot += 1;
                 if shown.sounds.receiver_count() > 0 {
                     let _ = shown.sounds.send(Arc::new(tones::heard(desk.state(), slot)));
+                }
+                if shown.backs.receiver_count() > 0 {
+                    let back = world.back(|| tones::heard(desk.state(), slot).program);
+                    let _ = shown.backs.send(Arc::new(back));
                 }
             }
             request = requests.recv() => match request {

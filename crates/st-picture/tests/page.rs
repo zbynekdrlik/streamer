@@ -3,18 +3,17 @@
 mod common;
 
 use common::Frame;
-use st_picture::{Error, Page, Seen, Share, Size};
+use st_picture::{Error, Page, Size};
 
-fn drawn(sources: &[Frame; 4], seen: Seen) -> Page {
+fn drawn(sources: &[Frame; 4], preview: usize) -> Page {
     let mut page = Page::of(sources[0].size).unwrap();
-    page.draw(&sources.each_ref().map(Frame::picture), &seen).unwrap();
+    page.draw(&sources.each_ref().map(Frame::picture), preview).unwrap();
     page
 }
 
 /// A part of the page.
 #[derive(Clone, Copy)]
 enum Part {
-    Program,
     Preview,
     Small(usize),
 }
@@ -24,9 +23,8 @@ fn part(page: &Page, sources: Size, part: Part) -> [(Vec<u8>, usize); 3] {
     let (width, height) = (sources.width(), sources.height());
     let of = |plane: &[u8], stride: usize, samples: usize, halves: usize| {
         let (left, top, across, down) = match part {
-            Part::Program => (0, 0, width / 3 * 2, height / 3 * 2),
-            Part::Preview => (0, height / 3 * 2, width / 3 * 2, height / 3 * 2),
-            Part::Small(n) => (width / 6 * n, height / 3 * 4, width / 6, height / 6),
+            Part::Preview => (0, 0, width / 3 * 2, height / 3 * 2),
+            Part::Small(n) => (width / 6 * n, height / 3 * 2, width / 6, height / 6),
         };
         let [left, top, across, down] = [left, top, across, down].map(|it| it / halves);
         let row = |row: usize| plane[(top + row) * stride..][left * samples..][..across * samples].to_vec();
@@ -72,36 +70,12 @@ fn noise(seed: usize) -> [Frame; 4] {
 #[test]
 fn each_pixel_is_what_it_covers() {
     let sources = noise(1);
-    for (first, preview) in [(0, 1), (1, 0), (2, 3), (3, 3)] {
-        let page = drawn(&sources, Seen { first, fade: None, preview });
+    for preview in 0..4 {
+        let page = drawn(&sources, preview);
         let part = |of| part(&page, sources[0].size, of);
-        is_what_it_covers(part(Part::Program), &sources[first], 1.5);
         is_what_it_covers(part(Part::Preview), &sources[preview], 1.5);
         for (n, source) in sources.iter().enumerate() {
             is_what_it_covers(part(Part::Small(n)), source, 6.0);
-        }
-    }
-}
-
-#[test]
-fn only_what_goes_out_fades() {
-    let sources = noise(2);
-    let page = |first, fade| drawn(&sources, Seen { first, fade, preview: 2 });
-    let faded = |part| page(0, Some((1, Share::of(part, 60))));
-    let (alone, other) = (page(0, None), page(1, None));
-    assert_eq!(faded(0), alone);
-    assert_eq!(faded(60), other);
-    let quarter = faded(15);
-    let size = sources[0].size;
-    for still in [Part::Preview, Part::Small(0), Part::Small(1), Part::Small(3)] {
-        assert_eq!(part(&quarter, size, still), part(&alone, size, still));
-    }
-    let planes = part(&alone, size, Part::Program).into_iter().zip(part(&other, size, Part::Program));
-    for (((first, _), (second, _)), (new, _)) in planes.zip(part(&quarter, size, Part::Program)) {
-        for ((first, second), new) in first.iter().zip(second).zip(new) {
-            let exact = f64::from(*first) * 0.75 + f64::from(second) * 0.25;
-            // Both were rounded already.
-            assert!((f64::from(new) - exact).abs() <= 1.0, "{new} and {exact}");
         }
     }
 }
@@ -111,7 +85,7 @@ fn an_even_picture_stays_as_it_is() {
     for value in [0, 1, 128, 254, 255] {
         let frame = || Frame::new(12, 12, |plane, _, _| value ^ [0, 85, 170][plane]);
         let sources = [frame(), frame().halved(), frame(), frame().halved()];
-        let page = drawn(&sources, Seen { first: 0, fade: Some((1, Share::of(1, 3))), preview: 2 });
+        let page = drawn(&sources, 2);
         assert!(page.y().iter().all(|y| *y == value));
         assert!(page.uv().chunks(2).all(|uv| uv == [value ^ 85, value ^ 170]), "U before V");
     }
@@ -119,7 +93,7 @@ fn an_even_picture_stays_as_it_is() {
 
 #[test]
 fn what_does_not_fit_is_refused() {
-    assert_eq!(Page::size(Size::new(1920, 1080).unwrap()), Size::new(1280, 1620));
+    assert_eq!(Page::size(Size::new(1920, 1080).unwrap()), Size::new(1280, 900));
     for (width, height) in [(18, 12), (12, 18), (12, 6), (6, 12)] {
         let size = Size::new(width, height).unwrap();
         assert_eq!(Page::of(size), Err(Error::NoPage(size)));
@@ -129,7 +103,7 @@ fn what_does_not_fit_is_refused() {
     for wrong in 0..4 {
         let mut page = empty.clone();
         let sources = [0, 1, 2, 3].map(|n| if n == wrong { other.picture() } else { frame.picture() });
-        let done = page.draw(&sources, &Seen { first: 0, fade: None, preview: 1 });
+        let done = page.draw(&sources, 1);
         assert_eq!(done, Err(Error::OtherSize(other.size, frame.size)));
         assert_eq!(page, empty, "nothing was drawn");
     }

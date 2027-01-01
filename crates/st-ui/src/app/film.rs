@@ -1,4 +1,5 @@
-//! The live pictures: the two that count, and a small one in the key of each source. All of them are parts of one.
+//! The live pictures: the two that count, and a small one in the key of each source. What goes out is a film of its own,
+//! because it comes back from restreamer. All others are parts of another one.
 
 use std::time::Duration;
 
@@ -8,29 +9,44 @@ use st_api::{Level, Part, SourceId, VIEW};
 use wstack_look::Scale;
 use wstack_look::page::Level as Bar;
 use wstack_view::page::{Area, Player, Shown};
+use wstack_view::rules::Why;
 
 use super::Streamer;
 use super::sound::{Levels, ListenKey};
 use crate::control::{self as rules, Side};
 use crate::words;
 
-const PICTURE: &str = "/api/v1/view";
 /// The picture usually comes sooner. After this it is said that it does not.
 const LONG: Duration = Duration::from_secs(6);
 
-/// The live pictures of a page, and how it goes with them.
+/// Why there is no picture: what is known of it, and whether it lasts.
+type Words = fn(Why, &str, bool) -> Option<String>;
+
+/// A film on the page with all its canvases, and how it goes with it.
 #[derive(Clone, Copy)]
 pub struct Live {
-    canvases: StoredValue<Vec<(Part, NodeRef<Canvas>)>>,
+    path: &'static str,
+    words: Words,
+    canvases: StoredValue<Vec<(Area, NodeRef<Canvas>)>>,
     shown: RwSignal<Shown>,
 }
 
 impl Live {
-    pub fn new() -> Self {
-        Self { canvases: StoredValue::default(), shown: RwSignal::default() }
+    fn new(path: &'static str, words: Words) -> Self {
+        Self { path, words, canvases: StoredValue::default(), shown: RwSignal::default() }
     }
 
-    fn part(self, part: Part) -> NodeRef<Canvas> {
+    /// The preview and the sources.
+    pub fn sources() -> Self {
+        Self::new("/api/v1/view", words::no_picture)
+    }
+
+    /// What goes out.
+    fn output() -> Self {
+        Self::new("/api/v1/view/program", words::no_output)
+    }
+
+    fn part(self, part: Area) -> NodeRef<Canvas> {
         let canvas = NodeRef::new();
         self.canvases.update_value(|all| all.push((part, canvas)));
         canvas
@@ -38,18 +54,18 @@ impl Live {
 
     /// The small picture of a source goes there.
     pub fn canvas(self, source: SourceId) -> NodeRef<Canvas> {
-        Part::of(source).map(|part| self.part(part)).unwrap_or_default()
+        Part::of(source).map(|part| self.part(area(part))).unwrap_or_default()
     }
 
     /// It begins when all of them are on the page, and ends with the page.
     pub fn start(self) {
         let player = StoredValue::new_local(None);
         Effect::new(move |_| {
-            let canvas = |(part, canvas): &(Part, NodeRef<Canvas>)| Some((canvas.get()?, area(*part)));
+            let canvas = |(part, canvas): &(Area, NodeRef<Canvas>)| Some((canvas.get()?, *part));
             let all = self.canvases.with_value(|all| all.iter().map(canvas).collect::<Option<Vec<_>>>());
             if let Some(all) = all {
                 let tell = move |now: &Shown| self.shown.set(now.clone());
-                player.set_value(Some(Player::of(all, PICTURE, tell)));
+                player.set_value(Some(Player::of(all, self.path, tell)));
             }
         });
     }
@@ -79,9 +95,7 @@ impl Live {
             };
             comes.get().then(|| set_timeout_with_handle(late, LONG)).and_then(Result::ok)
         });
-        Memo::new(move |_| {
-            self.shown.with(|shown| words::no_picture(shown.why?, &shown.detail, is_long.get()))
-        })
+        Memo::new(move |_| self.shown.with(|shown| (self.words)(shown.why?, &shown.detail, is_long.get())))
     }
 }
 
@@ -95,19 +109,19 @@ fn area(part: Part) -> Area {
 /// The preview and the program, and what is under them.
 #[component]
 pub fn Films(children: Children) -> impl IntoView {
-    let live = Live::new();
-    let [preview, program] = [Part::PREVIEW, Part::PROGRAM].map(|part| live.part(part));
+    let (live, output) = (Live::sources(), Live::output());
+    let (preview, program) = (live.part(area(Part::PREVIEW)), output.part(Area::WHOLE));
     provide_context(live);
     provide_context(Levels::start());
     let large = Large::new();
     // Those who are inside have theirs by then.
     let children = children();
     live.start();
-    let why = live.why();
+    output.start();
     view! {
         <main class="cut">
-            <Film side=Side::Preview canvas=preview why large/>
-            <Film side=Side::Program canvas=program why large/>
+            <Film side=Side::Preview canvas=preview live large/>
+            <Film side=Side::Program canvas=program live=output large/>
             {children}
         </main>
     }
@@ -190,9 +204,9 @@ fn GrowKey(side: Side, large: Large) -> impl IntoView {
 
 /// One of the two, with its meter.
 #[component]
-fn Film(side: Side, canvas: NodeRef<Canvas>, why: Memo<Option<String>>, large: Large) -> impl IntoView {
+fn Film(side: Side, canvas: NodeRef<Canvas>, live: Live, large: Large) -> impl IntoView {
     let remote = expect_context::<Streamer>();
-    let live = expect_context::<Live>();
+    let why = live.why();
     let film = remote.show(move |state| rules::film(state, side));
     let name = move || film.get().map(|film| film.name);
     // What is wrong with the broadcast comes before what is wrong with this page.

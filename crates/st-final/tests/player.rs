@@ -78,12 +78,12 @@ fn picture(slot: i64, last: u8) -> News {
 #[test]
 fn whoever_looks_sees_each_picture_in_its_time() {
     let (cinema, screen) = cinema(1);
-    let mut player = Player::new(screen);
+    let mut player = Player::new(7, screen);
     let due = |slot: i64| slot * 100;
     for slot in 0..20 {
         let back = player.turn(slot, due(slot), [picture(slot, slot as u8)].into_iter());
         let (comes, length) = if slot < DELAY { (Comes::No, 0) } else { (Comes::FromEngine, 1600) };
-        assert_eq!((back.comes, back.sound.len()), (comes, length), "{slot}");
+        assert_eq!((back.since_ms, back.comes, back.sound.len()), (7, comes, length), "{slot}");
         assert_eq!(back.counts, Counts { pictures: (slot - DELAY + 1).max(0) as u64, ..Counts::default() });
     }
     let got = || cinema.got.lock().unwrap().clone();
@@ -96,7 +96,7 @@ fn whoever_looks_sees_each_picture_in_its_time() {
 #[test]
 fn nobody_decodes_for_nobody_and_who_comes_later_sees_it_at_once() {
     let (cinema, screen) = cinema(0);
-    let mut player = Player::new(screen);
+    let mut player = Player::new(7, screen);
     let got = || cinema.got.lock().unwrap().clone();
     for slot in 0..20 {
         player.turn(slot, slot, [picture(slot, slot as u8)].into_iter());
@@ -118,7 +118,7 @@ fn nobody_decodes_for_nobody_and_who_comes_later_sees_it_at_once() {
 #[test]
 fn when_nothing_comes_any_more_the_film_is_over() {
     let (cinema, screen) = cinema(1);
-    let mut player = Player::new(screen);
+    let mut player = Player::new(7, screen);
     for slot in 0..10 {
         player.turn(slot, slot, [picture(slot, 0)].into_iter());
     }
@@ -138,7 +138,7 @@ fn when_nothing_comes_any_more_the_film_is_over() {
 #[test]
 fn what_the_film_says_is_counted_and_its_end_is_told() {
     let (cinema, screen) = cinema(1);
-    let mut player = Player::new(screen);
+    let mut player = Player::new(7, screen);
     let bytes = [0, 200, 200, 1];
     for (slot, byte) in (0..).zip(bytes) {
         player.turn(slot, slot, [picture(slot, byte)].into_iter());

@@ -100,6 +100,7 @@ fn the_lines_are_those_of_stav_with_shorter_names() {
     let out = departs(&state(json!({})), &sent(json!({})), NOW, &at);
     let right = [
         line(Off, "Vysielanie", "nevysiela sa"),
+        line(Good, "Výstup", "bez chyby"),
         line(Off, "Záznam", "nenahráva sa"),
         line(Good, "NDI", "ide"),
     ];

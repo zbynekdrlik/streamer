@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use clap::Parser;
 use st_api::Settings;
 use st_core::Setup;
-use st_server::{Ears, Engine, Eyes, Identity, Pulse};
+use st_server::{Ears, Engine, Eyes, Identity, Pulse, Returns};
 use tracing_subscriber::EnvFilter;
 
 /// streamer without pictures: its real API and rules, for making clients.
@@ -33,9 +33,13 @@ struct Args {
     /// The folder for what is on and for the settings. Without it a new start begins from the beginning.
     #[arg(long)]
     keep: Option<PathBuf>,
-    /// The socket where somebody gives a live picture for the page. The simulator has none itself.
+    /// The socket where somebody gives a live picture of the preview and the sources for the page. The simulator has none
+    /// itself.
     #[arg(long)]
     view: Option<PathBuf>,
+    /// The same with the picture of what goes out.
+    #[arg(long)]
+    program_view: Option<PathBuf>,
 }
 
 #[tokio::main]
@@ -57,12 +61,12 @@ async fn main() -> anyhow::Result<()> {
         people: args.people,
     };
     let simulator = st_sim::start(setup, args.keep)?;
-    let eyes = args.view.as_deref().map_or_else(Eyes::shut, Eyes::to);
     let engine = Engine {
         link: simulator.link,
         ears: Ears::here(simulator.sounds),
-        eyes,
+        eyes: Eyes::to(args.view.as_deref(), args.program_view.as_deref()),
         ndi: None,
+        returns: Returns::here(&simulator.backs),
         pulse: Pulse::pretended(simulator.computer),
     };
     let router =

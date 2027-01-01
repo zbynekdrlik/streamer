@@ -20,7 +20,7 @@ mod plain;
 mod share;
 
 pub use bgra::of_a_page;
-pub use page::{Page, Seen};
+pub use page::Page;
 pub use picture::{Error, Picture, Program, Size};
 pub use plain::Plain;
 pub use share::Share;

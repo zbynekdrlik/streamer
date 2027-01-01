@@ -11,7 +11,7 @@ use card_share::vulkan::CardPictures;
 use card_share::{ShareName, ShareReader};
 use common::{Copies, LIMIT, Planes, first_wrong};
 use st_card::{Both, Shelf, card_compute, card_share};
-use st_picture::{Page, Seen, Share, Size};
+use st_picture::{Page, Size};
 
 #[test]
 fn another_program_sees_what_the_processor_draws() {
@@ -33,14 +33,13 @@ fn another_program_sees_what_the_processor_draws() {
     for n in 0..8 {
         let planes = [0, 1, 2, 3].map(|m| Planes::new(size, (n + m) % 2 == 1, 4 * n + m));
         let sources = planes.each_ref().map(Planes::picture);
-        let [first, second, preview] = [0, 1, 2].map(|m| (n as usize + m) % 4);
-        let seen = Seen { first, fade: Some((second, Share::of(n.into(), 7))), preview };
+        let preview = n as usize % 4;
         let mut right = Page::of(size).unwrap();
-        right.draw(&sources, &seen).unwrap();
+        right.draw(&sources, preview).unwrap();
 
         let sources = sources.map(|picture| shelf.keep(&picture).unwrap());
         let began = Instant::now();
-        while !offer.show(sources.clone(), &seen, 1000 + i64::from(n)).unwrap() {
+        while !offer.show(sources.clone(), preview, 1000 + i64::from(n)).unwrap() {
             assert!(began.elapsed() < LIMIT, "the card does not get done");
         }
         let after = u64::from(n);

@@ -291,6 +291,10 @@ fn outputs(other: Value) -> Outputs {
         "broadcast": {"width": 3840, "height": 2160, "bytes": 0, "leftOut": 0},
         "recording": {"freeBytes": 742_000_000_000_u64, "leftOut": 0},
         "ndi": {"name": "STREAM-SNV (stream)", "signal": "ok", "receivers": 2},
+        "back": {
+            "sinceMs": NOW, "from": "engine", "pictures": 900, "missing": 0, "late": 0, "damaged": 0, "silentMs": 0,
+            "faultAtMs": null,
+        },
     });
     for (of, fields) in other.as_object().unwrap() {
         match (&mut outputs[of], fields) {
@@ -310,6 +314,7 @@ pub(crate) fn sent(other: Value) -> Sent {
 const NDI: Line = (Good, "NDI", "STREAM-SNV (stream)", "ide", "berie si ho 2×");
 const PICTURES: Line = (Good, "Obrazy načas", "každú sekundu ich má byť 30", "všetky", "");
 const WAY: Line = (Off, "Spojenie s restreamerom", "či všetko odíde hneď", "nevysiela sa", "bez výpadku");
+const OUTPUT: Line = (Good, "Výstup", "priamo z kódovania, nevysiela sa", "bez chyby", "");
 
 #[test]
 fn what_goes_out_is_said_with_its_rate_and_its_size() {
@@ -323,6 +328,7 @@ fn what_goes_out_is_said_with_its_rate_and_its_size() {
         NDI,
         PICTURES,
         WAY,
+        OUTPUT,
     ];
     assert_eq!(lines(&nothing), quiet);
 
@@ -433,6 +439,47 @@ fn what_does_not_go_out_is_seen_at_once() {
     assert_eq!(pictures(Some(NOW - 59_999)), (Bad, "naposledy o @59".into()));
     assert_eq!(pictures(Some(NOW - 60_000)), (Good, "naposledy o @60".into()), "it is over");
     assert_eq!(pictures(None), (Good, String::new()));
+}
+
+/// It is what a viewer gets, so what is wrong there is said, whatever the other lines think of it.
+#[test]
+fn the_faults_of_the_output_are_said() {
+    let output = |alerts: Value, back: Value| {
+        let state = state(json!({"broadcast": {"on": true, "state": "live"}, "alerts": alerts}));
+        departs(&state, &sent(json!({"back": back})), NOW, &at).remove(5)
+    };
+    let of = |back: Value| output(json!([]), back);
+    let about = "ako ho dostáva divák, späť z restreamera";
+    let well = of(json!({"from": "restreamer"}));
+    assert_eq!(lines(&[well]), [(Good, "Výstup", about, "bez chyby", "")]);
+
+    let faults = json!({
+        "from": "restreamer", "missing": 3, "late": 1, "damaged": 2, "silentMs": 40, "faultAtMs": NOW - 59_999,
+    });
+    let bad = of(faults.clone());
+    let more = "chýbali 3, meškal 1, poškodené boli 2, 40 ms zvuku, naposledy o @59";
+    assert_eq!(lines(std::slice::from_ref(&bad)), [(Bad, "Výstup", about, "6 zlých obrazov", more)]);
+    assert!(!bad.is_news(), "it is over");
+    let over = |fields: Value| {
+        let mut back = faults.clone();
+        back.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        let fact = of(back);
+        (fact.mood, fact.says, fact.more)
+    };
+    let first = json!({"missing": 1, "late": 0, "damaged": 0, "silentMs": 0, "faultAtMs": NOW - 60_000});
+    assert_eq!(over(first), (Good, "1 zlý obraz".into(), "chýbal 1, naposledy o @60".into()));
+    let silent = json!({"missing": 0, "late": 0, "damaged": 0});
+    assert_eq!(over(silent), (Bad, "výpadok zvuku".into(), "40 ms zvuku, naposledy o @59".into()));
+
+    // It does not come back, or what looks at it does not run. An outage has an alert.
+    let gone = of(json!({"from": null, "missing": 3}));
+    assert_eq!(lines(std::slice::from_ref(&gone)), [(Bad, "Výstup", about, "nevracia sa", "")]);
+    assert!(gone.is_news());
+    let down = json!([{"code": "broadcast_down", "source": null, "text": "x"}]);
+    assert!(!output(down, json!({"from": null})).is_news());
+    let none = of(Value::Null);
+    assert_eq!(lines(std::slice::from_ref(&none)), [(Bad, "Výstup", "", "kontrola neodpovedá", "")]);
+    assert!(none.is_news());
 }
 
 #[test]
@@ -634,12 +681,14 @@ fn the_programs_run_or_not() {
         one("ndi", "runs", Some(70), 2),
         one("pages", "runs", Some(60), 0),
         one("view", "runs", Some(50), 0),
+        one("final", "runs", Some(40), 0),
     ]);
     let right = [
         (Good, "Obraz a vysielanie", "", "beží", "od @90"),
         (Good, "Záznam a NDI", "", "beží", "od @70, 3 pády"),
         (Good, "Stránky PRE a POST", "", "beží", "od @60"),
         (Good, "Živý obraz na tejto stránke", "", "beží", "od @50"),
+        (Good, "Kontrola výstupu", "", "beží", "od @40"),
     ];
     assert_eq!(lines(&well), right);
 

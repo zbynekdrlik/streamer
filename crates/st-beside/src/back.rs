@@ -10,8 +10,10 @@ use crate::{Live, Said};
 const WAIT: usize = 8;
 
 /// What came back in a slot. They come 30 times a second, also while nothing comes back.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Back {
+    /// When the program began, in ms since 1970.
+    pub since_ms: u64,
     pub comes: Comes,
     pub counts: Counts,
     /// What there was to hear, left and right, 48,000 a second. Empty while nothing comes back.
@@ -68,7 +70,8 @@ impl Said for Back {
         };
         let Counts { pictures, missing, late, damaged, silent } = self.counts;
         let counts = [pictures, missing, late, damaged, silent].into_iter().flat_map(u64::to_be_bytes);
-        [kind].into_iter().chain(counts).chain(bytes_of(&self.sound)).collect()
+        let since = self.since_ms.to_be_bytes();
+        [kind].into_iter().chain(since).chain(counts).chain(bytes_of(&self.sound)).collect()
     }
 
     fn from_bytes(kind: u8, rest: &[u8]) -> Option<Self> {
@@ -78,12 +81,13 @@ impl Said for Back {
             FROM_RESTREAMER => Comes::FromRestreamer,
             _ => return None,
         };
+        let (since, rest) = rest.split_first_chunk()?;
         let (counts, sound) = rest.split_first_chunk::<40>()?;
         let (counts, _) = counts.as_chunks();
         let [pictures, missing, late, damaged, silent] =
             std::array::from_fn(|n| u64::from_be_bytes(counts[n]));
         let counts = Counts { pictures, missing, late, damaged, silent };
-        Some(Self { comes, counts, sound: frames_of(sound)? })
+        Some(Self { since_ms: u64::from_be_bytes(*since), comes, counts, sound: frames_of(sound)? })
     }
 }
 
@@ -104,7 +108,7 @@ mod tests {
         let counts = Counts { pictures: u64::MAX, missing: 2, late: 3, damaged: 4, silent: 5 };
         for comes in [Comes::No, Comes::FromEngine, Comes::FromRestreamer] {
             for sound in [vec![], vec![[0.5, -0.25]; 1600]] {
-                let back = Back { comes, counts, sound };
+                let back = Back { since_ms: 7, comes, counts, sound };
                 let bytes = back.to_bytes();
                 assert_eq!(Back::from_bytes(bytes[0], &bytes[1..]), Some(back));
             }
@@ -113,8 +117,8 @@ mod tests {
 
     #[test]
     fn what_is_no_slot_is_refused() {
-        assert_eq!(Back::from_bytes(4, &[0; 40]), None);
-        for wrong in [0, 39, 41, 44] {
+        assert_eq!(Back::from_bytes(4, &[0; 48]), None);
+        for wrong in [0, 47, 49, 52] {
             assert_eq!(Back::from_bytes(NO, &vec![0; wrong]), None, "{wrong} bytes");
         }
     }

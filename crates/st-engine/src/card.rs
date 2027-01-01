@@ -11,7 +11,7 @@ use grid_source::Slot;
 use st_api::{Second, SourceId};
 use st_beside::sight::Sights;
 use st_card::{Both, Encoded, Encoder, Held, Offer, Shelf};
-use st_picture::{Picture, Seen, Share, Size};
+use st_picture::{Picture, Share, Size};
 use st_send::Packet;
 use tracing::error;
 
@@ -56,10 +56,10 @@ impl OnCard {
         Ok(Self { encoder, taking, page, network, black, last: None })
     }
 
-    fn show(&mut self, sources: Pictures<Held>, seen: &Seen) {
+    fn show(&mut self, sources: Pictures<Held>, preview: usize) {
         let Some(page) = self.page.as_mut().filter(|page| page.is_seen()) else { return };
         let due = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos() as i64);
-        if let Err(e) = page.show(sources.0, seen, due) {
+        if let Err(e) = page.show(sources.0, preview, due) {
             error!("the page has no picture any more: {e}");
             // Its end waits for the card, and the broadcast does not.
             let page = self.page.take();
@@ -96,9 +96,7 @@ impl Maker<Held> for OnCard {
             network.show(slot, sources.of(first), fade.map(|fade| (sources.of(fade.to), share(&fade))));
         }
         if is_in_time {
-            let place = Pictures::<Held>::place;
-            let fade = fade.map(|fade| (place(fade.to), share(&fade)));
-            self.show(sources, &Seen { first: place(first), fade, preview: place(preview) });
+            self.show(sources, Pictures::<Held>::place(preview));
         }
         Ok(())
     }

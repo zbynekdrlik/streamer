@@ -13,6 +13,7 @@ const HANGS: Duration = Duration::from_secs(10);
 
 /// Turns what comes into what is seen and heard, slot after slot.
 pub struct Player {
+    since_ms: u64,
     output: Output,
     screen: Screen,
     comes: Comes,
@@ -22,9 +23,10 @@ pub struct Player {
 }
 
 impl Player {
-    pub fn new(screen: Screen) -> Self {
+    /// It begins now, in ms since 1970.
+    pub fn new(since_ms: u64, screen: Screen) -> Self {
         let told = Counts::default();
-        Self { output: Output::default(), screen, comes: Comes::No, told, turns: 0 }
+        Self { since_ms, output: Output::default(), screen, comes: Comes::No, told, turns: 0 }
     }
 
     /// What there is in a slot, which begins at `due`, in ns since 1970, with all that came until then. The slots come one
@@ -48,7 +50,7 @@ impl Player {
         }
         self.tell(comes, counts);
         let sound = if comes == Comes::No { Vec::new() } else { turn.sound.into() };
-        Back { comes, counts, sound }
+        Back { since_ms: self.since_ms, comes, counts, sound }
     }
 
     /// Whether the picture can go on. When it cannot, only a new program can.

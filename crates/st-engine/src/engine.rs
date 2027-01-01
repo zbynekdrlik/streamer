@@ -222,7 +222,9 @@ impl<S: Sources, M: Maker<S::Picture>> Counts for Counted<'_, S, M> {
                 free_bytes: room.and_then(|room| room.free),
                 left_out: reel.queue.left_out(),
             },
+            // Others know how these go.
             ndi: None,
+            back: None,
         }
     }
 }

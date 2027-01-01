@@ -1,22 +1,16 @@
-// The small picture for the page of the operator: what goes out, below it the preview, each two thirds as wide and as high
-// as the sources, and below both all four sources side by side, each a sixth as wide and as high. What is right is said by
-// `page.rs` of st-picture: this gives the same, to the byte.
+// The small picture for the page of the operator: the preview, two thirds as wide and as high as the sources, and below it
+// all four sources side by side, each a sixth as wide and as high. What is right is said by `page.rs` of st-picture: this
+// gives the same, to the byte.
 
 struct Settings {
     // The size of the sources.
     width: u32,
     height: u32,
-    // Which of the sources goes out, which one it goes over to, and which one is in the preview.
-    first: u32,
-    second: u32,
+    // Which of the sources is in the preview.
     preview: u32,
-    // How much of the second one is seen, out of WHOLE_SHARE.
-    share: u32,
     // Which of them have only every second row of the colour (4:2:0): 1 the first source, 2 the next, 4 and 8.
     halved: u32,
 }
-
-const WHOLE_SHARE = 65536u;
 
 var<immediate> settings: Settings;
 
@@ -110,51 +104,32 @@ fn small_coloured(picture: u32, at: vec2<u32>) -> vec2<f32> {
     return vec2<f32>((sum + 3u * rows) / (6u * rows)) / 255.0;
 }
 
-fn mix(first: u32, second: u32) -> f32 {
-    let sum = first * (WHOLE_SHARE - settings.share) + second * settings.share;
-    return f32((sum + 9u * WHOLE_SHARE / 2u) / (9u * WHOLE_SHARE)) / 255.0;
-}
-
 fn rounded(sum: u32) -> f32 {
     return f32((sum + 4u) / 9u) / 255.0;
 }
 
 fn bright_at(at: vec2<u32>, large: vec2<u32>) -> f32 {
-    if at.y >= 2u * large.y {
-        let width = large.x / 4u;
-        return small_bright(at.x / width, vec2(at.x % width, at.y - 2u * large.y));
+    if at.y < large.y {
+        return rounded(bright(settings.preview, at));
     }
-    if at.y >= large.y {
-        return rounded(bright(settings.preview, vec2(at.x, at.y - large.y)));
-    }
-    if settings.share == 0u {
-        return rounded(bright(settings.first, at));
-    }
-    return mix(bright(settings.first, at), bright(settings.second, at));
+    let width = large.x / 4u;
+    return small_bright(at.x / width, vec2(at.x % width, at.y - large.y));
 }
 
 fn colour_at(at: vec2<u32>, large: vec2<u32>) -> vec2<f32> {
-    if at.y >= 2u * large.y {
-        let width = large.x / 4u;
-        return small_coloured(at.x / width, vec2(at.x % width, at.y - 2u * large.y));
-    }
-    if at.y >= large.y {
-        let sum = coloured(settings.preview, vec2(at.x, at.y - large.y));
+    if at.y < large.y {
+        let sum = coloured(settings.preview, at);
         return vec2(rounded(sum.x), rounded(sum.y));
     }
-    let first = coloured(settings.first, at);
-    if settings.share == 0u {
-        return vec2(rounded(first.x), rounded(first.y));
-    }
-    let second = coloured(settings.second, at);
-    return vec2(mix(first.x, second.x), mix(first.y, second.y));
+    let width = large.x / 4u;
+    return small_coloured(at.x / width, vec2(at.x % width, at.y - large.y));
 }
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) here: vec3<u32>) {
-    // Of what goes out, and of the preview.
+    // Of the preview.
     let large = vec2(settings.width, settings.height) / 3u * 2u;
-    let height = settings.height / 2u * 3u;
+    let height = settings.height / 6u * 5u;
     if here.x < large.x && here.y < height {
         textureStore(brightness, here.xy, vec4(bright_at(here.xy, large)));
     }

@@ -22,6 +22,9 @@ pub struct Outputs {
     /// The broadcast in the network. Missing while nobody says how it goes.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub ndi: Option<NdiOutput>,
+    /// The output as it comes back. Missing while nobody says how it goes.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub back: Option<OutputBack>,
 }
 
 /// The pictures of the broadcast, 30 for a second, also while nothing is broadcast.
@@ -132,4 +135,50 @@ pub struct NdiOutput {
     /// Why it is not `ok`, in English.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub error: Option<String>,
+}
+
+/// The output as the viewers get it: streamer takes the broadcast back from restreamer, and decodes and plays it. While
+/// nothing is broadcast, it is what the encoders write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct OutputBack {
+    /// Since when it is counted, in ms since 1970. With another one the counts began at 0 again.
+    pub since_ms: u64,
+    /// Missing while nothing of it comes.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub from: Option<BackFrom>,
+    /// Those that came. The next three are faults that a viewer sees.
+    pub pictures: u64,
+    /// Those that never came.
+    pub missing: u64,
+    /// Those that came after their time.
+    pub late: u64,
+    /// Those that could not be decoded whole. They are decoded only while somebody looks at them.
+    pub damaged: u64,
+    /// How long there was no sound where there should have been some.
+    pub silent_ms: u64,
+    /// When the last fault was, in ms since 1970. Missing without one.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub fault_at_ms: Option<u64>,
+}
+
+impl OutputBack {
+    /// It grows with each fault.
+    pub fn faults(&self) -> u64 {
+        self.missing + self.late + self.damaged + self.silent_ms
+    }
+}
+
+/// From where the output comes back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum BackFrom {
+    /// It is the broadcast, as restreamer took it in.
+    Restreamer,
+    /// Nothing is broadcast. It is what the encoders write, the same that a broadcast would be.
+    Engine,
+    /// Something a newer streamer knows and this version of the types does not.
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }

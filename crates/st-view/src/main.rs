@@ -1,4 +1,4 @@
-//! What goes out and the preview, live for the pages in browsers: taken from the graphics card, encoded there and given to
+//! The preview and the sources, live for the pages in browsers: taken from the graphics card, encoded there and given to
 //! the server, which sends it on. It is a program of its own, because the driver of the card can end it, and that must not
 //! end the broadcast.
 

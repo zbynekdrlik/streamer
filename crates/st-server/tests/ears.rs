@@ -1,4 +1,4 @@
-//! The sound out of an engine in another process, which comes and goes.
+//! The sound out of the engine and of the output that comes back, from other processes, which come and go.
 
 use std::net::SocketAddr;
 use std::path::Path;
@@ -7,9 +7,10 @@ use std::time::Duration;
 
 use axum::Router;
 use futures_util::StreamExt;
-use st_beside::serve;
-use st_beside::sound::{Heard, Sounds, sounds};
-use st_server::{Ears, Eyes, Identity, Pulse};
+use st_beside::back::{Back, Comes, backs};
+use st_beside::sound::{Heard, sounds};
+use st_beside::{Live, Said, serve};
+use st_server::{Ears, Eyes, Identity, Pulse, Returns};
 use tokio::net::{TcpListener, TcpStream, UnixListener};
 use tokio::task::JoinHandle;
 use tokio::time::{interval, sleep, timeout};
@@ -21,38 +22,55 @@ const SOON: Duration = Duration::from_secs(8);
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-/// Gives a slot as often as the real one, both sides as loud as this.
-struct Engine {
-    sounds: Sounds,
+/// Somebody in another process. It gives a slot as often as the real one.
+struct Beside<T> {
+    live: Live<T>,
     tasks: [JoinHandle<()>; 2],
 }
 
-impl Engine {
-    fn start(socket: &Path) -> Self {
+/// The engine is as loud as this in each of the two, and the output otherwise when it comes back.
+fn engine(folder: &Path) -> Beside<Heard> {
+    Beside::start(&folder.join("sounds.sock"), sounds(), |slot| Heard {
+        slot,
+        program: vec![[0.5; 2]; 1600],
+        preview: vec![[0.25; 2]; 1600],
+    })
+}
+
+fn output(folder: &Path, comes: Comes) -> Beside<Back> {
+    Beside::start(&folder.join("back.sock"), backs(), move |_| {
+        let sound = if comes == Comes::No { vec![] } else { vec![[0.125; 2]; 1600] };
+        Back { comes, sound, ..Back::default() }
+    })
+}
+
+const PROGRAM: &str = r#""program":{"peakDb":[-18.1,-18.1]"#;
+const PREVIEW: &str = r#""preview":{"peakDb":[-12.0,-12.0]"#;
+
+impl<T: Said + Send + Sync + 'static> Beside<T> {
+    fn start(socket: &Path, live: Live<T>, makes: impl Fn(i64) -> T + Send + 'static) -> Self {
         let _ = std::fs::remove_file(socket);
         let socket = UnixListener::bind(socket).unwrap();
-        let sounds = sounds();
-        let (to_all, gives) = (sounds.clone(), sounds.clone());
+        let (to_all, gives) = (live.clone(), live.clone());
         let serves = tokio::spawn(async move { match serve(socket, "sound", to_all).await {} });
         let gives = tokio::spawn(async move {
             let mut slots = interval(Duration::from_micros(33_333));
             for slot in 0..=i64::MAX {
                 slots.tick().await;
-                let heard = Heard { slot, program: vec![[0.5; 2]; 1600], preview: vec![[0.0; 2]; 1600] };
-                let _ = gives.send(Arc::new(heard));
+                let _ = gives.send(Arc::new(makes(slot)));
             }
         });
-        Self { sounds, tasks: [serves, gives] }
+        Self { live, tasks: [serves, gives] }
     }
 
     async fn is_heard_by(&self, wanted: usize) {
         let waits = async {
-            while self.sounds.receiver_count() != wanted {
+            while self.live.receiver_count() != wanted {
                 sleep(Duration::from_millis(10)).await;
             }
         };
         let is_so = timeout(SOON, waits).await.is_ok();
-        assert!(is_so, "{} and not {wanted}", self.sounds.receiver_count());
+        assert!(is_so, "{} and not {wanted}", self.live.receiver_count());
     }
 
     /// Its connections end with the last sender.
@@ -64,13 +82,13 @@ impl Engine {
     }
 }
 
-async fn server(socket: &Path) -> SocketAddr {
-    let link = Link::to(socket.with_file_name("no-engine.sock"));
+async fn server(folder: &Path) -> SocketAddr {
     let engine = st_server::Engine {
-        link,
-        ears: Ears::to(socket.to_owned()),
-        eyes: Eyes::shut(),
+        link: Link::to(folder.join("no-engine.sock")),
+        ears: Ears::to(folder.join("sounds.sock")),
+        eyes: Eyes::to(None, None),
         ndi: None,
+        returns: Returns::to(folder.join("back.sock")),
         pulse: Pulse::here(([127, 0, 0, 1], 1).into()),
     };
     let router = st_server::router("1", Identity::named("x"), engine, Router::new());
@@ -93,26 +111,29 @@ fn says(message: &Message, words: &str) -> bool {
     matches!(message, Message::Text(text) if text.contains(words))
 }
 
+fn is_nothing(message: &Message) -> bool {
+    matches!(message, Message::Text(text) if *text == "{}")
+}
+
 #[tokio::test]
 async fn the_engine_comes_and_goes_and_is_asked_only_while_somebody_listens() {
     let folder = tempfile::tempdir().unwrap();
-    let socket = folder.path().join("sounds.sock");
-    let address = server(&socket).await;
-    let (mut levels, mut listens) = (open(address, "levels").await, open(address, "listen/program").await);
-    until(&mut levels, "no levels", |it| matches!(it, Message::Text(text) if *text == "{}")).await;
+    let address = server(folder.path()).await;
+    let (mut levels, mut listens) = (open(address, "levels").await, open(address, "listen/preview").await);
+    until(&mut levels, "no levels", is_nothing).await;
     until(&mut listens, "why there is no sound", |it| says(it, "Zvuk neprichádza")).await;
 
     for _ in 0..2 {
-        let engine = Engine::start(&socket);
-        until(&mut levels, "levels", |it| says(it, r#""program":{"peakDb":[-6.0,-6.0]"#)).await;
+        let engine = engine(folder.path());
+        until(&mut levels, "levels", |it| says(it, PREVIEW) && !says(it, "program")).await;
         until(&mut listens, "sound", |it| matches!(it, Message::Binary(_))).await;
         engine.is_heard_by(1).await;
         engine.end().await;
-        until(&mut levels, "it is away", |it| matches!(it, Message::Text(text) if *text == "{}")).await;
+        until(&mut levels, "it is away", is_nothing).await;
         until(&mut listens, "why it is away", |it| says(it, "Zvuk neprichádza")).await;
     }
 
-    let engine = Engine::start(&socket);
+    let engine = engine(folder.path());
     until(&mut levels, "levels again", |it| says(it, "peakDb")).await;
     levels.close(None).await.unwrap();
     until(&mut listens, "sound again", |it| matches!(it, Message::Binary(_))).await;
@@ -123,12 +144,36 @@ async fn the_engine_comes_and_goes_and_is_asked_only_while_somebody_listens() {
     until(&mut later, "levels for a later one", |it| says(it, "peakDb")).await;
 }
 
+/// The engine says how loud it made it, and that is not what a viewer hears.
+#[tokio::test]
+async fn what_goes_out_is_heard_as_it_comes_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let address = server(folder.path()).await;
+    let (mut levels, mut listens) = (open(address, "levels").await, open(address, "listen/program").await);
+    let _engine = engine(folder.path());
+    until(&mut levels, "only the preview", |it| says(it, PREVIEW) && !says(it, "program")).await;
+    until(&mut listens, "why there is no sound", |it| says(it, "Zvuk výstupu sa nevracia")).await;
+    for _ in 0..2 {
+        let back = output(folder.path(), Comes::FromRestreamer);
+        until(&mut levels, "both", |it| says(it, PROGRAM) && says(it, PREVIEW)).await;
+        until(&mut listens, "sound", |it| matches!(it, Message::Binary(_))).await;
+        back.end().await;
+        until(&mut levels, "the preview again", |it| says(it, PREVIEW) && !says(it, "program")).await;
+        until(&mut listens, "why it is away", |it| says(it, "Zvuk výstupu sa nevracia")).await;
+    }
+    // The program is there, and nothing comes back.
+    let _back = output(folder.path(), Comes::No);
+    for _ in 0..2 {
+        until(&mut listens, "why there is none", |it| says(it, "Zvuk výstupu sa nevracia")).await;
+    }
+    until(&mut levels, "only the preview", |it| says(it, PREVIEW) && !says(it, "program")).await;
+}
+
 #[tokio::test]
 async fn whoever_listens_to_one_of_them_only_gets_it() {
     let folder = tempfile::tempdir().unwrap();
-    let socket = folder.path().join("sounds.sock");
-    let address = server(&socket).await;
-    let _engine = Engine::start(&socket);
+    let address = server(folder.path()).await;
+    let (_engine, _output) = (engine(folder.path()), output(folder.path(), Comes::FromEngine));
     for path in ["listen/preview", "listen/program"] {
         let mut listens = open(address, path).await;
         for _ in 0..20 {

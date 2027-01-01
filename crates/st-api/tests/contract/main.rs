@@ -88,10 +88,14 @@ fn the_outputs_are_as_the_document_shows_them() {
         ("pictures", "takesMs"),
         ("recording", "bytes"),
         ("recording", "freeBytes"),
+        ("back", "from"),
+        ("back", "faultAtMs"),
     ] {
         assert!(unknown[of].as_object_mut().unwrap().remove(what).is_some(), "{what}");
     }
-    for whole in ["encoding", "ndi"] {
+    let outputs: Outputs = serde_json::from_value(unknown.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&outputs).unwrap(), unknown);
+    for whole in ["encoding", "ndi", "back"] {
         assert!(unknown.as_object_mut().unwrap().remove(whole).is_some(), "{whole}");
     }
     let outputs: Outputs = serde_json::from_value(unknown.clone()).unwrap();

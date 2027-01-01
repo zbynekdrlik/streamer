@@ -50,7 +50,7 @@ pub fn comes(arrives: &[Fact], inputs: Option<&Inputs>) -> Vec<Line> {
 }
 
 pub fn goes(departs: &[Fact]) -> Vec<Line> {
-    let names = [("Vysielanie", "Vysielanie", false), ("Záznam", "Záznam", false), ("NDI", "NDI", false)];
+    let names = ["Vysielanie", "Výstup", "Záznam", "NDI"].map(|name| (name, name, false));
     lines(departs, names)
 }
 

@@ -45,7 +45,7 @@ fn message(socket: &mut UnixStream, rest: &mut Vec<u8>) -> Option<Vec<u8>> {
 }
 
 #[test]
-fn a_page_gets_what_goes_out_the_preview_and_the_sources() {
+fn a_page_gets_the_preview_and_the_sources() {
     let folder = tempfile::tempdir().unwrap();
     let name = ShareName::under(folder.path(), "streamer/page").unwrap();
     let size = Size::new(1920, 1080).unwrap();
@@ -89,7 +89,6 @@ fn a_page_gets_what_goes_out_the_preview_and_the_sources() {
                 let found = picture.y()[y as usize * picture.strides().0 + x as usize];
                 assert!(found.abs_diff(grey) <= 2, "{seen}: {part:?} is {found} and not {grey}");
             };
-            is(Part::PROGRAM, 60);
             is(Part::PREVIEW, 180);
             for (source, grey) in SourceId::ALL.into_iter().zip([60, 120, 180, 16]) {
                 is(Part::of(source).unwrap(), grey);

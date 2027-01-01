@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use st_api::Settings;
+use st_beside::back::{Back, Comes, Counts, backs};
 use st_beside::ndi::{Goes, news};
 use st_core::Setup;
 use tokio::runtime::Runtime;
@@ -48,6 +49,8 @@ impl Server {
             "engine.sock",
             "--sounds",
             "sounds.sock",
+            "--back",
+            "back.sock",
             "--ndi",
             "ndi.sock",
             "--machine",
@@ -207,7 +210,7 @@ fn a_status_comes_in_time_while_systemd_and_the_engine_hang() {
 }
 
 #[test]
-fn the_status_says_when_a_program_ends_again_and_again_and_when_ndi_is_gone() {
+fn the_status_says_when_a_program_ends_again_and_again_and_when_one_is_gone() {
     let folder = tempfile::tempdir().unwrap();
     let said = |restarts: u32| {
         let unit = |name: &str| {
@@ -215,29 +218,31 @@ fn the_status_says_when_a_program_ends_again_and_again_and_when_ndi_is_gone() {
             format!("Id=streamer-{name}.service\nNRestarts={restarts}\n{state}\n")
         };
         let new = folder.path().join("new");
-        std::fs::write(&new, ["engine", "out", "ndi", "pages", "view"].map(unit).join("\n")).unwrap();
+        std::fs::write(&new, ["engine", "out", "ndi", "pages", "view", "final"].map(unit).join("\n"))
+            .unwrap();
         std::fs::rename(new, folder.path().join("said")).unwrap();
     };
     said(3);
     std::fs::write(folder.path().join("machine.json"), r#"{"name": "x", "addresses": []}"#).unwrap();
     let _engine = engine(folder.path());
-    // It is stuck: whoever connects hears nothing.
-    let _ndi = UnixListener::bind(folder.path().join("ndi.sock")).unwrap();
+    // They are stuck: whoever connects hears nothing.
+    let _stuck = ["ndi.sock", "back.sock"].map(|it| UnixListener::bind(folder.path().join(it)).unwrap());
     let began = Instant::now();
     let server = with_systemctl(folder.path(), "exec cat said");
     server.until("/api/v1/state", |_, state| {
         state["sources"].as_array().is_some_and(|all| all.iter().all(|it| it["signal"] == "ok"))
     });
     let first = server.fetch("GET", "/api/status", "").1;
-    assert_eq!((&first["health"], &first["problems"]), (&json!("ok"), &json!([])), "NDI may only be late");
-    let gone = server.until("/api/status", |_, status| status["health"] == "warn");
-    assert_eq!(gone["problems"], json!(["NDI neodpovedá"]));
+    assert_eq!((&first["health"], &first["problems"]), (&json!("ok"), &json!([])), "they may only be late");
+    let gone = json!(["NDI neodpovedá", "Kontrola výstupu neodpovedá"]);
+    let gone = server.until("/api/status", |_, status| status["problems"] == gone);
+    assert_eq!(gone["health"], "warn");
     assert!(began.elapsed() >= Duration::from_secs(5), "{:?}", began.elapsed());
 
     said(5);
     let falls = server.until("/api/status", |_, status| status["problems"] != gone["problems"]);
     let problems: Vec<_> = falls["problems"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-    assert_eq!(problems.len(), 5, "why NDI does not go is said once: {problems:?}");
+    assert_eq!(problems.len(), 6, "why each of them does not go is said once: {problems:?}");
     assert!(problems.iter().all(|it| it.ends_with("padá a spúšťa sa znova")), "{problems:?}");
 }
 
@@ -277,6 +282,41 @@ fn ndi_is_as_its_own_program_says() {
     serves.abort();
     drop(news);
     server.until("/api/v1/outputs", |_, outputs| ndi(outputs) == Value::Null);
+}
+
+/// As long as its program is there.
+#[test]
+fn the_output_is_counted_as_it_comes_back() {
+    let folder = tempfile::tempdir().unwrap();
+    let runtime = engine(folder.path());
+    let server = Server::start(folder.path());
+    let back = |outputs: &Value| outputs["back"].clone();
+    let nothing = server.until("/api/v1/outputs", |status, _| status == 200);
+    assert_eq!(back(&nothing), Value::Null, "nobody has said anything");
+
+    let backs = backs();
+    let inside = runtime.enter();
+    let socket = wstack_state::bind(&folder.path().join("back.sock")).unwrap();
+    let serves = runtime.spawn(st_beside::serve(socket, "output", backs.clone()));
+    drop(inside);
+    let counts = Counts { pictures: 9, missing: 1, late: 2, damaged: 3, silent: 4 * 48 + 47 };
+    let right = json!({
+        "sinceMs": 7, "pictures": 9, "missing": 1, "late": 2, "damaged": 3, "silentMs": 4,
+    });
+    let froms = [(Comes::FromRestreamer, json!("restreamer")), (Comes::FromEngine, json!("engine"))];
+    for (comes, from) in froms.into_iter().chain([(Comes::No, Value::Null)]) {
+        server.until("/api/v1/outputs", |_, outputs| {
+            let _ = backs.send(Arc::new(Back { since_ms: 7, comes, counts, sound: vec![] }));
+            let mut now = back(outputs);
+            let Some(now_has) = now.as_object_mut() else { return false };
+            let fault_at = now_has.remove("faultAtMs").and_then(|it| it.as_u64()).expect("it had faults");
+            let is_from = now_has.remove("from").unwrap_or_default() == from;
+            is_from && fault_at > 1_700_000_000_000 && now == right
+        });
+    }
+    serves.abort();
+    drop(backs);
+    server.until("/api/v1/outputs", |_, outputs| back(outputs) == Value::Null);
 }
 
 #[test]

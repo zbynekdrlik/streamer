@@ -11,7 +11,7 @@ use opus::{Channels, Decoder};
 use serde_json::json;
 use st_api::{Level, Levels, Settings};
 use st_core::Setup;
-use st_server::{Ears, Engine, Eyes, Identity, Pulse};
+use st_server::{Ears, Engine, Eyes, Identity, Pulse, Returns};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::{Error, Message};
@@ -37,8 +37,9 @@ async fn simulator() -> SocketAddr {
     let engine = Engine {
         link: simulator.link,
         ears: Ears::here(simulator.sounds),
-        eyes: Eyes::shut(),
+        eyes: Eyes::to(None, None),
         ndi: None,
+        returns: Returns::here(&simulator.backs),
         pulse: Pulse::pretended(simulator.computer),
     };
     let beside = st_sim::control(simulator.pretend, simulator.pages);

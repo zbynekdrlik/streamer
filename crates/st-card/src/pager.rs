@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use card_compute::ash::vk;
 use card_compute::{Bound, Card, DRAWING, DRAWN, Error, Image, InUse, Job, Kit, Pass, UPLOADED, USING};
-use st_picture::{Page, Seen, Size};
+use st_picture::{Page, Size};
 
 use crate::shelf::{Held, longest};
 
@@ -13,10 +13,10 @@ const SHADER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/page.spv"));
 const PATIENCE: Duration = Duration::from_secs(1);
 
 /// Bytes of the shader's settings.
-const SETTINGS: u32 = 28;
+const SETTINGS: u32 = 16;
 
-/// Makes the small picture for the page: what goes out, the preview, and all sources. Nobody waits for it: a page can do
-/// without a picture now and then, so there is only one place.
+/// Makes the small picture for the page: the preview and all sources. Nobody waits for it: a page can do without a picture
+/// now and then, so there is only one place.
 pub struct Pager {
     card: Arc<Card>,
     lane: usize,
@@ -47,7 +47,7 @@ impl Pager {
             image(vk::Format::R8G8_UNORM, vk::Extent2D { width: width / 2, height: height / 2 })?,
         ];
         let bound = [[Bound::from(pictures), page[0].into(), page[1].into()]];
-        // SAFETY: the shader is naga's and was checked by it. It has these three bindings and 28 bytes of settings, and
+        // SAFETY: the shader is naga's and was checked by it. It has these three bindings and 16 bytes of settings, and
         // uses only what `card-compute` turns on. All of them are of this kit, which goes together with the pass.
         let pass = unsafe { Pass::new(&mut kit, SHADER, SETTINGS, &bound)? };
         let card = Arc::clone(card);
@@ -58,13 +58,13 @@ impl Pager {
         &self.card
     }
 
-    /// Draws the four sources, and the large ones of them. `then` records what is to be done with the images after that, which are in the
-    /// layout `GENERAL`. Gives the number of the work on the lane, or none when the card is not done with the last one:
-    /// then this one is left out.
+    /// Draws the four sources, and the one with the number `preview` large. `then` records what is to be done with the
+    /// images after that, which are in the layout `GENERAL`. Gives the number of the work on the lane, or none when the
+    /// card is not done with the last one: then this one is left out.
     ///
     /// # Panics
     ///
-    /// When a picture has another size, or `seen` names a fifth one.
+    /// When a picture has another size, or `preview` is a fifth one.
     ///
     /// # Safety
     ///
@@ -73,21 +73,18 @@ impl Pager {
     pub unsafe fn draw(
         &mut self,
         sources: [Held; 4],
-        seen: &Seen,
+        preview: usize,
         then: impl FnOnce(&Job, &[Image; 2]),
         signals: &[vk::SemaphoreSubmitInfo],
     ) -> Result<Option<u64>, Error> {
         if !self.card.is_done(self.lane, self.drawn)? {
             return Ok(None);
         }
-        let (second, share) = seen.fade.map_or((seen.first, 0), |(second, share)| (second, share.part()));
-        let large = [seen.first, second, seen.preview];
-        assert!(large.iter().all(|source| *source < sources.len()), "there is no such source");
+        assert!(preview < sources.len(), "there is no such source");
         assert!(sources.iter().all(|held| held.size() == self.sources), "a picture of another size");
         let halved = sources.iter().enumerate().map(|(n, held)| u32::from(held.is_halved()) << n).sum();
         let [width, height] = [self.sources.width(), self.sources.height()].map(|side| side as u32);
-        let [first, second, preview] = large.map(|source| source as u32);
-        let settings = [width, height, first, second, preview, share, halved].map(u32::to_ne_bytes);
+        let settings = [width, height, preview as u32, halved].map(u32::to_ne_bytes);
         let page = self.page[0].extent;
         let groups = [page.width.div_ceil(8), page.height.div_ceil(8)];
         // SAFETY: the card is done with the commands, the buffer and the images. The sources are as long as the copies;

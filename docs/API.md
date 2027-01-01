@@ -91,7 +91,8 @@ The exact description is made from the code and served by streamer itself: a pag
   },
   "broadcast": { "width": 3840, "height": 2160, "bytes": 8694000000, "leftOut": 0, "outages": 1, "waitsMs": 33 },
   "recording": { "bytes": 4347000000, "freeBytes": 412000000000, "leftOut": 0 },
-  "ndi": { "name": "STREAM-SNV (stream)", "signal": "ok", "receivers": 2 }
+  "ndi": { "name": "STREAM-SNV (stream)", "signal": "ok", "receivers": 2 },
+  "back": { "sinceMs": 1798560000000, "from": "restreamer", "pictures": 107980, "missing": 9, "late": 2, "damaged": 0, "silentMs": 21, "faultAtMs": 1798561200000 }
 }
 ```
 
@@ -103,6 +104,7 @@ The exact description is made from the code and served by streamer itself: a pag
 - `broadcast.bytes` are those that restreamer has got, over all broadcasts. Two answers say how many bits a second go out. `leftOut` are the pictures for which the way to it was too slow. Those of a time without any connection are not among them: that is said by `broadcast` of the state. `outages` is how often the connection was lost while something was broadcast. `waitsMs` is how much waits to be sent; when it comes near 2000, the way is too slow, and pictures are left out next.
 - `recording.bytes` is the size of the file that is written now, and missing without one. `freeBytes` is what is free on its disk, with what has to stay free; how many hours of a recording that is, says `fitsHours` of the state. Both are looked at every two seconds. It is missing while the disk is away or the program that writes says nothing. `leftOut` are the pictures that are missing in the recordings, because the disk was too slow.
 - `ndi` is missing while the program that sends it says nothing. `signal` is `ok` or `lost`, and then `error` says why, in English.
+- `back` is the output as the viewers get it: streamer takes the broadcast back from restreamer, and decodes and plays it, and a fault there is a fault in the broadcast. `from` is `restreamer` then. While nothing is broadcast it is `engine`, what the encoders write, which is what a broadcast would be. Without `from` nothing of it comes. Of its pictures `missing` never came and `late` came after their time: the one before stayed there. `damaged` could not be decoded whole; they are decoded only while somebody looks at them on the page. `silentMs` is how long there was no sound where there should have been some. `faultAtMs` is when the last of all these was, and is missing without one. It counts since its own `sinceMs`, also when nobody looks. `back` is missing while the program that does it says nothing.
 
 ## The computer
 
@@ -124,13 +126,15 @@ The exact description is made from the code and served by streamer itself: a pag
 
 - `card` is the graphics card. What nobody knows is left out.
 - `memoryPercent` is how much of the memory is taken, by all programs together. `clockLocked` says whether the clock of the computer goes with the one that all of the rig go by, as dsync says it.
-- `programs`: `engine` makes the picture and the sound and sends the broadcast, `out` writes the recording, `ndi` sends the broadcast over NDI, `pages` draws PRE and POST, `view` makes the live picture for the page. One that `runs` does so since `sinceMs`, one that `starts` is not ready yet, and one that is `off` was stopped or is not installed. One that `fails` hung or ended by itself, and is started again; one that did so twice within a minute also while it runs in between, for a minute after the last time. `restarts` counts how often that was since somebody started it. The list is empty when systemd does not say how they run.
+- `programs`: `engine` makes the picture and the sound and sends the broadcast, `out` writes the recording, `ndi` sends the broadcast over NDI, `pages` draws PRE and POST, `view` makes the live picture of the preview and the sources for the page, `final` takes the output back and shows it on the page. One that `runs` does so since `sinceMs`, one that `starts` is not ready yet, and one that is `off` was stopped or is not installed. One that `fails` hung or ended by itself, and is started again; one that did so twice within a minute also while it runs in between, for a minute after the last time. `restarts` counts how often that was since somebody started it. The list is empty when systemd does not say how they run.
 
-## The live picture
+## The live pictures
 
-**`/api/v1/view`** is a WebSocket with one small picture of 1280x1620, in H.264, up to 30 times a second: what goes out above, the preview below it, each 1280x720, and under both a strip with the four sources in their order, each 320x180. So a page needs one decoder, and all its pictures are of the same moment. It is encoded only while somebody watches, and what goes out comes first: a picture is left out when the graphics card is late with the broadcast.
+**`/api/v1/view/program`** is a WebSocket with a picture of 1920x1080, in H.264, 30 times a second: what goes out, as it comes back (`back` above), so a fault of the broadcast is seen in it. It is a broadcast's way to restreamer and back behind the preview, less than half a second. While nothing of the output comes there is no picture.
 
-The messages are those of `wstack-view`, and a page takes its `Player`. Where each part lies is said by `Part` in `crates/st-api/src/view.rs`. Browsers decode only on `https://` or on the computer itself.
+**`/api/v1/view`** is another one with a picture of 1280x900, up to 30 times a second: the preview above, 1280x720, and under it a strip with the four sources in their order, each 320x180. So they need one decoder, and are of the same moment. What goes out comes first: a picture is left out when the graphics card is late with the broadcast.
+
+Both are encoded only while somebody watches. The messages are those of `wstack-view`, and a page takes its `Player`. Where each part lies is said by `Part` in `crates/st-api/src/view.rs`. Browsers decode only on `https://` or on the computer itself.
 
 ## Levels and listening
 
@@ -142,12 +146,12 @@ For a page that shows a meter or lets people listen. Each is a WebSocket of its 
 { "program": { "peakDb": [-14.2, -15.0], "lufs": -18.4 }, "preview": { "peakDb": [-60.0, -60.0] } }
 ```
 
-- `program` is what goes out, during a fade both together. `preview` is what goes out next.
+- `program` is what goes out, as it comes back (`back` above), and is missing while nothing of it comes. `preview` is what goes out next.
 - `peakDb` is the highest peak of the left and of the right side in the last thirtieth of a second, in dBTP and never under -60. How fast a bar falls and how long its highest peak stays is up to the page.
 - `lufs` is the loudness of the last three seconds. Silence has none.
 - `{}` comes once a second while the part that makes the sound does not answer.
 
-**`/api/v1/listen/program` and `/api/v1/listen/preview`**: each binary message is an Opus packet of 20 ms, stereo at 48 kHz. A text says in Slovak why there is no sound. A page takes the player of `wstack-listen`. Whoever is too slow misses packets and goes on with the newest.
+**`/api/v1/listen/program` and `/api/v1/listen/preview`**: what goes out, as it comes back, and what goes out next. Each binary message is an Opus packet of 20 ms, stereo at 48 kHz. A text says in Slovak why there is no sound. A page takes the player of `wstack-listen`. Whoever is too slow misses packets and goes on with the newest.
 
 ## Messages
 
@@ -298,15 +302,15 @@ Beside the API streamer serves the contract of the rig's services, version 2 (`d
 cargo run --release --bin streamer-sim -- --listen 0.0.0.0:8785
 ```
 
-People are `companion` and `page`; `--people` says others. `--box` is the name of the computer that it pretends to be. With `--keep <folder>` a new start goes on with what was on and with the settings, as the real one does. The operator's page is at `/` of a simulator that was built with `--features ui`, after `scripts/build-ui.sh`; it has no live picture unless `--view <socket>` names a program that gives one. What a test makes happen is outside of the API and only here:
+People are `companion` and `page`; `--people` says others. `--box` is the name of the computer that it pretends to be. With `--keep <folder>` a new start goes on with what was on and with the settings, as the real one does. The operator's page is at `/` of a simulator that was built with `--features ui`, after `scripts/build-ui.sh`; it has no live pictures unless `--view <socket>` and `--program-view <socket>` name programs that give them. What a test makes happen is outside of the API and only here:
 
 | `PUT` | Body | What happens |
 |---|---|---|
 | `/sim/sources/{id}/signal` | `{"signal": "ok"}`, `late`, `lost`, `off` | a picture comes, too late, or not at all; with `pro` its counts go that way too. PRE and POST without an address are `off` whatever is said here |
 | `/sim/inputs` | `{"picture": {"lost": 3}, "sound": {"lost": 480, "signal": "lost"}}`, or a part of it | so many of the next pictures and samples are lost, less than half a second of them, and the sound comes (`ok`) or not. An outage of the picture is the `signal` above, one of the sound the `signal` here |
-| `/sim/outputs` | `{"pictures": {"late": 2, "leftOut": 1}, "ndi": {"name": "STREAM-SIM (stream)", "signal": "lost", "receivers": 0, "error": "no nstack"}}`, or a part of it | so many of the next pictures are made late or not at all, and NDI is like this from now on; `null` is a program that says nothing |
+| `/sim/outputs` | `{"pictures": {"late": 2, "leftOut": 1}, "ndi": {"name": "STREAM-SIM (stream)", "signal": "lost", "receivers": 0, "error": "no nstack"}, "back": {"missing": 3, "late": 1, "damaged": 2, "silentMs": 200}}`, or a part of it | so many of the next pictures are made late or not at all, and NDI is like this from now on; `null` is a program that says nothing. So many faults more were in the output that came back |
 | `/sim/computer` | the whole answer of `/api/v1/computer` | the computer is like this from now on |
-| `/sim/restreamer` | `{"works": false}` | an outage of the broadcast |
+| `/sim/restreamer` | `{"works": false}` | an outage of the broadcast, of which nothing comes back |
 | `/sim/disk` | `{"works": false}` | the recording cannot be written |
 | `/sim/disk/room` | `{"hours": 5}` | so many hours of a recording still fit |
 

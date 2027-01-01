@@ -4,6 +4,7 @@ use std::mem::take;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use st_api::{Computer, Inputs, Outputs, Signal, SourceId};
+use st_beside::back::{Back, Comes};
 use st_core::{News, Now, Wanted};
 use st_desk::Counts;
 
@@ -142,6 +143,17 @@ impl World {
         let file = self.recording.as_ref().and_then(|recording| recording.file.as_deref());
         news.extend(self.departures.follow(now, takes, file).then_some(News::LeftOut));
         news
+    }
+
+    /// The output as it comes back. `sound` is what there is to hear.
+    pub fn back(&self, sound: impl FnOnce() -> Vec<[f32; 2]>) -> Back {
+        let comes = match self.broadcast.map(|air| air.is_connected) {
+            Some(true) => Comes::FromRestreamer,
+            Some(false) if !self.is_restreamer_up => Comes::No,
+            // Until the broadcast comes back it is what the encoders write.
+            _ => Comes::FromEngine,
+        };
+        self.departures.back(comes, sound)
     }
 
     /// How the computer is.

@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::error::Error;
+use std::fmt::{self, Display, Formatter};
 use std::io;
 use std::num::NonZeroU16;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -39,6 +40,14 @@ impl Restreamer {
     /// With the port. The rest of where it goes is nobody's business.
     pub fn address(&self) -> &str {
         &self.address
+    }
+}
+
+/// As it is written. It is not for a log: the key is in it.
+impl Display for Restreamer {
+    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+        let Self { address, app, key } = self;
+        write!(f, "rtmp://{address}/{app}/{key}")
     }
 }
 

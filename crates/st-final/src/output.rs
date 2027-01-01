@@ -55,15 +55,14 @@ impl Output {
         self.connections += 1;
     }
 
-    /// The engine wrote something, and `next` is the first slot that can show it. The number of the broadcast for which
-    /// restreamer is to be asked now.
-    pub fn written(&mut self, next: i64, Written { run, packet }: Written) -> Option<u64> {
+    /// The engine wrote something, and `next` is the first slot that can show it.
+    pub fn written(&mut self, next: i64, Written { run, packet }: Written) {
+        let run = run.map(|it| it.number);
         if run != self.run {
             (self.run, self.since, self.came) = (run, next, None);
             self.restreamer = Line::default();
         }
         self.engine.take(next, packet);
-        run
     }
 
     /// Restreamer begins to give back this broadcast, from a key picture on. It does so again when the connection was lost.

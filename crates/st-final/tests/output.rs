@@ -5,7 +5,7 @@ use std::f32::consts::TAU;
 use std::sync::Arc;
 
 use st_beside::back::{Comes, Counts};
-use st_beside::written::Written;
+use st_beside::written::{Run, Written};
 use st_final::{DELAY, GONE, Output, PATIENCE, Turn};
 use st_send::{Packet, Picture, Reader, Tag, Tags};
 use st_sound::{Aac, PICTURE, RATE};
@@ -96,8 +96,8 @@ impl Rig {
                 let sent = tags.of(&packet).into_iter().map(|tag| (self.slot + self.takes, tag));
                 self.way.extend(sent);
             }
-            let asks = self.output.written(self.slot, Written { run: self.run, packet });
-            assert_eq!(asks, self.run);
+            let run = self.run.map(|number| Run { number, to: "".into() });
+            self.output.written(self.slot, Written { run, packet });
         }
         while let Some((_, tag)) = self.way.pop_front_if(|(at, _)| *at <= self.slot) {
             if let Some(packet) = self.reader.read(&tag) {

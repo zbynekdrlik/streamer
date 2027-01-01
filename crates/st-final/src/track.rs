@@ -117,6 +117,17 @@ mod tests {
     }
 
     #[test]
+    fn what_is_read_again_is_no_hole() {
+        let mut track = Track::default();
+        track.write(100, piece(100, 10));
+        assert_eq!(read(&mut track, 100, 14), ((100..110).chain([0; 4]).collect(), 4));
+        // It came too late, and is heard now.
+        track.write(110, piece(110, 6));
+        assert_eq!(read(&mut track, 106, 6), (vec![0, 0, 0, 0, 110, 111], 0));
+        assert_eq!(read(&mut track, 112, 6), (vec![112, 113, 114, 115, 0, 0], 2));
+    }
+
+    #[test]
     fn it_does_not_grow_when_nobody_reads() {
         let mut track = Track::default();
         for n in 0..1000 {

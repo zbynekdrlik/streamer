@@ -386,9 +386,14 @@ fn a_way_that_gets_longer_and_uneven_lets_no_sound_be_missing_for_long() {
             };
             (0..count).flat_map(one).collect::<Vec<_>>()
         };
-        let settles = last(&steps(100));
-        let turns = steps(600);
+        let settles = steps(100);
         let what = format!("{longer} slots, now and then {uneven} more");
+        // Its new time is the right one at once, also when what comes just then is one of the late ones.
+        for (n, turn) in (70..).zip(&settles) {
+            assert!(places(turn).iter().all(|place| n - place <= 1 + longer + DELAY), "{what}: {n}");
+        }
+        let settles = last(&settles);
+        let turns = steps(600);
         assert_eq!(last(&turns).silent, settles.silent, "{what}");
         assert!(turns.iter().all(|it| it.pictures.len() == 1 && is_heard(it)), "{what}");
     }
@@ -425,6 +430,64 @@ fn hiccups_alone_change_no_time() {
     }
     rig.takes = 1;
     assert_eq!(places(rig.steps(1).last().unwrap()), [470 - 1 - DELAY]);
+}
+
+/// The time is that of the earliest, and most of it comes one slot later.
+#[test]
+fn a_hiccup_after_which_all_is_as_before_is_seen_by_nobody() {
+    let mut rig = Rig::new();
+    rig.broadcasts(1);
+    let mut turns = Vec::new();
+    for n in 0..600 {
+        rig.takes = match n {
+            230..235 => 235 - n,
+            _ => i64::from(n % 100 != 10),
+        };
+        turns.extend(rig.steps(1));
+    }
+    for (n, turn) in (0..).zip(&turns).skip(50) {
+        assert_eq!((places(turn), is_heard(turn)), (vec![n - DELAY], true), "{n}");
+    }
+    assert_eq!(faults(&turns), Counts::default());
+}
+
+#[test]
+fn hiccups_that_come_soon_one_after_the_other_count_whole() {
+    let mut rig = Rig::new();
+    rig.broadcasts(1);
+    let mut late = |hiccups: &[(i64, i64)]| {
+        let before = last(&rig.steps(1)).late;
+        let begin = rig.passed();
+        for n in 0..200 {
+            let hiccup = hiccups.iter().find(|(from, lasts)| (*from..from + lasts).contains(&n));
+            rig.takes = hiccup.map_or(1, |(from, lasts)| from + lasts - n + 1);
+            rig.steps(1);
+        }
+        assert_eq!(rig.passed() - begin, 200);
+        last(&rig.steps(1)).late - before
+    };
+    late(&[]);
+    let one = late(&[(0, 20)]);
+    assert!(one > 10, "{one}");
+    for after in [25, 35, 45, 50, 59, 60, 61] {
+        assert_eq!(late(&[(0, 20), (after, 20)]), 2 * one, "{after} slots later");
+    }
+}
+
+/// It is heard again then, from where the new time begins. Nobody misses twice what was missing once.
+#[test]
+fn a_way_that_gets_longer_lets_each_sound_be_missing_once() {
+    for longer in DELAY - 1..=2 * DELAY {
+        let mut rig = Rig::new();
+        rig.broadcasts(1);
+        rig.steps(70);
+        rig.takes += longer;
+        let before = last(&rig.steps(60 + longer));
+        assert!(before.silent > 0, "{longer} slots");
+        let turns = rig.steps(100);
+        assert_eq!(last(&turns).silent, before.silent, "{longer} slots");
+        assert!(turns[50..].iter().all(is_heard), "{longer} slots");
+    }
 }
 
 #[test]

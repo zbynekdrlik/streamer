@@ -1,5 +1,6 @@
 //! The player with a film that decodes nothing and remembers what it got.
 
+use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::sleep;
@@ -140,6 +141,42 @@ fn when_nothing_comes_any_more_the_film_is_over() {
         turn(&mut player, slot, news.chain([picture(slot * 60, 1)]));
     }
     until("there is no new one", || cinema.films.load(Ordering::Acquire) == 2);
+}
+
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Whoever looks for what was wrong reads only the warnings.
+#[test]
+fn only_an_output_that_goes_away_is_a_warning() {
+    let log = Log::default();
+    let to = log.clone();
+    let subscriber =
+        tracing_subscriber::fmt().with_ansi(false).without_time().with_writer(move || to.clone()).finish();
+    tracing::subscriber::with_default(subscriber, || {
+        let (_cinema, screen) = cinema(1);
+        let mut player = Player::new(7, screen);
+        for slot in 0..DELAY + GONE + 5 {
+            turn(&mut player, slot, [picture(slot, 0)].into_iter().filter(|_| slot == 0));
+        }
+    });
+    let said = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    for (level, what) in
+        [("INFO", "the output is what the engine writes"), ("WARN", "nothing of the output comes")]
+    {
+        let line = said.lines().find(|it| it.contains(what)).unwrap_or_else(|| panic!("{what}: {said}"));
+        assert!(line.trim_start().starts_with(level), "{line}");
+    }
 }
 
 #[test]

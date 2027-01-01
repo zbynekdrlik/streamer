@@ -45,14 +45,19 @@ pub(super) async fn play(mut backs: Receiver<Arc<Back>>, inner: Arc<Inner>) {
         };
         let comes = back.comes != Comes::No;
         inner.program.is_there.send_replace(comes);
-        if comes && inner.levels.receiver_count() != 0 {
+        if !comes {
+            meter = None;
+            inner.loudest.hear(None);
+            continue;
+        }
+        if inner.levels.receiver_count() != 0 {
             let meter: &mut Meter = meter.get_or_insert_default();
             inner.loudest.hear(Some(meter.hear(&back.sound)));
         } else {
             meter = None;
             inner.loudest.hear(None);
         }
-        if comes && inner.program.packets.receiver_count() != 0 {
+        if inner.program.packets.receiver_count() != 0 {
             inner.program.say(voice.get_or_insert_default(), back.at_ns, &back.sound);
         } else {
             voice = None::<Voice>;

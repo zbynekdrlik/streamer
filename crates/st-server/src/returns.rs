@@ -125,11 +125,7 @@ impl Known {
             Comes::FromRestreamer => Some(BackFrom::Restreamer),
         };
         self.nothing = from.is_none().then(|| self.nothing.unwrap_or_else(Instant::now));
-        let before = self.said.as_ref().ok().filter(|before| before.since_ms == back.since_ms);
-        let unseen_at_ms = match before {
-            Some(before) if before.unseen < counts.unseen => Some(back.at_ns as u64 / 1_000_000),
-            before => before.and_then(|it| it.unseen_at_ms),
-        };
+        let time = |at_ms| (at_ms > 0).then_some(at_ms);
         self.said = Ok(OutputBack {
             since_ms: back.since_ms,
             from,
@@ -139,8 +135,8 @@ impl Known {
             damaged: counts.damaged,
             silent_ms: counts.silent_ms(),
             unseen: counts.unseen,
-            unseen_at_ms,
-            fault_at_ms: (back.fault_at_ms > 0).then_some(back.fault_at_ms),
+            unseen_at_ms: time(back.unseen_at_ms),
+            fault_at_ms: time(back.fault_at_ms),
         });
     }
 }

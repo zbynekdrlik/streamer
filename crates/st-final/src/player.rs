@@ -19,6 +19,9 @@ pub struct Player {
     screen: Screen,
     counts: Counts,
     fault_at_ms: u64,
+    /// The first slot that has its turn in time. The ones before it were missed, and the last one of them was then.
+    in_time: i64,
+    unseen_at_ms: u64,
     diary: Diary,
 }
 
@@ -32,6 +35,8 @@ impl Player {
             screen,
             counts: Counts::default(),
             fault_at_ms: 0,
+            in_time: 0,
+            unseen_at_ms: 0,
             diary: Diary::default(),
         }
     }
@@ -40,6 +45,7 @@ impl Player {
     /// before the one that begins now.
     pub fn hear(&mut self, missed: u64, news: impl Iterator<Item = News>) {
         let next = Next { first: self.slot, now: self.slot + missed as i64 };
+        self.in_time = next.now;
         if missed != 0 {
             self.output.held_up(next);
         }
@@ -57,6 +63,10 @@ impl Player {
     pub fn turn(&mut self, due: i64) -> Back {
         self.output.damaged(self.screen.damaged());
         let turn = self.output.turn(self.slot, self.screen.looks());
+        let due_ms = (due / 1_000_000) as u64;
+        if self.slot < self.in_time {
+            self.unseen_at_ms = due_ms;
+        }
         self.slot += 1;
         let (comes, counts) = (turn.comes, turn.counts);
         if comes == Comes::No {
@@ -65,7 +75,7 @@ impl Player {
             self.screen.show(turn.pictures, turn.fresh, due);
         }
         if std::mem::replace(&mut self.counts, counts).faults() < counts.faults() {
-            self.fault_at_ms = (due / 1_000_000) as u64;
+            self.fault_at_ms = due_ms;
         }
         match self.diary.comes(comes) {
             Some(what) if comes == Comes::No => warn!("{what}"),
@@ -76,8 +86,8 @@ impl Player {
             warn!("{what}");
         }
         let sound = if comes == Comes::No { Vec::new() } else { turn.sound.into() };
-        let (since_ms, fault_at_ms) = (self.since_ms, self.fault_at_ms);
-        Back { since_ms, at_ns: due, comes, counts, fault_at_ms, sound }
+        let Self { since_ms, fault_at_ms, unseen_at_ms, .. } = *self;
+        Back { since_ms, at_ns: due, comes, counts, fault_at_ms, unseen_at_ms, sound }
     }
 
     /// Whether the picture can go on. When it cannot, only a new program can.

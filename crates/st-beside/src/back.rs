@@ -20,6 +20,8 @@ pub struct Back {
     pub counts: Counts,
     /// When the last fault was, in ms since 1970. 0 without one.
     pub fault_at_ms: u64,
+    /// The same of the last slot for which the program had no time.
+    pub unseen_at_ms: u64,
     /// What there was to hear, left and right, 48,000 a second. Empty while nothing comes back.
     pub sound: Vec<[f32; 2]>,
 }
@@ -88,10 +90,10 @@ impl Said for Back {
         let Counts { pictures, missing, late, damaged, silent, unseen } = self.counts;
         let counts =
             [pictures, missing, late, damaged, silent, unseen].into_iter().flat_map(u64::to_be_bytes);
-        let times = [self.since_ms.to_be_bytes(), self.at_ns.to_be_bytes(), self.fault_at_ms.to_be_bytes()];
+        let times = [self.since_ms, self.at_ns as u64, self.fault_at_ms, self.unseen_at_ms];
         [kind]
             .into_iter()
-            .chain(times.into_iter().flatten())
+            .chain(times.into_iter().flat_map(u64::to_be_bytes))
             .chain(counts)
             .chain(bytes_of(&self.sound))
             .collect()
@@ -104,20 +106,18 @@ impl Said for Back {
             FROM_RESTREAMER => Comes::FromRestreamer,
             _ => return None,
         };
-        let (since, rest) = rest.split_first_chunk()?;
-        let (at, rest) = rest.split_first_chunk()?;
-        let (fault_at, rest) = rest.split_first_chunk()?;
-        let (counts, sound) = rest.split_first_chunk::<48>()?;
-        let (counts, _) = counts.as_chunks();
-        let [pictures, missing, late, damaged, silent, unseen] =
-            std::array::from_fn(|n| u64::from_be_bytes(counts[n]));
+        let (numbers, sound) = rest.split_first_chunk::<80>()?;
+        let (numbers, _) = numbers.as_chunks();
+        let [since_ms, at_ns, fault_at_ms, unseen_at_ms, pictures, missing, late, damaged, silent, unseen] =
+            std::array::from_fn(|n| u64::from_be_bytes(numbers[n]));
         let counts = Counts { pictures, missing, late, damaged, silent, unseen };
         Some(Self {
-            since_ms: u64::from_be_bytes(*since),
-            at_ns: i64::from_be_bytes(*at),
+            since_ms,
+            at_ns: at_ns as i64,
             comes,
             counts,
-            fault_at_ms: u64::from_be_bytes(*fault_at),
+            fault_at_ms,
+            unseen_at_ms,
             sound: frames_of(sound)?,
         })
     }

@@ -50,6 +50,7 @@ pub(crate) struct Departures {
     ndi: Option<NdiOutput>,
     back: Faults,
     fault_at_ms: u64,
+    unseen_at_ms: u64,
 }
 
 impl Departures {
@@ -69,6 +70,7 @@ impl Departures {
             ndi: Some(NdiOutput { name, signal: Signal::Ok, receivers: 2, error: None }),
             back: Faults::default(),
             fault_at_ms: 0,
+            unseen_at_ms: 0,
         }
     }
 
@@ -79,6 +81,9 @@ impl Departures {
         self.back.add(trouble.back);
         if trouble.back.faults() > 0 {
             self.fault_at_ms = now.wall_ms;
+        }
+        if trouble.back.unseen > 0 {
+            self.unseen_at_ms = now.wall_ms;
         }
     }
 
@@ -148,8 +153,8 @@ impl Departures {
     /// The output as it comes back.
     pub fn back(&self, at_ns: i64, comes: Comes, sound: impl FnOnce() -> Vec<[f32; 2]>) -> Back {
         let sound = if comes == Comes::No { Vec::new() } else { sound() };
-        let (since_ms, fault_at_ms) = (self.since_ms, self.fault_at_ms);
-        Back { since_ms, at_ns, comes, counts: self.back, fault_at_ms, sound }
+        let Self { since_ms, fault_at_ms, unseen_at_ms, .. } = *self;
+        Back { since_ms, at_ns, comes, counts: self.back, fault_at_ms, unseen_at_ms, sound }
     }
 }
 

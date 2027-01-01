@@ -12,7 +12,7 @@ use card_compute::{Card, Choice, DOWNLOADING, DRAWN, Found, Image, Job, Kit, Wan
 use card_share::vulkan::Plane;
 use common::{Copies, LIMIT, Planes, first_wrong};
 use st_card::{Both, Broken, Drawer, Full, Held, Pager, Shelf, Shown, card_compute, card_share};
-use st_picture::{Page, Picture, Plan, Program, Seen, Share, Size, cpu};
+use st_picture::{Page, Picture, Plan, Program, Share, Size, cpu};
 
 fn card() -> Arc<Card> {
     let wants = |found: &Found| {
@@ -94,26 +94,21 @@ fn a_fade_is_the_one_of_the_processor() {
     }
 }
 
-const SEEN: Seen = Seen { first: 0, fade: None, preview: 1 };
-
 /// The small picture for the page, with every mix of 4:2:2 and 4:2:0.
 #[test]
 fn the_page_is_the_one_of_the_processor() {
     let card = card();
-    for (size, part) in [((12, 12), None), ((60, 48), Some(0)), ((60, 48), Some(13)), ((252, 132), Some(60))]
-    {
-        let size = Size::new(size.0, size.1).unwrap();
+    for (width, height) in [(12, 12), (60, 48), (252, 132)] {
+        let size = Size::new(width, height).unwrap();
         // The pager holds the last four until it draws again.
         let shelf = Shelf::new(&card, size, 8).unwrap();
         let mut pager = Pager::new(&card, 0, size).unwrap();
         for halved in 0..16 {
             let planes = [0, 1, 2, 3].map(|n| Planes::new(size, halved >> n & 1 == 1, 7 * halved + n));
             let sources = planes.each_ref().map(Planes::picture);
-            // Each of them is everywhere once.
-            let [first, second, preview] = [0, 1, 2].map(|n| (halved as usize + n) % 4);
-            let seen = Seen { first, fade: part.map(|part| (second, Share::of(part, 60))), preview };
+            let preview = (halved as usize + 1) % 4;
             let mut right = Page::of(size).unwrap();
-            right.draw(&sources, &seen).unwrap();
+            right.draw(&sources, preview).unwrap();
 
             let sources = sources.map(|picture| shelf.keep(&picture).unwrap());
             let mut copies = None;
@@ -123,9 +118,9 @@ fn the_page_is_the_one_of_the_processor() {
             };
             // SAFETY: the images are only read, and the buffers live until the wait is over.
             let drawn =
-                unsafe { pager.draw(sources, &seen, then, &[]) }.unwrap().expect("nothing was before it");
+                unsafe { pager.draw(sources, preview, then, &[]) }.unwrap().expect("nothing was before it");
             let [y, uv] = copies.unwrap().read(&card, drawn);
-            let name = format!("{} x {}, {part:?}, {halved}", size.width(), size.height());
+            let name = format!("{width} x {height}, {halved}");
             assert_eq!((first_wrong(&y, right.y()), first_wrong(&uv, right.uv())), (None, None), "{name}");
         }
     }
@@ -279,7 +274,7 @@ fn what_the_card_still_needs_outlives_the_pager() {
     unsafe { drawer.draw(0, before, &[gate.opened()], LIMIT) }.unwrap();
     let first = shelf.keep(&planes.picture()).unwrap();
     // SAFETY: nobody uses the images.
-    unsafe { pager.draw([(); 4].map(|()| first.clone()), &SEEN, |_, _| (), &[]) }
+    unsafe { pager.draw([(); 4].map(|()| first.clone()), 0, |_, _| (), &[]) }
         .unwrap()
         .expect("the first one");
     drop(first);
@@ -301,7 +296,7 @@ fn a_page_is_left_out_while_the_card_is_busy() {
     let mut page = |last| {
         let [one, two, three] = [(); 3].map(|()| first.clone());
         // SAFETY: nobody uses the images.
-        unsafe { pager.draw([one, two, three, last], &SEEN, |_, _| (), &[]) }.unwrap()
+        unsafe { pager.draw([one, two, three, last], 0, |_, _| (), &[]) }.unwrap()
     };
     let gate = Gate::new(&card);
     // SAFETY: nobody else reads the images, and the semaphore is of this card.

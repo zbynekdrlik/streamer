@@ -4,7 +4,7 @@ use card_compute::ash::vk;
 use card_compute::{Card, Image, Job, point};
 use card_share::vulkan::{CardDevice, CardError, CardWriter, Drawing};
 use card_share::{MIN_SLOTS, PixelFormat, ShareName, ShareSpec};
-use st_picture::{Page, Seen, Size};
+use st_picture::{Page, Size};
 
 use crate::{Held, Pager};
 
@@ -51,8 +51,8 @@ impl Offer {
     }
 
     /// Draws the picture that is due at this time, in ns since 1970, unless the card is still busy with the last one.
-    /// Says whether it did.
-    pub fn show(&mut self, sources: [Held; 4], seen: &Seen, due_ns: i64) -> Result<bool, NoPage> {
+    /// `preview` is the number of the source that is large in it. Says whether it did.
+    pub fn show(&mut self, sources: [Held; 4], preview: usize, due_ns: i64) -> Result<bool, NoPage> {
         let Self { writer, pager } = self;
         let drawing = writer.begin();
         let family = pager.card().family();
@@ -60,7 +60,7 @@ impl Offer {
         let signals = [point(writer.timeline(), drawing.signal())];
         // SAFETY: the images are only read. The writer lives until its last picture is done, and it gave this value only
         // for this drawing.
-        let is_drawn = unsafe { pager.draw(sources, seen, copied, &signals)? }.is_some();
+        let is_drawn = unsafe { pager.draw(sources, preview, copied, &signals)? }.is_some();
         if is_drawn {
             writer.commit(drawing, due_ns)?;
         }

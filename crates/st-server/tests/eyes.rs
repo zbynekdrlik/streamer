@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use axum::Router;
 use futures_util::StreamExt;
-use st_api::VIEW;
-use st_server::{Ears, Engine, Eyes, Identity, Pulse};
+use st_api::{PROGRAM, VIEW};
+use st_beside::back::backs;
+use st_server::{Ears, Engine, Eyes, Identity, Pulse, Returns};
 use tokio::net::TcpListener;
 use tokio::time::timeout;
 use tokio_tungstenite::connect_async;
@@ -25,6 +26,7 @@ async fn server(eyes: Eyes, folder: &Path) -> SocketAddr {
         ears: Ears::to(nobody("sounds")),
         eyes,
         ndi: None,
+        returns: Returns::here(&backs()),
         pulse: Pulse::here(([127, 0, 0, 1], 1).into()),
     };
     let router = st_server::router("1", Identity::named("x"), engine, Router::new());
@@ -35,8 +37,8 @@ async fn server(eyes: Eyes, folder: &Path) -> SocketAddr {
 }
 
 /// What a page hears until something is as it should be.
-async fn heard(address: SocketAddr, mut is_it: impl FnMut(Message<'_>) -> bool) {
-    let (mut page, _) = connect_async(format!("ws://{address}/api/v1/view")).await.unwrap();
+async fn heard(address: SocketAddr, path: &str, mut is_it: impl FnMut(Message<'_>) -> bool) {
+    let (mut page, _) = connect_async(format!("ws://{address}/api/v1/{path}")).await.unwrap();
     let hears = async {
         loop {
             let said = page.next().await.expect("it ended").unwrap();
@@ -52,11 +54,17 @@ async fn heard(address: SocketAddr, mut is_it: impl FnMut(Message<'_>) -> bool) 
 
 #[tokio::test]
 async fn a_page_gets_the_picture_as_it_was_given() {
+    for (path, size) in [("view", VIEW), ("view/program", PROGRAM)] {
+        gets(path, size).await;
+    }
+}
+
+async fn gets(path: &str, size: (u32, u32)) {
     const PICTURE: &[u8] = &[0, 0, 0, 1, 0x65, 1, 2, 3];
     let folder = tempfile::tempdir().unwrap();
     let socket = folder.path().join("view");
     let program = Server::bind(&socket, None).unwrap();
-    let [width, height] = [VIEW.0, VIEW.1].map(|side| side as u16);
+    let [width, height] = [size.0, size.1].map(|side| side as u16);
     let gives = thread::spawn(move || {
         let client = program.accept().unwrap();
         client.send(&Message::Status(State::Live, ""));
@@ -77,8 +85,10 @@ async fn a_page_gets_the_picture_as_it_was_given() {
             thread::sleep(Duration::from_millis(10));
         }
     });
-    let address = server(Eyes::to(&socket), folder.path()).await;
-    heard(address, |said| match said {
+    let socket = Some(socket.as_path());
+    let eyes = if path == "view" { Eyes::to(socket, None) } else { Eyes::to(None, socket) };
+    let address = server(eyes, folder.path()).await;
+    heard(address, path, |said| match said {
         Message::Picture(head, picture) => {
             assert_eq!((head.width, head.height, picture), (width, height, PICTURE));
             true
@@ -94,16 +104,21 @@ async fn a_page_gets_the_picture_as_it_was_given() {
 #[tokio::test]
 async fn a_page_hears_that_there_is_no_picture() {
     let folder = tempfile::tempdir().unwrap();
-    let address = server(Eyes::shut(), folder.path()).await;
-    heard(address, |said| matches!(said, Message::Status(State::Off, _))).await;
-    let address = server(Eyes::to(&folder.path().join("view")), folder.path()).await;
-    heard(address, |said| matches!(said, Message::Status(State::NoProgram, _))).await;
+    let address = server(Eyes::to(None, None), folder.path()).await;
+    for path in ["view", "view/program"] {
+        heard(address, path, |said| matches!(said, Message::Status(State::Off, _))).await;
+    }
+    let nobody = ["view", "program"].map(|name| folder.path().join(name));
+    let address = server(Eyes::to(Some(&nobody[0]), Some(&nobody[1])), folder.path()).await;
+    for path in ["view", "view/program"] {
+        heard(address, path, |said| matches!(said, Message::Status(State::NoProgram, _))).await;
+    }
 }
 
 #[tokio::test]
 async fn a_foreign_page_does_not_get_it() {
     let folder = tempfile::tempdir().unwrap();
-    let address = server(Eyes::shut(), folder.path()).await;
+    let address = server(Eyes::to(None, None), folder.path()).await;
     let asks = |origin: &str| {
         let ask = tokio_tungstenite::tungstenite::http::Request::builder()
             .uri(format!("ws://{address}/api/v1/view"))

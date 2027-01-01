@@ -3,19 +3,21 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, ensure};
 use card_encode::vulkan::EncodeError;
 use grid_source::Slot;
 use st_api::{Second, SourceId};
 use st_beside::sight::Sights;
+use st_beside::sound::begins_ns;
 use st_card::{Both, Encoded, Encoder, Held, Offer, Shelf};
-use st_picture::{Picture, Seen, Share, Size};
-use st_send::{Packet, Queue};
+use st_picture::{Picture, Share, Size};
+use st_send::Packet;
 use tracing::error;
 
 use crate::engine::{Maker, Pictures};
+use crate::packets::Packets;
 use crate::shown::{Fade, Shown};
 use crate::sight::Painter;
 use crate::takes::Takes;
@@ -43,22 +45,22 @@ impl OnCard {
         both: &Both,
         size: Size,
         bits: u32,
-        queues: [Arc<Queue>; 2],
+        packets: Packets,
         page: Option<Offer>,
         sights: Option<Sights>,
     ) -> anyhow::Result<Self> {
         let (y, c) = (vec![16; size.width() * size.height()], vec![128; size.width() / 2 * size.height()]);
         let black = Shelf::new(both.card(), size, 1)?.keep(&Picture::new(size, &y, &c, &c)?)?;
         let (encoder, encoded) = both.encoder(size, bits)?;
-        let taking = Taking::start(encoded, queues)?;
+        let taking = Taking::start(encoded, packets)?;
         let network = sights.map(Painter::start).transpose()?;
         Ok(Self { encoder, taking, page, network, black, last: None })
     }
 
-    fn show(&mut self, sources: Pictures<Held>, seen: &Seen) {
+    /// `due` is when the slot begins, in ns since 1970.
+    fn show(&mut self, sources: Pictures<Held>, preview: usize, due: i64) {
         let Some(page) = self.page.as_mut().filter(|page| page.is_seen()) else { return };
-        let due = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos() as i64);
-        if let Err(e) = page.show(sources.0, seen, due) {
+        if let Err(e) = page.show(sources.0, preview, due) {
             error!("the page has no picture any more: {e}");
             // Its end waits for the card, and the broadcast does not.
             let page = self.page.take();
@@ -95,9 +97,7 @@ impl Maker<Held> for OnCard {
             network.show(slot, sources.of(first), fade.map(|fade| (sources.of(fade.to), share(&fade))));
         }
         if is_in_time {
-            let place = Pictures::<Held>::place;
-            let fade = fade.map(|fade| (place(fade.to), share(&fade)));
-            self.show(sources, &Seen { first: place(first), fade, preview: place(preview) });
+            self.show(sources, Pictures::<Held>::place(preview), begins_ns(slot.0 as i64));
         }
         Ok(())
     }
@@ -125,15 +125,14 @@ impl Done {
 }
 
 /// Until the encoder is gone.
-fn take(mut encoded: Encoded, queues: &[Arc<Queue>], done: &Done) {
+fn take(mut encoded: Encoded, packets: &Packets, done: &Done) {
     loop {
         match encoded.next(TURN) {
             Ok(Some(packet)) => {
                 let (slot, is_key, data) = (packet.grid_ns, packet.key, packet.data);
                 done.newest.store(slot, Ordering::Relaxed);
                 done.takes().is_done(slot, Instant::now(), data.len());
-                let packet = Packet::Picture(st_send::Picture { slot, is_key, data });
-                queues.iter().for_each(|queue| queue.put(packet.clone()));
+                packets.put(Packet::Picture(st_send::Picture { slot, is_key, data }));
             }
             Ok(None) => {}
             Err(EncodeError::Ended) => return,
@@ -150,11 +149,11 @@ struct Taking {
 }
 
 impl Taking {
-    fn start(encoded: Encoded, queues: [Arc<Queue>; 2]) -> std::io::Result<Self> {
+    fn start(encoded: Encoded, packets: Packets) -> std::io::Result<Self> {
         let done = Arc::new(Done { newest: AtomicI64::new(i64::MIN), takes: Mutex::default() });
         let theirs = Arc::clone(&done);
         let thread = thread::Builder::new().name("packets".into());
-        let thread = thread.spawn(move || take(encoded, &queues, &theirs))?;
+        let thread = thread.spawn(move || take(encoded, &packets, &theirs))?;
         Ok(Self { thread: Some(thread), done })
     }
 

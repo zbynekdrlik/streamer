@@ -3,14 +3,14 @@
 mod common;
 
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use common::{Client, fetch, get, post, pretend};
 use serde_json::{Value, json};
 use st_api::{AlertCode, OnAir, Settings, Signal, SourceId, State, Writing};
 use st_core::Setup;
-use st_server::{Ears, Engine, Eyes, Identity, Pulse};
+use st_server::{Ears, Engine, Eyes, Identity, Pulse, Returns};
 use tokio::net::TcpListener;
 
 async fn simulator() -> SocketAddr {
@@ -29,8 +29,9 @@ async fn simulator() -> SocketAddr {
     let engine = Engine {
         link: simulator.link,
         ears: Ears::here(simulator.sounds),
-        eyes: Eyes::shut(),
+        eyes: Eyes::to(None, None),
         ndi: None,
+        returns: Returns::here(&simulator.backs),
         pulse: Pulse::pretended(simulator.computer),
     };
     let beside = st_sim::control(simulator.pretend, simulator.pages);
@@ -117,6 +118,25 @@ async fn every_command_works_over_http() {
     let state = state().await;
     assert_eq!((&state["broadcast"]["on"], &state["recording"]["on"]), (&true.into(), &true.into()));
     assert_eq!(state["recording"]["by"], "companion");
+}
+
+/// A command has an answer and makes a change, two small messages. The second one must not wait until the client has
+/// confirmed the first. That takes 40 ms when one command follows another, and nothing when a pause was before it.
+#[tokio::test]
+async fn quick_commands_are_answered_at_once() {
+    let mut page = Client::connect(simulator().await).await;
+    page.hello("page").await;
+    page.until("the state", |_| true).await;
+    let mut lasted = Vec::new();
+    for source in [SourceId::Test, SourceId::Post].into_iter().cycle().take(11) {
+        let asked = Instant::now();
+        page.run("preview", json!({"source": source})).await;
+        page.until("it is in the preview", |state| state.preview == source).await;
+        lasted.push(asked.elapsed());
+    }
+    lasted.sort();
+    // One in the middle, because the computer does something else now and then.
+    assert!(lasted[5] < Duration::from_millis(25), "{lasted:?}");
 }
 
 #[tokio::test]
@@ -299,12 +319,14 @@ async fn it_says_what_goes_out() {
     assert_eq!(first["pictures"]["leftOut"], 0);
     let lost =
         json!({"name": "STREAM-TEST (stream)", "signal": "lost", "receivers": 0, "error": "no nstack"});
-    let trouble = json!({"pictures": {"late": 2, "leftOut": 1}, "ndi": lost});
+    let back = json!({"missing": 3, "late": 2, "damaged": 1, "silentMs": 40, "unseen": 5});
+    let trouble = json!({"pictures": {"late": 2, "leftOut": 1}, "ndi": lost, "back": back});
     assert_eq!(pretend(address, "/sim/outputs", trouble).await, 204);
     let counted = async {
         loop {
             let now = get(address, "/api/v1/outputs").await;
-            if (&now["pictures"]["leftOut"], &now["pictures"]["late"]) == (&json!(1), &json!(2)) {
+            let pictures = (&now["pictures"]["leftOut"], &now["pictures"]["late"]);
+            if pictures == (&json!(1), &json!(2)) && now["back"]["missing"] == 3 {
                 break now;
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -312,7 +334,11 @@ async fn it_says_what_goes_out() {
     };
     let now = tokio::time::timeout(Duration::from_secs(5), counted).await.expect("they are not counted");
     assert_eq!(now["ndi"], lost);
-    assert!(now["pictures"]["leftOutAtMs"].is_u64());
+    assert!(now["pictures"]["leftOutAtMs"].is_u64() && now["back"]["faultAtMs"].is_u64());
+    for (fault, number) in back.as_object().unwrap() {
+        assert_eq!(now["back"][fault], *number, "{fault}");
+    }
+    assert_eq!(now["back"]["from"], "engine", "nothing is broadcast");
     // What is not said stays, and with `null` the program says nothing.
     assert_eq!(pretend(address, "/sim/outputs", json!({})).await, 204);
     assert_eq!(get(address, "/api/v1/outputs").await["ndi"], lost);
@@ -321,7 +347,7 @@ async fn it_says_what_goes_out() {
     // A disk can be larger than any.
     assert_eq!(pretend(address, "/sim/disk/room", json!({"hours": u32::MAX})).await, 204);
     assert_eq!(get(address, "/api/v1/outputs").await["recording"]["freeBytes"], u64::MAX);
-    for body in [json!({"picture": {}}), json!({"pictures": {"lost": 1}}), json!({"ndi": {"name": "x"}})] {
+    for body in [json!({"picture": {}}), json!({"pictures": {"lost": 1}}), json!({"back": {"lost": 1}})] {
         let status = pretend(address, "/sim/outputs", body.clone()).await;
         assert!((400..500).contains(&status), "{body}: {status}");
     }
@@ -333,7 +359,7 @@ async fn it_says_how_the_computer_is() {
     let mut computer = get(address, "/api/v1/computer").await;
     assert_eq!(computer["processor"], json!({"percent": 34, "celsius": 61}));
     let ids: Vec<_> = computer["programs"].as_array().unwrap().iter().map(|it| it["id"].clone()).collect();
-    assert_eq!(ids, ["engine", "out", "ndi", "pages", "view"]);
+    assert_eq!(ids, ["engine", "out", "ndi", "pages", "view", "final"]);
     computer["programs"][3] = json!({"id": "pages", "state": "fails", "restarts": 4});
     computer["card"] = json!({"percent": 97});
     assert_eq!(pretend(address, "/sim/computer", computer.clone()).await, 204);

@@ -18,7 +18,7 @@ use rig_service::{CONTRACT, Machine, PowerState, etag, if_match_allows, machine_
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use st_api::{
-    AlertCode, Ask, Changed, Failed, NdiOutput, Program, ProgramId, Runs, Settings, Signal, State,
+    Alert, AlertCode, Ask, Changed, Failed, NdiOutput, Program, ProgramId, Runs, Settings, Signal, State,
     StreamerApi,
 };
 use tokio::time::timeout;
@@ -119,15 +119,23 @@ impl Health {
     }
 }
 
+/// An outage is an alert already.
+fn has_to_come_back(alerts: &[Alert]) -> bool {
+    !alerts.iter().any(|alert| alert.code == AlertCode::BroadcastDown)
+}
+
 async fn status(Shared(rig): Shared<App>, secure: Option<Extension<Secure>>) -> Json<Status> {
     // Each says within a second that it knows nothing, and whoever asks for this waits for two.
     let counts = &rig.counts;
     let (engine, programs, ndi) = tokio::join!(counts.link.watch(), counts.pulse.programs(), counts.ndi());
+    // Without an engine nothing comes back.
+    let back =
+        counts.returns.trouble(engine.as_ref().is_ok_and(|watch| has_to_come_back(&watch.state.alerts)));
     let (mut health, mut problems) = match engine {
         Ok(watch) => look(&watch.state),
         Err(failed) => (Health::Bad, vec![format!("Streamer neodpovedá: {}", failed.error.message)]),
     };
-    let beside = beside(&programs, ndi.as_ref().map(Option::as_ref));
+    let beside = beside(&programs, ndi.as_ref().map(Option::as_ref), back);
     if !beside.is_empty() {
         health = health.max(Health::Warn);
         problems.extend(beside);
@@ -166,8 +174,9 @@ fn look(state: &State) -> (Health, Vec<String>) {
     (worst.unwrap_or(Health::Ok), state.alerts.iter().map(|alert| alert.text.clone()).collect())
 }
 
-/// What is wrong beside the engine, which hears nothing of it. `ndi` is as in [`Counts::ndi`].
-fn beside(programs: &[Program], ndi: Option<Option<&NdiOutput>>) -> Vec<String> {
+/// What is wrong beside the engine, which hears nothing of it. `ndi` is as in [`Counts::ndi`], and `back` is what is wrong
+/// with the output that comes back.
+fn beside(programs: &[Program], ndi: Option<Option<&NdiOutput>>, back: Option<&str>) -> Vec<String> {
     let how = |it: &Program| match it.state {
         Runs::Fails => Some("padá a spúšťa sa znova"),
         // It is not the first start, and perhaps none succeeds.
@@ -182,6 +191,7 @@ fn beside(programs: &[Program], ndi: Option<Option<&NdiOutput>>) -> Vec<String> 
             ProgramId::Ndi => "NDI",
             ProgramId::Pages => "stránky PRE a POST",
             ProgramId::View => "živý obraz na stránke",
+            ProgramId::Final => "kontrolu výstupu",
             ProgramId::Unknown => return None,
         };
         Some(format!("Program pre {what} ({}) {}", unit(it.id), how(it)?))
@@ -190,17 +200,17 @@ fn beside(programs: &[Program], ndi: Option<Option<&NdiOutput>>) -> Vec<String> 
     if programs.is_empty() {
         problems.push("Nedá sa zistiť, ako bežia programy streamera".into());
     }
-    // It is said once why NDI does not go.
-    if programs.iter().any(|it| it.id == ProgramId::Ndi && how(it).is_some()) {
-        return problems;
-    }
-    problems.extend(match ndi {
+    // It is said once why something does not go.
+    let is_told = |id| programs.iter().any(|it| it.id == id && how(it).is_some());
+    let ndi = match ndi {
         Some(None) => Some("NDI neodpovedá".into()),
         Some(Some(it)) if it.signal != Signal::Ok => {
             Some(format!("NDI nejde: {}", it.error.as_deref().unwrap_or("nevedno prečo")))
         }
         _ => None,
-    });
+    };
+    problems.extend(ndi.filter(|_| !is_told(ProgramId::Ndi)));
+    problems.extend(back.filter(|_| !is_told(ProgramId::Final)).map(String::from));
     problems
 }
 
@@ -384,14 +394,17 @@ async fn sources() -> Json<Value> {
 
 #[cfg(test)]
 mod tests {
+    use st_beside::back::backs;
+
     use super::*;
-    use crate::Pulse;
+    use crate::{Pulse, Returns};
 
     /// Whoever asks for it gives up after two seconds, and then says that streamer is gone.
     #[tokio::test]
     async fn a_status_comes_while_the_graphics_card_and_the_engine_hang() {
         let (link, _requests) = Link::new();
-        let counts = Counts { link, ndi: None, pulse: Pulse::stuck().await };
+        let returns = Returns::here(&backs());
+        let counts = Counts { link, ndi: None, returns, pulse: Pulse::stuck().await };
         let rig = Rig { version: "1".into(), run_id: "1".into(), identity: Identity::named("x"), counts };
         let status = status(Shared(Arc::new(rig)), None);
         let Json(status) =
@@ -401,9 +414,17 @@ mod tests {
     }
 
     #[test]
+    fn in_an_outage_nobody_waits_for_the_output() {
+        let of = |code| Alert { code, source: None, text: "x".into() };
+        let (down, other) = (of(AlertCode::BroadcastDown), of(AlertCode::RecordingFailed));
+        assert!(has_to_come_back(&[]) && has_to_come_back(std::slice::from_ref(&other)));
+        assert!(!has_to_come_back(&[other, down]));
+    }
+
+    #[test]
     fn a_program_is_named_when_it_does_not_run() {
         let with = |state, restarts| vec![Program { id: ProgramId::Pages, state, since_ms: None, restarts }];
-        let of = |programs: Vec<Program>| beside(&programs, None);
+        let of = |programs: Vec<Program>| beside(&programs, None, None);
         let falls = ["Program pre stránky PRE a POST (streamer-pages.service) padá a spúšťa sa znova"];
         assert_eq!(of(with(Runs::Fails, 1)), falls);
         assert_eq!(of(with(Runs::Starts, 1)), falls, "no start may succeed");
@@ -418,14 +439,17 @@ mod tests {
     }
 
     #[test]
-    fn it_is_said_once_why_ndi_does_not_go() {
+    fn it_is_said_once_why_something_does_not_go() {
         let of = |id, state| {
             let program = Program { id, state, since_ms: None, restarts: 0 };
-            beside(&[program], Some(None))
+            beside(&[program], Some(None), Some("nič sa nevracia"))
         };
-        assert_eq!(of(ProgramId::Ndi, Runs::Runs), ["NDI neodpovedá"]);
-        assert_eq!(of(ProgramId::Ndi, Runs::Off), ["Program pre NDI (streamer-ndi.service) nebeží"]);
-        let both = of(ProgramId::Pages, Runs::Off);
-        assert_eq!(both.len(), 2, "that is another one: {both:?}");
+        let (ndi, back) = ("NDI neodpovedá", "nič sa nevracia");
+        assert_eq!(of(ProgramId::Ndi, Runs::Runs), [ndi, back]);
+        assert_eq!(of(ProgramId::Ndi, Runs::Off), ["Program pre NDI (streamer-ndi.service) nebeží", back]);
+        let of_final = of(ProgramId::Final, Runs::Off);
+        assert_eq!(of_final, ["Program pre kontrolu výstupu (streamer-final.service) nebeží", ndi]);
+        let all = of(ProgramId::Pages, Runs::Off);
+        assert_eq!(all.len(), 3, "that is another one: {all:?}");
     }
 }

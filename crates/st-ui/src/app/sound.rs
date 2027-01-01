@@ -126,6 +126,13 @@ impl Hearing {
         self.rules.with(Listen::is_on).then(|| self.side.get())
     }
 
+    /// The time of this one that is heard now, in ms since 1970 by the clock of the pictures. Nothing while it does not
+    /// sound.
+    pub fn time(self, side: Side) -> Option<f64> {
+        let sounds = self.rules.with_untracked(Listen::is_on) && self.side.get_untracked() == side;
+        sounds.then(play::heard).flatten()
+    }
+
     /// Nothing is in the way, as far as it is known.
     fn is_well(self) -> bool {
         self.rules.with(|rules| words::unheard(rules.phase()).is_none())
@@ -185,7 +192,7 @@ impl Hearing {
         let Some(mut line) = Line::open(path) else { return };
         while let Some(message) = line.next().await {
             if let Message::Bytes(packet) = &message {
-                play::feed(packet);
+                play::feed_timed(packet);
             }
             // Fifty come in a second, and the page is drawn again only when something is new.
             let mut acts = Vec::new();

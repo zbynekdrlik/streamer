@@ -1,6 +1,6 @@
 //! What people read, in Slovak.
 
-use st_api::{ErrorCode, StreamerApi, Warning};
+use st_api::{ErrorCode, OutputBack, StreamerApi, Warning};
 use wstack_listen::rules::Phase;
 use wstack_state::page::Notice;
 use wstack_view::rules::Why;
@@ -23,9 +23,6 @@ pub fn notice(notice: Notice<'_, StreamerApi>) -> String {
     };
     words.into()
 }
-
-/// Somebody pressed Fade or Cut, and nobody has chosen anything for it.
-pub const CHOOSE_FIRST: &str = "Najprv vyber, čo má ísť do programu";
 
 /// While nothing came yet.
 pub fn waiting(is_off: bool) -> &'static str {
@@ -84,6 +81,33 @@ pub fn plural(count: u64, [one, few, many]: [&'static str; 3]) -> &'static str {
 pub fn missed(pictures: u64) -> String {
     let verb = plural(pictures, ["chýbal", "chýbali", "chýbalo"]);
     format!("{verb} {pictures} {}", plural(pictures, ["obraz", "obrazy", "obrazov"]))
+}
+
+/// What a viewer saw and heard of the output, such as `bez chyby` and `3 zlé obrazy`. Whoever has not looked all the time
+/// cannot say that there was no fault.
+pub fn output(back: &OutputBack, has_looked: bool) -> String {
+    let pictures = back.missing + back.late + back.damaged;
+    match pictures {
+        0 if back.silent_ms == 0 && has_looked => "bez chyby".into(),
+        0 if back.silent_ms == 0 => "chybu nevidno".into(),
+        0 => "výpadok zvuku".into(),
+        _ => format!("{pictures} {}", plural(pictures, ["zlý obraz", "zlé obrazy", "zlých obrazov"])),
+    }
+}
+
+/// What was wrong with it, each fault by itself.
+pub fn faults(back: &OutputBack) -> Vec<String> {
+    let late = plural(back.late, ["meškal", "meškali", "meškalo"]);
+    let damaged = plural(back.damaged, ["poškodený bol", "poškodené boli", "poškodených bolo"]);
+    let missing = plural(back.missing, ["chýbal", "chýbali", "chýbalo"]);
+    let all = [(missing, back.missing), (late, back.late), (damaged, back.damaged)];
+    let pictures = all.into_iter().filter(|(_, many)| *many > 0).map(|(verb, many)| format!("{verb} {many}"));
+    pictures.chain((back.silent_ms > 0).then(|| format!("chýbalo {}", sound(48 * back.silent_ms)))).collect()
+}
+
+/// So many pictures of the output had no time on this computer, which is nothing that a viewer sees.
+pub fn unseen(pictures: u64) -> String {
+    format!("PGM vynechalo {pictures}, lebo počítač nestíhal")
 }
 
 /// How long so many samples of the sound last.
@@ -197,6 +221,15 @@ pub fn no_picture(why: Why, detail: &str, is_long: bool) -> Option<String> {
         Why::Stalled => "Živý obraz stojí",
     };
     Some(words.into())
+}
+
+/// The same for what goes out, which comes from another program.
+pub fn no_output(why: Why, detail: &str, is_long: bool) -> Option<String> {
+    match why {
+        Why::NoProgram => Some("Kontrola výstupu na počítači nie je spustená".into()),
+        Why::NoWriter => Some("Výstup sa nevracia".into()),
+        _ => no_picture(why, detail, is_long),
+    }
 }
 
 /// Why nothing is heard in this browser. `None` while it plays or begins to.

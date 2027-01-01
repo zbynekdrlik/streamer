@@ -4,8 +4,8 @@ use std::mem::take;
 use crate::{Packet, Picture, Sound, h264};
 
 /// Samples for one picture, and in a millisecond.
-const SAMPLES: i64 = 1600;
-const MS: i64 = 48;
+pub(crate) const SAMPLES: i64 = 1600;
+pub(crate) const MS: i64 = 48;
 
 /// So much sound waits for the first picture: a little more than there is in the two seconds between two key pictures.
 /// What is older can only be from before it.

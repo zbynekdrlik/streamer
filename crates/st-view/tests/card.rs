@@ -3,6 +3,7 @@
 use std::io::{ErrorKind, Read};
 use std::os::unix::net::UnixStream;
 use std::process::{Child, Command};
+use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -16,6 +17,7 @@ use st_card::card_share::ShareName;
 use st_card::{Both, Held, Shelf};
 use st_engine::{Maker, OnCard, Pictures, Shown};
 use st_picture::{Picture, Size};
+use st_send::Queue;
 use wstack_view::message::Message;
 
 const SOON: Duration = Duration::from_secs(20);
@@ -43,13 +45,14 @@ fn message(socket: &mut UnixStream, rest: &mut Vec<u8>) -> Option<Vec<u8>> {
 }
 
 #[test]
-fn a_page_gets_what_goes_out_the_preview_and_the_sources() {
+fn a_page_gets_the_preview_and_the_sources() {
     let folder = tempfile::tempdir().unwrap();
     let name = ShareName::under(folder.path(), "streamer/page").unwrap();
     let size = Size::new(1920, 1080).unwrap();
     let both = Both::open(&Choice::Best).expect("a card that computes and encodes H.264");
     let offer = both.offer(size, &name, None).unwrap();
-    let mut maker = OnCard::new(&both, size, 19_000_000, Default::default(), Some(offer), None).unwrap();
+    let mut maker =
+        OnCard::new(&both, size, 19_000_000, <[Arc<Queue>; 2]>::default().into(), Some(offer), None).unwrap();
     let shelf = Shelf::new(both.card(), size, 3).unwrap();
     let flat = |grey: u8| -> Held {
         let (y, c) = (vec![grey; 1920 * 1080], vec![128; 960 * 1080]);
@@ -79,14 +82,13 @@ fn a_page_gets_what_goes_out_the_preview_and_the_sources() {
         while let Some(message) = message(&mut server, &mut rest) {
             let Message::Picture(head, stream) = Message::decode(&message).unwrap() else { continue };
             assert_eq!((head.width, head.height, head.key), (VIEW.0 as u16, VIEW.1 as u16, seen == 0));
-            assert!((0..1_000_000_000).contains(&(head.encoded_ns - head.grid_ns)), "{head:?}");
+            assert_eq!(head.grid_ns, 33_333_300, "the time of its slot");
             let picture = decoder.decode(stream).unwrap().expect("a picture for each message");
             let is = |part: Part, grey: u8| {
                 let (x, y) = (part.left + part.width / 2, part.top + part.height / 2);
                 let found = picture.y()[y as usize * picture.strides().0 + x as usize];
                 assert!(found.abs_diff(grey) <= 2, "{seen}: {part:?} is {found} and not {grey}");
             };
-            is(Part::PROGRAM, 60);
             is(Part::PREVIEW, 180);
             for (source, grey) in SourceId::ALL.into_iter().zip([60, 120, 180, 16]) {
                 is(Part::of(source).unwrap(), grey);

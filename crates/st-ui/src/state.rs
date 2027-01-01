@@ -3,8 +3,8 @@
 use std::cmp::Ordering;
 
 use st_api::{
-    AlertCode, Computer, Inputs, Load, OnAir, Outputs, PictureInput, Program, ProgramId, Quality, Resends,
-    Runs, Second, Settings, Signal, SourceId, State, Writing,
+    AlertCode, BackFrom, Computer, Inputs, Load, OnAir, OutputBack, Outputs, PictureInput, Program,
+    ProgramId, Quality, Resends, Runs, Second, Settings, Signal, SourceId, State, Writing,
 };
 
 use crate::control::{Mood, signal};
@@ -372,7 +372,36 @@ pub fn departs(state: &State, sent: &Sent, now_ms: u64, at: At<'_>) -> Vec<Fact>
         let fact = Fact::new(mood, "Spojenie s restreamerom", says);
         fact.about("či všetko odíde hneď").more(more).told(!is_live)
     });
-    [Some(broadcast), Some(recording), Some(ndi), Some(pictures), way].into_iter().flatten().collect()
+    let output = outputs.map(|it| output(state, it.back.as_ref(), now_ms, at));
+    let all = [Some(broadcast), Some(recording), Some(ndi), Some(pictures), way, output];
+    all.into_iter().flatten().collect()
+}
+
+/// What the viewers get, which streamer takes back and plays.
+fn output(state: &State, back: Option<&OutputBack>, now_ms: u64, at: At<'_>) -> Fact {
+    let fact = |mood, says: String| Fact::new(mood, "Výstup", says);
+    let Some(it) = back else { return fact(Mood::Bad, "kontrola neodpovedá".into()) };
+    let about = match it.from {
+        Some(BackFrom::Engine) => "priamo z kódovania, nevysiela sa",
+        _ => "ako ho dostáva divák, späť z restreamera",
+    };
+    if it.from.is_none() {
+        // In an outage nothing can come back.
+        let is_told = has_alert(state, AlertCode::BroadcastDown, None);
+        return fact(Mood::Bad, "nevracia sa".into()).about(about).told(is_told);
+    }
+    let is_new = |at: Option<u64>| at.is_some_and(|last| now_ms.saturating_sub(last) < FORGIVEN_MS);
+    let has_looked = !is_new(it.unseen_at_ms);
+    let mood = match is_new(it.fault_at_ms) {
+        true => Mood::Bad,
+        false if has_looked => Mood::Good,
+        false => Mood::Off,
+    };
+    let last = it.fault_at_ms.map(|last| format!("naposledy {}", words::on(&at(last))));
+    let unseen = (it.unseen > 0).then(|| words::unseen(it.unseen));
+    let more: Vec<_> = words::faults(it).into_iter().chain(last).chain(unseen).collect();
+    // As with a picture that was left out: once is over, and it is seen in the picture itself.
+    fact(mood, words::output(it, has_looked)).about(about).more(more.join(", ")).told(true)
 }
 
 /// When more than this waits to be sent, the way is too slow. At 2 s pictures are left out.
@@ -511,7 +540,8 @@ pub fn programs(computer: Option<&Computer>, at: At<'_>) -> Vec<Fact> {
     let engine = one("Obraz a vysielanie", ProgramId::Engine);
     let pages = one("Stránky PRE a POST", ProgramId::Pages);
     let view = one("Živý obraz na tejto stránke", ProgramId::View);
-    [engine, both, pages, view].into_iter().flatten().collect()
+    let output = one("Kontrola výstupu", ProgramId::Final);
+    [engine, both, pages, view, output].into_iter().flatten().collect()
 }
 
 /// Two on one line. When it is not the same with both, it is about the one that is worse.

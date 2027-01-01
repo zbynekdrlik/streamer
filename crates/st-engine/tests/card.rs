@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 use std::thread::sleep;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use grid_source::Slot;
 use openh264::decoder::Decoder;
@@ -35,9 +35,15 @@ async fn what_is_shown_comes_out_of_the_queue() {
     queue.open();
     let sights = sights();
     let mut network = sights.subscribe();
-    let mut maker =
-        OnCard::new(&both, size, 2_000_000, [Arc::clone(&queue), Arc::default()], None, Some(sights.clone()))
-            .unwrap();
+    let mut maker = OnCard::new(
+        &both,
+        size,
+        2_000_000,
+        [Arc::clone(&queue), Arc::default()].into(),
+        None,
+        Some(sights.clone()),
+    )
+    .unwrap();
     let fade = |passed| Some(Fade { to: Pro, passed, all: 4 });
     let shown = [
         (Shown::only(Post), 16),
@@ -77,11 +83,11 @@ fn the_page_has_a_picture_while_somebody_takes_it() {
     let folder = tempfile::tempdir().unwrap();
     let name = ShareName::under(folder.path(), "page").unwrap();
     let offer = both.offer(size, &name, None).unwrap();
-    let mut maker = OnCard::new(&both, size, 2_000_000, Default::default(), Some(offer), None).unwrap();
+    let mut maker =
+        OnCard::new(&both, size, 2_000_000, <[Arc<Queue>; 2]>::default().into(), Some(offer), None).unwrap();
     maker.make(1, Slot(1), NOTHING, Shown::only(Pre), Post, true).unwrap();
     let seen = ShareReader::connect(&name).unwrap();
     assert_eq!(seen.offered(), 0, "nobody was there for the first one");
-    let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() as i64;
     let end = Instant::now() + Duration::from_secs(20);
     for number in 2.. {
         maker.make(number, Slot(1), NOTHING, Shown::only(Pre), Post, false).unwrap();
@@ -91,8 +97,7 @@ fn the_page_has_a_picture_while_somebody_takes_it() {
         assert!(Instant::now() < end, "only {} pictures", seen.offered());
         sleep(Duration::from_millis(33));
     }
-    let due = seen.newest().unwrap().grid_ns;
-    assert!((0..30_000_000_000).contains(&(due - before)), "{due} is not a time soon after {before}");
+    assert_eq!(seen.newest().unwrap().grid_ns, 33_333_300, "the time of its slot");
     drop(maker);
     assert!(ShareReader::connect(&name).is_err(), "it goes with the maker");
 }
@@ -105,7 +110,8 @@ fn the_page_gets_nothing_while_the_broadcast_is_behind() {
     let folder = tempfile::tempdir().unwrap();
     let name = ShareName::under(folder.path(), "page").unwrap();
     let offer = both.offer(size, &name, None).unwrap();
-    let mut maker = OnCard::new(&both, size, 19_000_000, Default::default(), Some(offer), None).unwrap();
+    let mut maker =
+        OnCard::new(&both, size, 19_000_000, <[Arc<Queue>; 2]>::default().into(), Some(offer), None).unwrap();
     let seen = ShareReader::connect(&name).unwrap();
     let mut offered = Vec::new();
     for number in 0..12 {

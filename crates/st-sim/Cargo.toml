@@ -35,6 +35,7 @@ opus = "0.4"
 serde_json.workspace = true
 tempfile.workspace = true
 tokio-tungstenite.workspace = true
+wstack-listen.workspace = true
 
 [lints]
 workspace = true

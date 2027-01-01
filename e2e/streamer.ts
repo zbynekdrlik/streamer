@@ -84,9 +84,19 @@ export class Streamer {
     await this.ask('PUT', `/sim/${what}`, { works });
   }
 
-  /** Begins to give the live picture. */
+  /** Begins to give the live picture of the preview and the sources. */
   async card(): Promise<Card> {
-    return Card.at(path.join(this.folder, 'view.sock'));
+    return Card.at(path.join(this.folder, 'view.sock'), 'live-picture.h264', [1280, 900]);
+  }
+
+  /** Begins to give what goes out. */
+  async output(): Promise<Card> {
+    return Card.at(path.join(this.folder, 'output.sock'), 'live-program.h264', [1920, 1080]);
+  }
+
+  /** The same with so few points that a browser has them at once, also where no card decodes them. It can flash. */
+  async light(): Promise<Card> {
+    return Card.at(path.join(this.folder, 'output.sock'), 'live-small.h264', [320, 180]);
   }
 
   private async ask(method: string, where: string, body: object): Promise<void> {
@@ -99,17 +109,31 @@ export class Streamer {
   }
 }
 
-/** What `streamer-view` does: gives a picture that it has encoded, always the same one here. */
+/** What `streamer-view` and `streamer-final` do: give a picture that they have encoded, always the same one here. */
 export class Card {
   private readonly open = new Set<Socket>();
   /** One for the whole picture and one for that in fewer bits, which a page gets when its line or its computer is slow. */
   private readonly servers: Server[];
 
-  private constructor(private readonly picture: Buffer) {
+  /** With `false` it has no picture to give: nobody writes one. */
+  private isWritten = true;
+
+  /** The next pictures belong to a slot that begins so many ms from now. */
+  ahead = 0;
+  /** So many of the next ones are another one. */
+  private flashes = 0;
+
+  private constructor(
+    private readonly picture: Buffer,
+    private readonly flashed: Buffer,
+    private readonly size: readonly [number, number],
+  ) {
     const serve = (socket: Socket) => {
       this.open.add(socket);
       let number = 0n;
-      const again = setInterval(() => socket.write(this.message((number += 1n))), 1000 / 30);
+      const again = setInterval(() => {
+        if (this.isWritten) socket.write(this.message((number += 1n)));
+      }, 1000 / 30);
       // It has nothing to answer.
       socket.on('data', () => {});
       socket.on('error', () => {});
@@ -117,14 +141,14 @@ export class Card {
         clearInterval(again);
         this.open.delete(socket);
       });
-      const live = Buffer.from([2, 1, LIVE]);
-      socket.write(Buffer.concat([length(live), live]));
+      socket.write(says(this.isWritten ? LIVE : NO_WRITER));
     };
     this.servers = [createServer(serve), createServer(serve)];
   }
 
-  static async at(socket: string): Promise<Card> {
-    const card = new Card(await readFile(path.join(import.meta.dirname, 'live-picture.h264')));
+  static async at(socket: string, picture: string, size: readonly [number, number]): Promise<Card> {
+    const read = (name: string) => readFile(path.join(import.meta.dirname, name));
+    const card = new Card(await read(picture), await read('live-flash.h264'), size);
     for (const [n, at] of [socket, socket.replace('.sock', '-small.sock')].entries()) {
       await new Promise<void>((resolve) => card.servers[n]!.listen(at, resolve));
     }
@@ -136,6 +160,17 @@ export class Card {
     return this.open.size;
   }
 
+  /** Whether there is a picture. */
+  writes(isWritten: boolean): void {
+    this.isWritten = isWritten;
+    for (const socket of this.open) socket.write(says(isWritten ? LIVE : NO_WRITER));
+  }
+
+  /** Is white for a third of a second. Only of a light one. */
+  flash(): void {
+    this.flashes = 10 * this.takers;
+  }
+
   close(): void {
     for (const server of this.servers) server.close();
     for (const socket of this.open) socket.destroy();
@@ -144,19 +179,28 @@ export class Card {
   /** As in `message.rs` of wstack-view. */
   private message(number: bigint): Buffer {
     const head = Buffer.alloc(32);
-    const now = BigInt(Date.now()) * 1_000_000n;
+    const now = BigInt(Date.now() + this.ahead) * 1_000_000n;
     head.set([1, 1, 1, 1]);
-    head.writeUInt16LE(1280, 4);
-    head.writeUInt16LE(1620, 6);
+    head.writeUInt16LE(this.size[0], 4);
+    head.writeUInt16LE(this.size[1], 6);
     head.writeBigUInt64LE(number, 8);
     head.writeBigInt64LE(now, 16);
     head.writeBigInt64LE(now, 24);
-    const whole = Buffer.concat([head, this.picture]);
+    const isFlash = this.flashes > 0;
+    this.flashes -= Number(isFlash);
+    const whole = Buffer.concat([head, isFlash ? this.flashed : this.picture]);
     return Buffer.concat([length(whole), whole]);
   }
 }
 
+/** The states of wstack-view. */
+const NO_WRITER = 2;
 const LIVE = 5;
+
+function says(state: number): Buffer {
+  const message = Buffer.from([2, 1, state]);
+  return Buffer.concat([length(message), message]);
+}
 
 function length(message: Buffer): Buffer {
   const length = Buffer.alloc(4);
@@ -172,14 +216,15 @@ export const test = base.extend<{ givesPicture: boolean; streamer: Streamer; pre
   /** With a finger where the device has a touch screen, else with the mouse. */
   press: async ({ hasTouch }, use) => use((what) => (hasTouch ? what.tap() : what.click())),
 
-  /** Whether there is a program for the live picture. It is `streamer.card`, and it does not run yet. */
+  /** Whether there are programs for the live pictures. They are `streamer.card` and `streamer.output`, and do not run yet. */
   givesPicture: [false, { option: true }],
 
   streamer: async ({ givesPicture }, use) => {
     // The way to a socket has to be short.
     const folder = await mkdtemp(path.join(tmpdir(), 'st-e2e-'));
     const args = ['--listen', '127.0.0.1:0', '--box', 'stream-test', '--fade-ms', '1500'];
-    if (givesPicture) args.push('--view', path.join(folder, 'view.sock'));
+    const at = (socket: string) => path.join(folder, socket);
+    if (givesPicture) args.push('--view', at('view.sock'), '--program-view', at('output.sock'));
     const child = spawn(program, args, { env: { ...process.env, RUST_LOG: 'info' }, stdio: ['ignore', 'pipe', 'inherit'] });
     const address = await new Promise<string>((resolve, reject) => {
       child.on('error', reject);

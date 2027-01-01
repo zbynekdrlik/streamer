@@ -11,6 +11,8 @@ use super::{Ears, Inner};
 
 /// For whoever listens while there is nothing.
 const NO_SOUND: &str = "Zvuk neprichádza, streamer neodpovedá";
+/// The same for what goes out.
+const NO_OUTPUT: &str = "Zvuk výstupu sa nevracia";
 
 /// A page only answers pings and says goodbye.
 const LONGEST: usize = 1024;
@@ -18,13 +20,13 @@ const LONGEST: usize = 1024;
 /// Beside the rest of the API, which describes only what is asked for with a request.
 pub(super) fn routes(ears: Ears) -> Router {
     let levels = async |State(ears): State<Ears>, page: WebSocketUpgrade| {
-        show(page, ears, |inner| &inner.levels, Message::Text, "{}")
+        show(page, ears, |it| (&it.levels, &it.preview.is_there), Message::Text, "{}")
     };
     let program = async |State(ears): State<Ears>, page: WebSocketUpgrade| {
-        show(page, ears, |inner| &inner.program, Message::Binary, NO_SOUND)
+        show(page, ears, |it| (&it.program.packets, &it.program.is_there), Message::Binary, NO_OUTPUT)
     };
     let preview = async |State(ears): State<Ears>, page: WebSocketUpgrade| {
-        show(page, ears, |inner| &inner.preview, Message::Binary, NO_SOUND)
+        show(page, ears, |it| (&it.preview.packets, &it.preview.is_there), Message::Binary, NO_SOUND)
     };
     Router::new()
         .route("/levels", get(levels))
@@ -33,17 +35,19 @@ pub(super) fn routes(ears: Ears) -> Router {
         .with_state(ears)
 }
 
-/// Gives a page one of the three. `nothing` is said while the engine gives nothing.
+/// What a page follows, and whether anything of it comes.
+pub(super) type What<T> = fn(&Inner) -> (&broadcast::Sender<T>, &watch::Sender<bool>);
+
+/// Gives a page one of the three. `nothing` is said while nothing of it comes.
 fn show<T: Clone + Send + 'static>(
     page: WebSocketUpgrade,
     ears: Ears,
-    what: fn(&Inner) -> &broadcast::Sender<T>,
+    what: What<T>,
     message: fn(T) -> Message,
     nothing: &'static str,
 ) -> Response {
     page.max_message_size(LONGEST).max_frame_size(LONGEST).on_upgrade(move |page| async move {
-        let is_there = ears.0.is_there.subscribe();
-        let follows = ears.follow(what);
+        let (follows, is_there) = ears.follow(what);
         // It ends with the page, which is no fault.
         let _ = tell(page, follows, is_there, message, nothing).await;
     })

@@ -8,12 +8,13 @@ use axum::extract::State as Shared;
 use st_api::{Ask, Computer, Failed, Inputs, NdiOutput, Outputs, StreamerApi};
 use wstack_state::Link;
 
-use crate::{Ndi, Pulse};
+use crate::{Ndi, Pulse, Returns};
 
 #[derive(Clone)]
 pub(crate) struct Counts {
     pub link: Link<StreamerApi>,
     pub ndi: Option<Ndi>,
+    pub returns: Returns,
     pub pulse: Pulse,
 }
 
@@ -34,6 +35,7 @@ impl Counts {
         if let Some(ndi) = &self.ndi {
             outputs.ndi = ndi.now();
         }
+        outputs.back = self.returns.now();
         Ok(outputs)
     }
 

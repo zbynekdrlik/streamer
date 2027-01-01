@@ -8,10 +8,11 @@ slow-timeout = { period = "10s", terminate-after = 3 }
 alone = { max-threads = 1 }
 
 [[profile.default.overrides]]
-filter = 'binary(card) | (package(st-engine) & binary(program))'
+filter = 'binary(card) | (package(/^st-(engine|final)$/) & binary(program))'
 test-group = 'alone'
 
-# These two compute whole pictures in 4K on the processor, to compare them with those of a real card.
+# The first two compute whole pictures in 4K on the processor, to compare them with those of a real card. The third sees
+# one fault of a broadcast after the other, with whole seconds between them.
 [[profile.default.overrides]]
-filter = 'binary(encoder) | binary(offer)'
+filter = 'binary(encoder) | binary(offer) | (package(st-final) & binary(program))'
 slow-timeout = { period = "60s", terminate-after = 3 }

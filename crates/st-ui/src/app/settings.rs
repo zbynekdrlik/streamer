@@ -58,7 +58,7 @@ impl Told {
 
 #[component]
 pub fn Settings() -> impl IntoView {
-    let live = Live::new();
+    let live = Live::sources();
     let [pages, cut, tape, sound] = [(); 4].map(|()| Told::new());
     let [pre, post] = [live.canvas(SourceId::Pre), live.canvas(SourceId::Post)];
     live.start();

@@ -8,6 +8,7 @@ use axum::routing::{get, put};
 use axum::{Json, Router};
 use serde::{Deserialize, Deserializer, Serialize};
 use st_api::{Computer, NdiOutput, Signal, SourceId};
+use st_beside::back::Counts as Faults;
 use st_beside::pages::Wants;
 use tokio::sync::{mpsc, watch};
 
@@ -52,6 +53,18 @@ struct TroubleBody {
     /// `null` is a `streamer-ndi` that says nothing.
     #[serde(deserialize_with = "said")]
     ndi: Option<Option<NdiOutput>>,
+    back: TroubleBack,
+}
+
+/// What is wrong with the output that comes back.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+struct TroubleBack {
+    missing: u32,
+    late: u32,
+    damaged: u32,
+    silent_ms: u32,
+    unseen: u32,
 }
 
 #[derive(Default, Deserialize)]
@@ -107,8 +120,16 @@ pub fn router(control: Control, pages: watch::Receiver<Wants>) -> Router {
         pretend(&control, Pretended::Missing(missing)).await
     };
     let outputs = async |State(control): State<Control>, Json(body): Json<TroubleBody>| {
-        let TroubleBody { pictures: TroublePictures { late, left_out }, ndi } = body;
-        pretend(&control, Pretended::Trouble(Trouble { late, left_out, ndi })).await
+        let TroubleBody { pictures: TroublePictures { late, left_out }, ndi, back } = body;
+        let back = Faults {
+            pictures: 0,
+            missing: back.missing.into(),
+            late: back.late.into(),
+            damaged: back.damaged.into(),
+            silent: 48 * u64::from(back.silent_ms),
+            unseen: back.unseen.into(),
+        };
+        pretend(&control, Pretended::Trouble(Trouble { late, left_out, ndi, back })).await
     };
     let computer = async |State(control): State<Control>, Json(body): Json<Computer>| {
         pretend(&control, Pretended::Computer(body)).await

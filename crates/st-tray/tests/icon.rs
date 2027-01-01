@@ -7,7 +7,7 @@ use std::time::Duration;
 use st_api::Settings;
 use st_beside::sound::sounds;
 use st_core::Setup;
-use st_server::{Ears, Engine, Eyes, Identity, Pulse};
+use st_server::{Ears, Engine, Eyes, Identity, Pulse, Returns};
 use st_sim::{Pretended, Simulator};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::TcpListener;
@@ -37,8 +37,9 @@ async fn streamer() -> (Simulator, String) {
     let engine = Engine {
         link: simulator.link.clone(),
         ears: Ears::here(sounds()),
-        eyes: Eyes::shut(),
+        eyes: Eyes::to(None, None),
         ndi: None,
+        returns: Returns::here(&simulator.backs),
         pulse: Pulse::pretended(simulator.computer.clone()),
     };
     let beside = st_sim::control(simulator.pretend.clone(), simulator.pages.clone());

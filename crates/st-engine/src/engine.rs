@@ -9,6 +9,7 @@ use st_api::{
 use st_beside::pages::Wants;
 use st_beside::reel::Room;
 use st_beside::sound::{Heard, Sounds};
+use st_beside::written::Writings;
 use st_core::{News, Now, Wanted};
 use st_desk::{Counts, Desk};
 use st_send::{Packet, Queue, Sound};
@@ -17,6 +18,7 @@ use tokio::sync::{mpsc, watch};
 use tracing::error;
 use wstack_state::Request;
 
+use crate::packets::Packets;
 use crate::shown::{Shown, Watcher};
 
 /// A key picture comes at least every two seconds.
@@ -109,6 +111,10 @@ pub struct Out {
     pub pages: watch::Sender<Wants>,
     /// `st_beside::serve` is at its other end.
     pub sounds: Sounds,
+    /// All that is encoded, for whoever shows it. `st_beside::serve` is at its other end, too.
+    pub writings: Writings,
+    /// Where the broadcast goes, with the name that it has there. They are told of it.
+    pub to: Arc<str>,
     /// So many slots after its own one what a slot has goes out. Whoever takes it live is told of that one.
     pub late: u64,
     /// How wide and how high the picture is.
@@ -120,9 +126,14 @@ pub struct Out {
 }
 
 impl Out {
-    /// For whoever encodes: each packet goes to both.
-    pub fn queues(&self) -> [Arc<Queue>; 2] {
-        [Arc::clone(&self.air.queue), Arc::clone(&self.reel.queue)]
+    /// For whoever encodes.
+    pub fn packets(&self) -> Packets {
+        Packets {
+            queues: [Arc::clone(&self.air.queue), Arc::clone(&self.reel.queue)],
+            writings: self.writings.clone(),
+            wanted: self.air.wanted.subscribe(),
+            to: Arc::clone(&self.to),
+        }
     }
 }
 
@@ -211,7 +222,9 @@ impl<S: Sources, M: Maker<S::Picture>> Counts for Counted<'_, S, M> {
                 free_bytes: room.and_then(|room| room.free),
                 left_out: reel.queue.left_out(),
             },
+            // Others know how these go.
             ndi: None,
+            back: None,
         }
     }
 }
@@ -222,6 +235,7 @@ pub struct Engine<S, M> {
     sources: S,
     maker: M,
     aac: Aac,
+    packets: Packets,
     out: Out,
     watcher: Watcher,
     /// The number of the first picture, and when it was made.
@@ -253,6 +267,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         out: Out,
     ) -> anyhow::Result<Self> {
         let aac = Aac::new(bits, first * PICTURE as i64)?;
+        let packets = out.packets();
         let watcher = Watcher::default();
         Ok(Self {
             desk,
@@ -260,6 +275,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
             sources,
             maker,
             aac,
+            packets,
             out,
             watcher,
             first,
@@ -400,10 +416,7 @@ impl<S: Sources, M: Maker<S::Picture>> Engine<S, M> {
         }
         for packet in self.aac.write(&sound) {
             match packet {
-                Ok(st_sound::Packet { at, data }) => {
-                    let packet = Packet::Sound(Sound { at, data });
-                    self.out.queues().iter().for_each(|queue| queue.put(packet.clone()));
-                }
+                Ok(st_sound::Packet { at, data }) => self.packets.put(Packet::Sound(Sound { at, data })),
                 Err(e) => error!("a piece of the sound is missing: {e}"),
             }
         }

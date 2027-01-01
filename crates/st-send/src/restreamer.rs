@@ -1,10 +1,14 @@
+use std::collections::VecDeque;
 use std::error::Error;
+use std::fmt::{self, Display, Formatter};
 use std::io;
 use std::num::NonZeroU16;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::str::FromStr;
 
+use rml_rtmp::chunk_io::ChunkDeserializer;
 use rml_rtmp::handshake::{Handshake, HandshakeProcessResult, PeerType};
+use rml_rtmp::messages::RtmpMessage;
 use rml_rtmp::sessions::{
     ClientSession, ClientSessionConfig, ClientSessionError, ClientSessionEvent, ClientSessionResult,
     PublishRequestType,
@@ -15,6 +19,10 @@ use tokio::net::TcpStream;
 use tracing::info;
 
 use crate::{Connection, Kind, Tag, Target};
+
+/// What a server says on its way to a yes. Every other word of this kind is a no.
+const ON_THE_WAY: [&str; 3] =
+    ["NetStream.Play.Reset", "NetStream.Play.PublishNotify", "NetStream.Data.Start"];
 
 /// Why there is no connection, or not any more.
 pub type Trouble = Box<dyn Error + Send + Sync>;
@@ -32,6 +40,14 @@ impl Restreamer {
     /// With the port. The rest of where it goes is nobody's business.
     pub fn address(&self) -> &str {
         &self.address
+    }
+}
+
+/// As it is written. It is not for a log: the key is in it.
+impl Display for Restreamer {
+    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+        let Self { address, app, key } = self;
+        write!(f, "rtmp://{address}/{app}/{key}")
     }
 }
 
@@ -61,16 +77,20 @@ impl Target for Restreamer {
     type Error = Trouble;
 
     async fn connect(&self) -> Result<Publishing, Trouble> {
-        let mut stream = dial(&self.address).await?;
-        let early = shake_hands(&mut stream).await?;
-        let (session, _) = ClientSession::new(ClientSessionConfig::new())?;
-        let mut it = Publishing { stream, session };
-        it.answer(&early).await?;
-        let request = it.session.request_connection(self.app.clone());
-        it.ask(request, ClientSessionEvent::ConnectionRequestAccepted).await?;
-        let request = it.session.request_publishing(self.key.clone(), PublishRequestType::Live);
-        it.ask(request, ClientSessionEvent::PublishRequestAccepted).await?;
-        Ok(it)
+        let mut line = Line::to(self, None).await?;
+        let request = line.session.request_publishing(self.key.clone(), PublishRequestType::Live);
+        line.ask(request, ClientSessionEvent::PublishRequestAccepted).await?;
+        Ok(Publishing(line))
+    }
+}
+
+impl Restreamer {
+    /// Gives the broadcast back as restreamer took it in, from its last key picture on.
+    pub async fn play(&self) -> Result<Playing, Trouble> {
+        let mut line = Line::to(self, Some(Broadcast::default())).await?;
+        let request = line.session.request_playback(self.key.clone());
+        line.ask(request, ClientSessionEvent::PlaybackRequestAccepted).await?;
+        Ok(Playing(line))
     }
 }
 
@@ -113,13 +133,59 @@ fn some(heard: &[u8]) -> Result<&[u8], Trouble> {
     if heard.is_empty() { Err("it was closed".into()) } else { Ok(heard) }
 }
 
-/// A connection over which a broadcast goes.
-pub struct Publishing {
+/// A connection, whichever way the broadcast goes over it.
+struct Line {
     stream: TcpStream,
     session: ClientSession,
+    /// Only where one comes back. It reads all that the session reads, and nothing that it alone does not understand may
+    /// end a broadcast that goes out.
+    broadcast: Option<Broadcast>,
 }
 
-impl Publishing {
+/// The pictures and the sound that came and that nobody has asked for yet. The library's session leaves out what comes
+/// under another number than the one on which the two agreed, and restreamer sends all of it under 0.
+struct Broadcast {
+    reader: ChunkDeserializer,
+    came: VecDeque<Tag>,
+}
+
+impl Default for Broadcast {
+    fn default() -> Self {
+        Self { reader: ChunkDeserializer::new(), came: VecDeque::new() }
+    }
+}
+
+impl Broadcast {
+    fn take(&mut self, heard: &[u8]) -> Result<(), Trouble> {
+        let mut rest = heard;
+        while let Some(message) = self.reader.get_next_message(std::mem::take(&mut rest))? {
+            let (kind, body) = match message.to_rtmp_message()? {
+                RtmpMessage::VideoData { data } => (Kind::Picture, data),
+                RtmpMessage::AudioData { data } => (Kind::Sound, data),
+                RtmpMessage::SetChunkSize { size } => {
+                    self.reader.set_max_chunk_size(size as usize)?;
+                    continue;
+                }
+                _ => continue,
+            };
+            self.came.push_back(Tag { kind, ms: message.timestamp.value, body: body.into() });
+        }
+        Ok(())
+    }
+}
+
+impl Line {
+    async fn to(restreamer: &Restreamer, broadcast: Option<Broadcast>) -> Result<Self, Trouble> {
+        let mut stream = dial(&restreamer.address).await?;
+        let early = shake_hands(&mut stream).await?;
+        let (session, _) = ClientSession::new(ClientSessionConfig::new())?;
+        let mut it = Self { stream, session, broadcast };
+        it.answer(&early).await?;
+        let request = it.session.request_connection(restreamer.app.clone());
+        it.ask(request, ClientSessionEvent::ConnectionRequestAccepted).await?;
+        Ok(it)
+    }
+
     /// Asks for something and waits until the server says yes.
     async fn ask(
         &mut self,
@@ -133,6 +199,8 @@ impl Publishing {
             for said in self.answer(some(&heard[..count])?).await? {
                 match said {
                     said if said == yes => return Ok(()),
+                    ClientSessionEvent::UnhandleableOnStatusCode { code }
+                        if ON_THE_WAY.contains(&code.as_str()) => {}
                     ClientSessionEvent::ConnectionRequestRejected { description: why }
                     | ClientSessionEvent::UnhandleableOnStatusCode { code: why } => {
                         return Err(format!("restreamer refuses it: {why}").into());
@@ -146,8 +214,15 @@ impl Publishing {
     /// Hears what the server says, and answers what wants an answer. Gives what it means.
     async fn answer(&mut self, heard: &[u8]) -> Result<Vec<ClientSessionEvent>, Trouble> {
         let mut events = Vec::new();
+        if let Some(broadcast) = &mut self.broadcast {
+            read(|| broadcast.take(heard))?;
+        }
         for result in read(|| self.session.handle_input(heard))? {
             match result {
+                ClientSessionResult::RaisedEvent(
+                    ClientSessionEvent::VideoDataReceived { .. }
+                    | ClientSessionEvent::AudioDataReceived { .. },
+                ) => {}
                 ClientSessionResult::RaisedEvent(event) => events.push(event),
                 other => self.say(other).await?,
             }
@@ -163,21 +238,44 @@ impl Publishing {
     }
 }
 
+/// A connection over which a broadcast goes.
+pub struct Publishing(Line);
+
 impl Connection for Publishing {
     type Error = Trouble;
 
     async fn send(&mut self, tag: &Tag) -> Result<(), Trouble> {
         // It says little, and nobody else listens. An error is one that sending has as well, or there is nothing now.
+        let Self(line) = self;
         let mut heard = [0; 4096];
-        while let Ok(count) = self.stream.try_read(&mut heard) {
-            self.answer(some(&heard[..count])?).await?;
+        while let Ok(count) = line.stream.try_read(&mut heard) {
+            line.answer(some(&heard[..count])?).await?;
         }
         let (body, time) = (tag.body.clone().into(), RtmpTimestamp::new(tag.ms));
         let packet = match tag.kind {
-            Kind::Picture => self.session.publish_video_data(body, time, false),
-            Kind::Sound => self.session.publish_audio_data(body, time, false),
+            Kind::Picture => line.session.publish_video_data(body, time, false),
+            Kind::Sound => line.session.publish_audio_data(body, time, false),
         };
-        self.say(packet?).await
+        line.say(packet?).await
+    }
+}
+
+/// A connection over which a broadcast comes back.
+pub struct Playing(Line);
+
+impl Playing {
+    /// The next picture or piece of the sound, in the order in which restreamer got them. It is not to be broken off.
+    pub async fn next(&mut self) -> Result<Tag, Trouble> {
+        let Self(line) = self;
+        // A key picture in 4K has some 400 KB.
+        let mut heard = vec![0; 1 << 16];
+        loop {
+            if let Some(tag) = line.broadcast.as_mut().and_then(|it| it.came.pop_front()) {
+                return Ok(tag);
+            }
+            let count = line.stream.read(&mut heard).await?;
+            line.answer(some(&heard[..count])?).await?;
+        }
     }
 }
 

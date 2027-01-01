@@ -4,7 +4,7 @@ Every version on `main` is a release on GitHub with two files: `streamer-vX.Y.Z-
 
 | In the archive | What |
 |---|---|
-| `bin/` | `streamer-engine`, `-ndi`, `-out`, `-server`, `-tray`, `-view` |
+| `bin/` | `streamer-engine`, `-final`, `-ndi`, `-out`, `-server`, `-tray`, `-view` |
 | `pages/` | `streamer-pages` with the files of Chromium. It runs only from this folder |
 | `systemd/` | The units, all of them for the user who has the desktop |
 | `SHA256SUMS` | Of every file in it |
@@ -16,9 +16,9 @@ As the user of the desktop, without root:
 1. Unpack it in `~/.local/lib`. It makes `~/.local/lib/streamer-vX.Y.Z`.
 2. `ln -sfn streamer-vX.Y.Z ~/.local/lib/streamer`. The units name their programs behind this link, so all of them change at once.
 3. Copy `systemd/*` to `~/.config/systemd/user/`, then `systemctl --user daemon-reload`.
-4. `systemctl --user enable` the seven services. This starts none of them: they belong to `streamer.target`.
+4. `systemctl --user enable` the eight services. This starts none of them: they belong to `streamer.target`.
 
-A new version is the same, from 1 to 4, and then `systemctl --user try-restart streamer.target`. It does nothing when streamer is off; `restart` would start it beside OBS. When streamer is on, the broadcast is interrupted for as long as the engine starts. Do 2 to 4 and the restart without a pause: parts of different versions need not understand each other. The way back to an older version is the same from step 2 on; a service that it does not have is ended and disabled first, else systemd tries to start it for ever: `systemctl --user disable --now streamer-ndi` before 0.9.0. An option that a version does not know is taken out of its file first, else the engine ends at every start and nothing is broadcast. Only 0.15.0 to 1.0.0 know `--sends` in `engine.env`.
+A new version is the same, from 1 to 4, and then `systemctl --user try-restart streamer.target`. It does nothing when streamer is off; `restart` would start it beside OBS. When streamer is on, the broadcast is interrupted for as long as the engine starts. Do 2 to 4 and the restart without a pause: parts of different versions need not understand each other. The way back to an older version is the same from step 2 on; a service that it does not have is ended and disabled first, else systemd tries to start it for ever: `systemctl --user disable --now streamer-final` before 1.1.0, and `streamer-ndi` too before 0.9.0. An option that a version does not know is taken out of its file first, else the engine ends at every start and nothing is broadcast. Only 0.15.0 to 1.0.0 know `--sends` in `engine.env`.
 
 **From 0.15.1 or older to a newer version not during a broadcast.** From 0.15.2 on a start goes on with what was on only when streamer ended no more than an hour ago, and it takes that from the time of `~/.local/state/streamer/wanted.json`. An older one gives the file no time while it runs, so its last command counts: when that was more than an hour ago, the new version begins with PRE and without the broadcast.
 
@@ -31,7 +31,7 @@ Both want the port of the strih's program, the Dante device, the encoder and the
 - `systemctl --user enable --now streamer.target` starts streamer, also after the next start of the computer.
 - `systemctl --user disable --now streamer.target` stops all of it. Nothing answers at its port then, and its icon is gone from the bar.
 
-Nothing here knows OBS. That one is stopped before the other starts, and that neither starts beside the other, is said on the computer, in drop-ins: for `streamer-engine.service`; for `streamer-ndi.service`, which has the name and the port 5961 of OBS's NDI, and would send a black picture beside it; and for `streamer.target`, because only its end ends all seven.
+Nothing here knows OBS. That one is stopped before the other starts, and that neither starts beside the other, is said on the computer, in drop-ins: for `streamer-engine.service`; for `streamer-ndi.service`, which has the name and the port 5961 of OBS's NDI, and would send a black picture beside it; and for `streamer.target`, because only its end ends all eight.
 
 ## What belongs to the computer and is not in the archive
 
@@ -72,12 +72,12 @@ Nothing here knows OBS. That one is stopped before the other starts, and that ne
 - **The cores.** Nothing here chooses any. A computer that keeps some for others says so in a drop-in (`CPUAffinity=`).
 - **Libraries for Chromium**, from Ubuntu: `libasound2t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 libgbm1 libnss3 libpango-1.0-0 libxcomposite1 libxdamage1 libxfixes3 libxkbcommon0 libxrandr2`. Without them `streamer-pages` ends at every start.
 - **Libraries for the icon**, from Ubuntu: `libgtk-3-0t64 libayatana-appindicator3-1`. It is shown on the desktop `:0`.
-- The driver of the graphics card is used as it is there. The card has to encode H.264 through Vulkan.
+- The driver of the graphics card is used as it is there. The card has to encode H.264 through Vulkan, and from 1.1.0 on to decode it too, in 4K: PGM on the page is the broadcast itself, taken back from restreamer and decoded again. Without that `streamer-final` ends at every start, PGM stays black with the reason in it, and the broadcast goes on.
 
 What streamer keeps itself is in `~/.local/state/streamer` (what is on, the settings, the Dante device, the certificate) and `~/.local/state/streamer-pages`. A new version leaves both.
 
 ## Seeing that it runs
 
-`curl http://127.0.0.1:8785/api/status` says the version, `health` and `problems`. `systemctl --user list-dependencies streamer.target` shows the seven parts, and `journalctl --user -u 'streamer-*'` what they say.
+`curl http://127.0.0.1:8785/api/status` says the version, `health` and `problems`. `systemctl --user list-dependencies streamer.target` shows the eight parts, and `journalctl --user -u 'streamer-*'` what they say.
 
 `scripts/pack.sh` makes the archive and `scripts/check-pack.sh` installs it in an empty home folder and looks at it. CI does both for every pull request.

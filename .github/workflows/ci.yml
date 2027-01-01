@@ -58,6 +58,7 @@ jobs:
           cargo clippy --locked -p st-card --test encoder --test offer -- -D warnings
           cargo clippy --locked -p st-engine --test card --test program -- -D warnings
           cargo clippy --locked -p st-view --test card -- -D warnings
+          cargo clippy --locked -p st-final --test program -- -D warnings
           cargo clippy --locked -p st-ndi --test network -- -D warnings
       - name: Tests
         run: |
@@ -88,7 +89,7 @@ jobs:
         run: |
           # Only a real card or a browser can test these, see .cargo/mutants.toml.
           cargo llvm-cov nextest --locked --workspace --fail-under-lines 97 \
-            --ignore-filename-regex 'st-card/src/(encoder|offer)\.rs|st-engine/src/(card|main)\.rs|st-ui/src/(app(/.*)?|lib)\.rs'
+            --ignore-filename-regex 'st-card/src/(encoder|offer)\.rs|st-(engine|final)/src/(card|main)\.rs|st-ui/src/(app(/.*)?|lib)\.rs'
 
   page:
     name: The page in browsers
@@ -333,9 +334,11 @@ jobs:
     strategy:
       # All that survive are wanted at once.
       fail-fast: false
+      # The machines are there for all projects.
+      max-parallel: 10
       matrix:
-        # One of them does some 50 in ten to eighteen minutes.
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        # One of them does some 50 in ten to fifteen minutes.
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -352,5 +355,13 @@ jobs:
         run: |
           set -euo pipefail
           git diff "origin/${{ github.base_ref }}...HEAD" > pr.diff
-          cargo mutants --in-diff pr.diff --shard ${{ matrix.shard }}/${{ strategy.job-total }} --baseline=skip --timeout 60 \
-            --test-tool=nextest --jobs 2 -- --all-targets
+          # All tests take up to 50 s here, and one that fails waits up to 20 s for what does not come.
+          mutants() {
+            cargo mutants --in-diff pr.diff --shard ${{ matrix.shard }}/${{ strategy.job-total }} --baseline=skip --timeout 120 \
+              --test-tool=nextest --jobs 2 "$@" -- --all-targets
+          }
+          failed=0
+          # Its own tests see all that is in st-final, and take a quarter of the time of all.
+          mutants --file 'crates/st-final/**' --test-workspace=false || failed=1
+          mutants --exclude 'crates/st-final/**' || failed=1
+          exit "$failed"

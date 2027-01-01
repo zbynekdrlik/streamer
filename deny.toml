@@ -42,6 +42,12 @@ exceptions = [
     # Of the icon: one finds the folder for its picture and is used as it comes, the other only builds GTK's part.
     { crate = "option-ext", allow = ["MPL-2.0"] },
     { crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] },
+    # Decodes the sound of the broadcast that comes back, as it comes from crates.io: whoever changes one of its files would
+    # have to publish that.
+    { crate = "symphonia-codec-aac", allow = ["MPL-2.0"] },
+    { crate = "symphonia-common", allow = ["MPL-2.0"] },
+    { crate = "symphonia-core", allow = ["MPL-2.0"] },
+    { crate = "symphonia-metadata", allow = ["MPL-2.0"] },
     # Of Leptos, for the page. Both ask for nothing in a program that is not given away as source.
     { crate = "base16", allow = ["CC0-1.0"] },
     { crate = "xxhash-rust", allow = ["BSL-1.0"] },

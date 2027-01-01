@@ -5,8 +5,9 @@ use std::time::Duration;
 
 use jiff::tz::TimeZone;
 use st_api::{Computer, Settings, StreamerApi};
+use st_beside::back::{Backs, backs};
 use st_beside::pages::Wants;
-use st_beside::sound::{Sounds, sounds};
+use st_beside::sound::{Sounds, begins_ns, sounds};
 use st_core::{News, Setup};
 use st_desk::{Clock, Desk};
 use tokio::sync::{mpsc, watch};
@@ -30,6 +31,8 @@ pub struct Simulator {
     pub pretend: mpsc::Sender<Pretended>,
     /// What there is to hear, a tone for each source.
     pub sounds: Sounds,
+    /// The output as it comes back.
+    pub backs: Backs,
     /// How the computer is.
     pub computer: watch::Receiver<Computer>,
     /// Which pages would be drawn.
@@ -49,17 +52,18 @@ pub fn start(setup: Setup, folder: Option<PathBuf>) -> io::Result<Simulator> {
     desk.hear(News::GoesTo(RESTREAMER.into()), clock.now());
     let (link, requests) = Link::new();
     let (pretend, pretended) = mpsc::channel(8);
-    let sounds = sounds();
+    let (sounds, backs) = (sounds(), backs());
     let (tell, computer) = watch::channel(world.computer().clone());
     let (draw, pages) = watch::channel(wants(&desk));
-    let shown = Shown { sounds: sounds.clone(), computer: tell, pages: draw };
+    let shown = Shown { sounds: sounds.clone(), backs: backs.clone(), computer: tell, pages: draw };
     tokio::spawn(own(desk, world, clock, requests, pretended, shown));
-    Ok(Simulator { link, pretend, sounds, computer, pages })
+    Ok(Simulator { link, pretend, sounds, backs, computer, pages })
 }
 
 /// What there is beside the state, see [`Simulator`].
 struct Shown {
     sounds: Sounds,
+    backs: Backs,
     computer: watch::Sender<Computer>,
     pages: watch::Sender<Wants>,
 }
@@ -78,9 +82,13 @@ async fn own(
     loop {
         tokio::select! {
             _ = pictures.tick() => {
-                slot += 1;
+                slot = next(slot, clock.now().wall_ms);
                 if shown.sounds.receiver_count() > 0 {
                     let _ = shown.sounds.send(Arc::new(tones::heard(desk.state(), slot)));
+                }
+                if shown.backs.receiver_count() > 0 {
+                    let back = world.back(begins_ns(slot), || tones::heard(desk.state(), slot).program);
+                    let _ = shown.backs.send(Arc::new(back));
                 }
             }
             request = requests.recv() => match request {
@@ -91,7 +99,7 @@ async fn own(
                 None => return,
             },
             Some(what) = pretended.recv() => {
-                world.pretend(what);
+                world.pretend(what, clock.now());
                 shown.computer.send_replace(world.computer().clone());
             }
         }
@@ -101,5 +109,22 @@ async fn own(
         for news in world.follow(&desk.wanted(), now) {
             desk.hear(news, now);
         }
+    }
+}
+
+/// The slots go on one by one, so that a tone has no hole, and stay near those of the clock, as on a stream computer.
+fn next(slot: i64, now_ms: u64) -> i64 {
+    let now = now_ms as i64 * 30 / 1000;
+    if (now - slot).abs() > 3 { now } else { slot + 1 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slot_follows_the_other_unless_the_clock_is_elsewhere() {
+        assert_eq!(next(0, 1_798_700_000_000), 53_961_000_000);
+        assert_eq!([397, 398, 403, 404].map(|slot| next(slot, 13_334)), [398, 399, 404, 400]);
     }
 }

@@ -5,6 +5,7 @@ use st_api::{
     AlertCode, Command, NdiOutput, OnAir, OnArgs, Outputs, PictureInput, PicturesMade, PreviewArgs, Resends,
     Settings, Signal, SoundInput, SourceId, State, Switch, Writing,
 };
+use st_beside::back::{Comes, Counts as Faults};
 use st_core::{News, Now, Setup, Streamer, Wanted};
 use st_desk::Counts;
 use st_sim::{Missing, Pretended, Trouble, World};
@@ -46,7 +47,7 @@ impl Bench {
     }
 
     fn pretend(&mut self, pretended: Pretended) -> &mut Self {
-        self.world.pretend(pretended);
+        self.world.pretend(pretended, self.now);
         self.wait(0)
     }
 
@@ -262,7 +263,7 @@ fn how_much_fits_is_news_once() {
         hours.collect::<Vec<_>>()
     };
     assert_eq!([said(), said(), said()], [vec![40], vec![], vec![]]);
-    world.pretend(Pretended::Room(3));
+    world.pretend(Pretended::Room(3), now);
     let said = |world: &mut World| world.follow(&Wanted::default(), now).len();
     assert_eq!([said(&mut world), said(&mut world)], [1, 0]);
 }
@@ -303,7 +304,7 @@ fn what_goes_out_is_counted() {
 
     let before = outputs(&bench).pictures;
     let lost = NdiOutput { signal: Signal::Lost, error: Some("no nstack".into()), ..ndi };
-    let trouble = Trouble { late: 4, left_out: 3, ndi: Some(Some(lost.clone())) };
+    let trouble = Trouble { late: 4, left_out: 3, ndi: Some(Some(lost.clone())), ..Trouble::default() };
     bench.pretend(Pretended::Trouble(trouble)).wait(1_000);
     let now = outputs(&bench);
     let (made, wall_ms) = (before.made + 27, bench.now.wall_ms);
@@ -353,4 +354,57 @@ fn only_a_connection_that_is_lost_is_an_outage() {
         bench.pretend(Pretended::Restreamer(is_up)).wait(1_000);
     }
     assert_eq!(bench.world.outputs().broadcast.outages, 2);
+}
+
+#[test]
+fn no_picture_comes_back_in_an_outage() {
+    let mut bench = Bench::new();
+    let came = |bench: &mut Bench| {
+        let before = bench.world.back(0, Vec::new).counts.pictures;
+        bench.wait(1_000);
+        bench.world.back(0, Vec::new).counts.pictures - before
+    };
+    assert_eq!(came(&mut bench), 30, "what the encoders write");
+    bench.broadcast(true).wait(1_000);
+    assert_eq!(came(&mut bench), 30);
+    bench.pretend(Pretended::Restreamer(false)).wait(1_000);
+    assert_eq!(came(&mut bench), 0);
+}
+
+#[test]
+fn the_output_comes_back_from_where_it_goes() {
+    let mut bench = Bench::new();
+    let comes = |bench: &Bench| {
+        let back = bench.world.back(0, || vec![[0.5; 2]; 3]);
+        assert_eq!(back.sound.len(), if back.comes == Comes::No { 0 } else { 3 });
+        back.comes
+    };
+    assert_eq!(comes(bench.wait(1_000)), Comes::FromEngine);
+    assert_eq!(comes(bench.broadcast(true).wait(5_000)), Comes::FromRestreamer);
+    assert_eq!(comes(bench.pretend(Pretended::Restreamer(false)).wait(5_000)), Comes::No);
+    // It is there again, and the broadcast is not yet.
+    bench.pretend(Pretended::Restreamer(true));
+    assert_eq!(comes(&bench), Comes::FromEngine);
+    assert_eq!(comes(bench.wait(5_000)), Comes::FromRestreamer);
+    assert_eq!(comes(bench.broadcast(false).wait(1_000)), Comes::FromEngine);
+}
+
+#[test]
+fn a_fault_of_the_output_has_its_time() {
+    let mut bench = Bench::new();
+    let back = |bench: &Bench| {
+        let back = bench.world.back(5, Vec::new);
+        assert_eq!(back.at_ns, 5);
+        (back.counts.faults(), back.fault_at_ms, back.unseen_at_ms)
+    };
+    assert_eq!(back(&bench), (0, 0, 0));
+    let at = bench.wait(3_000).now.wall_ms;
+    let faults = Faults { missing: 2, silent: 480, ..Faults::default() };
+    bench.pretend(Pretended::Trouble(Trouble { back: faults, ..Trouble::default() }));
+    assert_eq!(back(&bench), (12, at, 0));
+    bench.wait(1_000).pretend(Pretended::Trouble(Trouble { late: 1, ..Trouble::default() }));
+    assert_eq!(back(&bench), (12, at, 0));
+    let unseen = Faults { unseen: 3, ..Faults::default() };
+    bench.pretend(Pretended::Trouble(Trouble { back: unseen, ..Trouble::default() }));
+    assert_eq!(back(&bench), (12, at, at + 1_000));
 }

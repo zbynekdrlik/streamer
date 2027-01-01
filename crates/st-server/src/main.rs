@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use anyhow::Context;
 use axum::{Extension, Router};
 use clap::Parser;
-use st_server::{Ears, Engine, Eyes, Identity, Ndi, Pulse, Secure, Site};
+use st_server::{Ears, Engine, Eyes, Identity, Ndi, Pulse, Returns, Secure, Site};
 use tokio::runtime::Runtime;
 use tracing_subscriber::EnvFilter;
 use wstack_state::Link;
@@ -27,10 +27,17 @@ struct Args {
     /// The socket where `streamer-ndi` says how the broadcast in the network goes. It need not be there yet.
     #[arg(long)]
     ndi: Option<PathBuf>,
-    /// The socket where `streamer-view` gives the live picture for the page. It need not be there yet. Without this the
-    /// page has none.
+    /// The socket where `streamer-final` gives the output as it comes back: how it goes, and its sound. It need not be
+    /// there yet.
+    #[arg(long)]
+    back: PathBuf,
+    /// The socket where `streamer-view` gives the live picture of the preview and the sources for the page. It need not be
+    /// there yet. Without this the page has none.
     #[arg(long)]
     view: Option<PathBuf>,
+    /// The same of `streamer-final`, with the picture of the output.
+    #[arg(long)]
+    program_view: Option<PathBuf>,
     /// The file that says which computer of the rig this is.
     #[arg(long, default_value = "/etc/mediabox/machine.json")]
     machine: PathBuf,
@@ -64,12 +71,12 @@ fn main() -> anyhow::Result<()> {
     let runtime = Runtime::new().context("tokio does not start")?;
     runtime.block_on(async {
         let identity = Identity::In(args.machine);
-        let eyes = args.view.as_deref().map_or_else(Eyes::shut, Eyes::to);
         let engine = Engine {
             link: Link::to(args.link),
             ears: Ears::to(args.sounds),
-            eyes,
+            eyes: Eyes::to(args.view.as_deref(), args.program_view.as_deref()),
             ndi: args.ndi.map(Ndi::to),
+            returns: Returns::to(args.back),
             pulse: Pulse::here(args.clock),
         };
         let router = st_server::router(env!("CARGO_PKG_VERSION"), identity, engine, Router::new());

@@ -23,6 +23,7 @@ openh264 = "0.9"
 st-card.workspace = true
 st-engine.workspace = true
 st-picture.workspace = true
+st-send.workspace = true
 tempfile.workspace = true
 
 # It needs a card that encodes, and fails without one. CI has none, so nobody runs it who does not name it.

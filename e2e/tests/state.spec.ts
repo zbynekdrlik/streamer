@@ -29,6 +29,8 @@ test('Stav says what comes, what goes out and how the computer is', async ({ pag
   await expect(line(page, 'Prichádza', 'Kvalita obrazu zo strihu')).toHaveText(/8 bitov na bod$/);
   await expect(line(page, 'Odchádza', 'Spojenie s restreamerom')).toHaveText(/stíhabez výpadku$/);
 
+  await expect(line(page, 'Odchádza', 'Výstup')).toHaveText('Výstupako ho dostáva divák, späť z restreamerabez chyby');
+
   await expect(line(page, 'Kódovanie', 'Obraz')).toHaveText('ObrazH.264 High, kóduje streamer-sim3840 × 216030 obrazov za sekundu');
   await expect(line(page, 'Kódovanie', 'Dátový tok obrazu')).toHaveText(/1[89],\d Mbit\/snajviac 19,0 Mbit\/s$/);
   await expect(line(page, 'Kódovanie', 'Kľúčový obraz')).toHaveText(/každé 2 s$/);
@@ -40,7 +42,7 @@ test('Stav says what comes, what goes out and how the computer is', async ({ pag
   await expect(line(page, 'Počítač', 'Disk na záznam')).toHaveText(/GB voľnýchešte \d+ hodín$/);
   await expect(line(page, 'Počítač', 'Pamäť')).toHaveText('Pamäť36 %');
   await expect(line(page, 'Počítač', 'Hodiny')).toHaveText(/v takte$/);
-  await expect(group(page, 'Programy').getByRole('listitem')).toHaveText(Array(4).fill(/beží.*od \d+:\d\d$/));
+  await expect(group(page, 'Programy').getByRole('listitem')).toHaveText(Array(5).fill(/beží.*od \d+:\d\d$/));
   await expect(page.locator('.fact.bad')).toHaveCount(0);
 
   await streamer.command('recording', { on: true });
@@ -100,6 +102,19 @@ test('what is wrong is seen there', async ({ page, press, streamer }) => {
   await expect(picture).toHaveClass(/bad/);
   await streamer.signal('pro', 'ok');
   await expect(picture).toHaveText(/idechýbal[io]? \d+ obraz(y|ov)?$/);
+});
+
+test('a fault in what comes back is seen, and when it was', async ({ page, press, streamer }) => {
+  const figure = page.getByRole('region', { name: 'Von zo streamera' }).getByRole('listitem').filter({ hasText: 'Výstup' });
+  await expect(figure).toHaveText('Výstupbez chyby');
+  await streamer.pretends('outputs', { back: { missing: 2, damaged: 1, silentMs: 40, unseen: 3 } });
+  await expect(figure).toHaveText('Výstup3 zlé obrazy');
+  await expect(figure.locator('.dot.bad')).toHaveCount(1);
+  await press(link(page, 'Stav'));
+  const output = line(page, 'Odchádza', 'Výstup');
+  const faults = /3 zlé obrazychýbali 2, poškodený bol 1, chýbalo 40 ms zvuku, naposledy o \d+:\d\d/;
+  await expect(output).toHaveText(new RegExp(`${faults.source}, PGM vynechalo 3, lebo počítač nestíhal$`));
+  await expect(output).toHaveClass(/bad/);
 });
 
 test('what has no alert is told on every page', async ({ page, press, streamer }) => {
@@ -206,7 +221,7 @@ test('without a connection Stav calls nothing well but what the computer says it
   await expect(picture.locator('i')).toHaveClass('dot');
   way.cut();
   await expect(page.getByRole('alert').first()).toHaveText('Bez spojenia so streamerom');
-  for (const [name, old, sure] of [['Prichádza', 6, 0], ['Odchádza', 5, 0], ['Kódovanie', 4, 0], ['Počítač', 2, 4], ['Programy', 0, 4]] as const) {
+  for (const [name, old, sure] of [['Prichádza', 6, 0], ['Odchádza', 6, 0], ['Kódovanie', 4, 0], ['Počítač', 2, 4], ['Programy', 0, 5]] as const) {
     await expect(group(page, name).locator('.fact.old > i.none')).toHaveCount(old);
     await expect(group(page, name).locator('.fact:not(.old) > i:not(.none)')).toHaveCount(sure);
   }
@@ -255,7 +270,7 @@ test('the open page stands in the address', async ({ page, press, streamer }) =>
 test('what an answer said before the device slept is not called well after it', async ({ page, press }) => {
   await press(link(page, 'Stav'));
   const programs = group(page, 'Programy').locator('.fact');
-  await expect(programs.locator('i:not(.none)')).toHaveCount(4);
+  await expect(programs.locator('i:not(.none)')).toHaveCount(5);
   // It wakes a minute later, and there is no network yet.
   let answer = () => {};
   const isBack = new Promise<void>((resolve) => (answer = resolve));
@@ -269,9 +284,9 @@ test('what an answer said before the device slept is not called well after it', 
     Date.now = () => now() + 60_000;
   });
   // As it was, and not as if the answer had come and said nothing.
-  await expect(page.getByRole('region', { name: 'Programy' }).locator('.fact.old > i.none')).toHaveCount(4, { timeout: 2000 });
+  await expect(page.getByRole('region', { name: 'Programy' }).locator('.fact.old > i.none')).toHaveCount(5, { timeout: 2000 });
   answer();
-  await expect(programs.locator('i:not(.none)')).toHaveCount(4);
+  await expect(programs.locator('i:not(.none)')).toHaveCount(5);
 });
 
 test('the end of Stav can be read whole', async ({ page }) => {

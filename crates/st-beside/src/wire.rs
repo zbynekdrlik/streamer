@@ -31,6 +31,21 @@ pub(crate) fn frames_of(bytes: &[u8]) -> Option<Vec<[f32; 2]>> {
     Some(frames.iter().map(|frame| frame.map(f32::from_be_bytes)).collect())
 }
 
+/// A number, or that nobody knows it.
+pub(crate) fn maybe(number: Option<u64>) -> Vec<u8> {
+    number.map_or(vec![0], |number| [&[1], &number.to_be_bytes()[..]].concat())
+}
+
+/// The same, and what follows it.
+pub(crate) fn heard_maybe(bytes: &[u8]) -> Option<(Option<u64>, &[u8])> {
+    let (is_known, rest) = bytes.split_first()?;
+    match is_known {
+        0 => Some((None, rest)),
+        1 => rest.split_first_chunk().map(|(number, rest)| (Some(u64::from_be_bytes(*number)), rest)),
+        _ => None,
+    }
+}
+
 /// The next one that comes, which is this program.
 pub(crate) async fn accept(socket: &UnixListener, who: &str) -> UnixStream {
     loop {

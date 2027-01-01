@@ -1,11 +1,11 @@
-//! The small picture for the page of the operator: what goes out, below it the preview, and below both all four sources
-//! side by side.
+//! The small picture for the page of the operator: the preview, and below it all four sources side by side. What goes out
+//! is not in it, the page has that as it comes back.
 //!
-//! What goes out and the preview are two thirds as wide and as high as the sources, so three old samples in a row give two
-//! new ones: the first is made of the first and half of the second, the other one of the rest. The four are a sixth as
-//! wide and as high, and each new sample is the mean of six by six old ones. That is as much as each new pixel covers.
+//! The preview is two thirds as wide and as high as the sources, so three old samples in a row give two new ones: the
+//! first is made of the first and half of the second, the other one of the rest. The four are a sixth as wide and as high,
+//! and each new sample is the mean of six by six old ones. That is as much as each new pixel covers.
 
-use crate::{Error, Picture, Share, Size};
+use crate::{Error, Picture, Size};
 
 /// All of them, in 4:2:0 and 8 bits.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,16 +13,6 @@ pub struct Page {
     sources: Size,
     y: Vec<u8>,
     uv: Vec<u8>,
-}
-
-/// Which of the four sources are the large ones.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Seen {
-    /// What goes out.
-    pub first: usize,
-    /// What it goes over to, and how far.
-    pub fade: Option<(usize, Share)>,
-    pub preview: usize,
 }
 
 impl Page {
@@ -38,7 +28,7 @@ impl Page {
         if !width.is_multiple_of(12) || !height.is_multiple_of(12) {
             return Err(Error::NoPage(sources));
         }
-        Size::new(width / 3 * 2, height / 2 * 3)
+        Size::new(width / 3 * 2, height / 6 * 5)
     }
 
     /// The brightness, row by row.
@@ -51,50 +41,40 @@ impl Page {
         &self.uv
     }
 
-    /// Draws the four sources, and the large ones of them.
+    /// Draws the four sources, and the one with this number large.
     ///
     /// # Panics
     ///
-    /// When `seen` names a fifth one.
-    pub fn draw(&mut self, sources: &[Picture; 4], seen: &Seen) -> Result<(), Error> {
+    /// When it is a fifth one.
+    pub fn draw(&mut self, sources: &[Picture; 4], preview: usize) -> Result<(), Error> {
         for source in sources {
             source.fits(self.sources)?;
         }
         let (width, height) = (self.sources.width() / 3 * 2, self.sources.height() / 3 * 2);
         for (n, new) in self.y.iter_mut().enumerate() {
-            *new = sample(sources, seen, 0, (n % width, n / width), (width, height));
+            *new = sample(sources, preview, 0, (n % width, n / width), (width, height));
         }
         for (n, new) in self.uv.iter_mut().enumerate() {
             let at = (n % width / 2, n / width);
-            *new = sample(sources, seen, 1 + n % 2, at, (width / 2, height / 2));
+            *new = sample(sources, preview, 1 + n % 2, at, (width / 2, height / 2));
         }
         Ok(())
     }
 }
 
-/// The new sample of a plane. `large` is the size of what goes out in it.
+/// The new sample of a plane. `large` is the size of the preview in it.
 fn sample(
     sources: &[Picture; 4],
-    seen: &Seen,
+    preview: usize,
     plane: usize,
     (x, y): (usize, usize),
     large: (usize, usize),
 ) -> u8 {
-    if y >= 2 * large.1 {
-        let width = large.0 / 4;
-        return mean(&sources[x / width], plane, x % width, y - 2 * large.1);
+    if y < large.1 {
+        return ((ninefold(&sources[preview], plane, x, y) + 4) / 9) as u8;
     }
-    let of = |source: usize| ninefold(&sources[source], plane, x, y % large.1);
-    // It is rounded once, after the fade.
-    match seen.fade {
-        _ if y >= large.1 => rounded(of(seen.preview)),
-        None => rounded(of(seen.first)),
-        Some((second, share)) => share.mix_sums::<9>(of(seen.first), of(second)),
-    }
-}
-
-fn rounded(ninefold: u32) -> u8 {
-    ((ninefold + 4) / 9) as u8
+    let width = large.0 / 4;
+    mean(&sources[x / width], plane, x % width, y - large.1)
 }
 
 /// Nine times the new sample.

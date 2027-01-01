@@ -5,7 +5,7 @@ members = ["crates/*"]
 exclude = ["crates/st-intake"]
 
 [workspace.package]
-version = "1.0.3"
+version = "1.1.0"
 edition = "2024"
 publish = false
 license = "LicenseRef-Proprietary"
@@ -22,28 +22,29 @@ st-send = { path = "crates/st-send" }
 st-server = { path = "crates/st-server" }
 st-sim = { path = "crates/st-sim" }
 st-sound = { path = "crates/st-sound" }
-burn-geom = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.1" }
-camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.1", features = ["jxs"] }
-card-compute = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.1" }
-card-encode = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.1", features = ["vulkan"] }
-card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.1", features = ["vulkan"] }
+burn-geom = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.19.0" }
+camera-box-jxs = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.19.0", features = ["jxs"] }
+card-compute = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.19.0" }
+card-decode = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.19.0" }
+card-encode = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.19.0", features = ["vulkan"] }
+card-share = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.19.0", features = ["vulkan"] }
 dlink = { git = "https://github.com/zbynekdrlik/dstack", tag = "v1.7.0" }
-av-ndi = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.1" }
-grid-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.1" }
-recording-file = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.1" }
-ndi-output = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.1" }
-rig-computer = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.1" }
-rig-memory = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.1" }
-rig-service = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.1" }
-web-chromium = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.1" }
-web-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.16.1" }
-wstack-https = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.26.0" }
-wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.26.0" }
-wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.26.0" }
-wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.26.0" }
-wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.26.0" }
-wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.26.0" }
-wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.26.0" }
+av-ndi = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.19.0" }
+grid-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.19.0" }
+recording-file = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.19.0" }
+ndi-output = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.19.0" }
+rig-computer = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.19.0" }
+rig-memory = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.19.0" }
+rig-service = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.19.0" }
+web-chromium = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.19.0" }
+web-source = { git = "https://github.com/zbynekdrlik/vstack", tag = "v2.19.0" }
+wstack-https = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0" }
+wstack-listen = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0" }
+wstack-look = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0" }
+wstack-page = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0" }
+wstack-state = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0" }
+wstack-tray = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0" }
+wstack-view = { git = "https://github.com/zbynekdrlik/wstack", tag = "v0.33.0" }
 astack-core = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.15.0" }
 astack-loudness = { git = "https://github.com/zbynekdrlik/astack", tag = "v0.15.0" }
 aide = { version = "0.15", features = ["axum", "axum-json"] }
@@ -77,6 +78,10 @@ all = { level = "deny", priority = -1 }
 
 # Without it a second of sound takes the tests longer than a second.
 [profile.dev.package.oxideav-aac]
+opt-level = 3
+[profile.dev.package.symphonia-codec-aac]
+opt-level = 3
+[profile.dev.package.symphonia-core]
 opt-level = 3
 [profile.dev.package.astack-core]
 opt-level = 3

@@ -133,17 +133,8 @@ dependencies = [
  "objc2-foundation",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
  "x11rb",
-]
-
-[[package]]
-name = "arc-swap"
-version = "1.9.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
-dependencies = [
- "rustversion",
 ]
 
 [[package]]
@@ -340,8 +331,8 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "av-capture"
-version = "2.16.1"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.1#77c0f1ba8a3782efe21c5512b659b1b67a69348d"
+version = "2.19.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0#1b692a35843280fa9231aae179f27d998ff93a33"
 dependencies = [
  "anyhow",
  "rig-core",
@@ -351,8 +342,8 @@ dependencies = [
 
 [[package]]
 name = "av-ndi"
-version = "2.16.1"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.1#77c0f1ba8a3782efe21c5512b659b1b67a69348d"
+version = "2.19.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0#1b692a35843280fa9231aae179f27d998ff93a33"
 dependencies = [
  "anyhow",
  "av-capture",
@@ -440,28 +431,6 @@ dependencies = [
  "tower-layer",
  "tower-service",
  "tracing",
-]
-
-[[package]]
-name = "axum-server"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1df331683d982a0b9492b38127151e6453639cd34926eb9c07d4cd8c6d22bfc"
-dependencies = [
- "arc-swap",
- "bytes",
- "either",
- "fs-err",
- "http",
- "http-body",
- "hyper",
- "hyper-util",
- "pin-project-lite",
- "rustls",
- "rustls-pki-types",
- "tokio",
- "tokio-rustls",
- "tower-service",
 ]
 
 [[package]]
@@ -585,8 +554,8 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "burn-geom"
-version = "2.16.1"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.1#77c0f1ba8a3782efe21c5512b659b1b67a69348d"
+version = "2.19.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0#1b692a35843280fa9231aae179f27d998ff93a33"
 dependencies = [
  "crc",
  "image",
@@ -666,8 +635,8 @@ dependencies = [
 
 [[package]]
 name = "camera-box-jxs"
-version = "2.16.1"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.1#77c0f1ba8a3782efe21c5512b659b1b67a69348d"
+version = "2.19.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0#1b692a35843280fa9231aae179f27d998ff93a33"
 dependencies = [
  "libc",
  "rig-core",
@@ -683,10 +652,23 @@ checksum = "bbbad30e4b4c14a39e3cc8aed085a12a327257c316619c93581e017bc52be591"
 
 [[package]]
 name = "card-compute"
-version = "2.16.1"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.1#77c0f1ba8a3782efe21c5512b659b1b67a69348d"
+version = "2.19.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0#1b692a35843280fa9231aae179f27d998ff93a33"
 dependencies = [
  "ash",
+ "tracing",
+]
+
+[[package]]
+name = "card-decode"
+version = "2.19.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0#1b692a35843280fa9231aae179f27d998ff93a33"
+dependencies = [
+ "card-compute",
+ "card-share 2.19.0",
+ "naga",
+ "pixelforge 0.16.0 (git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0)",
+ "pixelforge-ash",
  "tracing",
 ]
 
@@ -704,11 +686,11 @@ dependencies = [
 
 [[package]]
 name = "card-encode"
-version = "2.16.1"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.1#77c0f1ba8a3782efe21c5512b659b1b67a69348d"
+version = "2.19.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0#1b692a35843280fa9231aae179f27d998ff93a33"
 dependencies = [
- "card-share 2.16.1",
- "pixelforge 0.16.0 (git+https://github.com/zbynekdrlik/vstack?tag=v2.16.1)",
+ "card-share 2.19.0",
+ "pixelforge 0.16.0 (git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0)",
  "pixelforge-ash",
  "rustix 1.1.7",
  "tracing",
@@ -727,8 +709,8 @@ dependencies = [
 
 [[package]]
 name = "card-share"
-version = "2.16.1"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.1#77c0f1ba8a3782efe21c5512b659b1b67a69348d"
+version = "2.19.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0#1b692a35843280fa9231aae179f27d998ff93a33"
 dependencies = [
  "ash",
  "libc",
@@ -1455,7 +1437,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1573,7 +1555,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8facec013726209d526295c247544b8a279dc184aaa6e483c7d3903c20ee1f0f"
 dependencies = [
  "autocfg",
- "tokio",
 ]
 
 [[package]]
@@ -1832,7 +1813,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1943,8 +1924,8 @@ dependencies = [
 
 [[package]]
 name = "grid-source"
-version = "2.16.1"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.1#77c0f1ba8a3782efe21c5512b659b1b67a69348d"
+version = "2.19.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0#1b692a35843280fa9231aae179f27d998ff93a33"
 dependencies = [
  "anyhow",
  "camera-box-jxs",
@@ -3042,8 +3023,8 @@ dependencies = [
 
 [[package]]
 name = "ndi-output"
-version = "2.16.1"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.1#77c0f1ba8a3782efe21c5512b659b1b67a69348d"
+version = "2.19.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0#1b692a35843280fa9231aae179f27d998ff93a33"
 dependencies = [
  "anyhow",
  "av-capture",
@@ -3493,7 +3474,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 [[package]]
 name = "pixelforge"
 version = "0.16.0"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.1#77c0f1ba8a3782efe21c5512b659b1b67a69348d"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0#1b692a35843280fa9231aae179f27d998ff93a33"
 dependencies = [
  "futures-channel",
  "futures-core",
@@ -3828,8 +3809,8 @@ dependencies = [
 
 [[package]]
 name = "recording-file"
-version = "2.16.1"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.1#77c0f1ba8a3782efe21c5512b659b1b67a69348d"
+version = "2.19.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0#1b692a35843280fa9231aae179f27d998ff93a33"
 dependencies = [
  "jiff",
  "oxideav-core",
@@ -3914,8 +3895,8 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "rig-computer"
-version = "2.16.1"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.1#77c0f1ba8a3782efe21c5512b659b1b67a69348d"
+version = "2.19.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0#1b692a35843280fa9231aae179f27d998ff93a33"
 dependencies = [
  "nvml-wrapper",
  "tracing",
@@ -3923,8 +3904,8 @@ dependencies = [
 
 [[package]]
 name = "rig-core"
-version = "2.16.1"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.1#77c0f1ba8a3782efe21c5512b659b1b67a69348d"
+version = "2.19.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0#1b692a35843280fa9231aae179f27d998ff93a33"
 dependencies = [
  "libc",
  "tracing",
@@ -3932,8 +3913,8 @@ dependencies = [
 
 [[package]]
 name = "rig-memory"
-version = "2.16.1"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.1#77c0f1ba8a3782efe21c5512b659b1b67a69348d"
+version = "2.19.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0#1b692a35843280fa9231aae179f27d998ff93a33"
 dependencies = [
  "rustix 1.1.7",
  "thiserror 2.0.27",
@@ -3942,8 +3923,8 @@ dependencies = [
 
 [[package]]
 name = "rig-service"
-version = "2.16.1"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.1#77c0f1ba8a3782efe21c5512b659b1b67a69348d"
+version = "2.19.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0#1b692a35843280fa9231aae179f27d998ff93a33"
 dependencies = [
  "serde",
  "serde_json",
@@ -4115,7 +4096,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -4173,7 +4154,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4684,7 +4665,7 @@ dependencies = [
 
 [[package]]
 name = "st-api"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "schemars",
  "serde",
@@ -4694,7 +4675,7 @@ dependencies = [
 
 [[package]]
 name = "st-beside"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "sd-notify",
  "st-send",
@@ -4706,11 +4687,11 @@ dependencies = [
 
 [[package]]
 name = "st-card"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "card-compute",
- "card-encode 2.16.1",
- "card-share 2.16.1",
+ "card-encode 2.19.0",
+ "card-share 2.19.0",
  "naga",
  "st-picture",
  "tempfile",
@@ -4720,7 +4701,7 @@ dependencies = [
 
 [[package]]
 name = "st-core"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4730,7 +4711,7 @@ dependencies = [
 
 [[package]]
 name = "st-desk"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4745,12 +4726,12 @@ dependencies = [
 
 [[package]]
 name = "st-engine"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "burn-geom",
  "camera-box-jxs",
- "card-encode 2.16.1",
+ "card-encode 2.19.0",
  "clap",
  "dlink",
  "futures-util",
@@ -4780,8 +4761,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "st-final"
+version = "1.1.0"
+dependencies = [
+ "anyhow",
+ "card-decode",
+ "card-share 2.19.0",
+ "clap",
+ "grid-source",
+ "openh264",
+ "rig-memory",
+ "rml_rtmp",
+ "st-api",
+ "st-beside",
+ "st-card",
+ "st-engine",
+ "st-picture",
+ "st-send",
+ "st-sound",
+ "symphonia-codec-aac",
+ "symphonia-core",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "wstack-state",
+ "wstack-view",
+]
+
+[[package]]
 name = "st-ndi"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "av-ndi",
@@ -4798,7 +4808,7 @@ dependencies = [
 
 [[package]]
 name = "st-out"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4819,7 +4829,7 @@ dependencies = [
 
 [[package]]
 name = "st-pages"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4836,14 +4846,14 @@ dependencies = [
 
 [[package]]
 name = "st-picture"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "thiserror 2.0.27",
 ]
 
 [[package]]
 name = "st-send"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "rml_rtmp",
  "tokio",
@@ -4852,7 +4862,7 @@ dependencies = [
 
 [[package]]
 name = "st-server"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "aide",
  "anyhow",
@@ -4888,7 +4898,7 @@ dependencies = [
 
 [[package]]
 name = "st-sim"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4908,12 +4918,13 @@ dependencies = [
  "tokio-tungstenite",
  "tracing",
  "tracing-subscriber",
+ "wstack-listen",
  "wstack-state",
 ]
 
 [[package]]
 name = "st-sound"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "oxideav-aac",
  "symphonia-codec-aac",
@@ -4923,7 +4934,7 @@ dependencies = [
 
 [[package]]
 name = "st-tray"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4941,7 +4952,7 @@ dependencies = [
 
 [[package]]
 name = "st-ui"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "console_error_panic_hook",
  "futures-util",
@@ -4962,7 +4973,7 @@ dependencies = [
 
 [[package]]
 name = "st-view"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -4972,6 +4983,7 @@ dependencies = [
  "st-card",
  "st-engine",
  "st-picture",
+ "st-send",
  "tempfile",
  "tracing-subscriber",
  "wstack-view",
@@ -5003,8 +5015,8 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "svt-jpegxs-sys"
-version = "2.16.1"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.1#77c0f1ba8a3782efe21c5512b659b1b67a69348d"
+version = "2.19.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0#1b692a35843280fa9231aae179f27d998ff93a33"
 dependencies = [
  "cmake",
  "libc",
@@ -5194,7 +5206,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.7",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5916,8 +5928,8 @@ dependencies = [
 
 [[package]]
 name = "web-chromium"
-version = "2.16.1"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.1#77c0f1ba8a3782efe21c5512b659b1b67a69348d"
+version = "2.19.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0#1b692a35843280fa9231aae179f27d998ff93a33"
 dependencies = [
  "anyhow",
  "cef",
@@ -5931,8 +5943,8 @@ dependencies = [
 
 [[package]]
 name = "web-source"
-version = "2.16.1"
-source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.16.1#77c0f1ba8a3782efe21c5512b659b1b67a69348d"
+version = "2.19.0"
+source = "git+https://github.com/zbynekdrlik/vstack?tag=v2.19.0#1b692a35843280fa9231aae179f27d998ff93a33"
 dependencies = [
  "anyhow",
  "tracing",
@@ -6010,7 +6022,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6316,11 +6328,10 @@ checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
 
 [[package]]
 name = "wstack-https"
-version = "0.26.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.26.0#0f117a89a65361630d006b6acde72243223daa89"
+version = "0.33.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.33.0#21faa6805b92a3e5fad1f8d8310d7f53dc4d6638"
 dependencies = [
  "axum",
- "axum-server",
  "bytes",
  "http-body-util",
  "hyper-rustls",
@@ -6331,15 +6342,28 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tokio-rustls",
+ "tower-service",
  "tracing",
  "windows 0.62.2",
+ "wstack-keep",
  "x509-parser",
 ]
 
 [[package]]
+name = "wstack-keep"
+version = "0.33.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.33.0#21faa6805b92a3e5fad1f8d8310d7f53dc4d6638"
+dependencies = [
+ "rustix 1.1.7",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "wstack-listen"
-version = "0.26.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.26.0#0f117a89a65361630d006b6acde72243223daa89"
+version = "0.33.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.33.0#21faa6805b92a3e5fad1f8d8310d7f53dc4d6638"
 dependencies = [
  "js-sys",
  "opus",
@@ -6350,8 +6374,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-look"
-version = "0.26.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.26.0#0f117a89a65361630d006b6acde72243223daa89"
+version = "0.33.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.33.0#21faa6805b92a3e5fad1f8d8310d7f53dc4d6638"
 dependencies = [
  "js-sys",
  "leptos",
@@ -6361,16 +6385,16 @@ dependencies = [
 
 [[package]]
 name = "wstack-page"
-version = "0.26.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.26.0#0f117a89a65361630d006b6acde72243223daa89"
+version = "0.33.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.33.0#21faa6805b92a3e5fad1f8d8310d7f53dc4d6638"
 dependencies = [
  "axum",
 ]
 
 [[package]]
 name = "wstack-state"
-version = "0.26.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.26.0#0f117a89a65361630d006b6acde72243223daa89"
+version = "0.33.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.33.0#21faa6805b92a3e5fad1f8d8310d7f53dc4d6638"
 dependencies = [
  "aide",
  "axum",
@@ -6391,8 +6415,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-tray"
-version = "0.26.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.26.0#0f117a89a65361630d006b6acde72243223daa89"
+version = "0.33.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.33.0#21faa6805b92a3e5fad1f8d8310d7f53dc4d6638"
 dependencies = [
  "arboard",
  "gtk",
@@ -6408,8 +6432,8 @@ dependencies = [
 
 [[package]]
 name = "wstack-view"
-version = "0.26.0"
-source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.26.0#0f117a89a65361630d006b6acde72243223daa89"
+version = "0.33.0"
+source = "git+https://github.com/zbynekdrlik/wstack?tag=v0.33.0#21faa6805b92a3e5fad1f8d8310d7f53dc4d6638"
 dependencies = [
  "axum",
  "bytes",

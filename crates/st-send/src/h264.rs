@@ -54,6 +54,40 @@ pub fn with_lengths(data: &[u8]) -> Vec<u8> {
     picture
 }
 
+const CODE: [u8; 4] = [0, 0, 0, 1];
+
+/// The sets of a record with start codes, as a decoder wants them before a key picture.
+pub fn sets(record: &[u8]) -> Option<Vec<u8>> {
+    // What is before the sets says the same as they do.
+    let mut rest = record.get(5..)?;
+    let mut sets = Vec::new();
+    // Those of the stream, and then those of a picture. The bits above the first number are all 1.
+    for bits in [0x1f, 0xff] {
+        let (count, mut more) = rest.split_first()?;
+        for _ in 0..count & bits {
+            let (length, set) = more.split_first_chunk()?;
+            let (set, behind) = set.split_at_checked(u16::from_be_bytes(*length).into())?;
+            sets.extend(CODE);
+            sets.extend(set);
+            more = behind;
+        }
+        rest = more;
+    }
+    Some(sets)
+}
+
+/// A picture with start codes again. Of one that is cut off there is what came.
+pub fn with_codes(mut units: &[u8]) -> Vec<u8> {
+    let mut picture = Vec::with_capacity(units.len());
+    while let Some((length, rest)) = units.split_first_chunk() {
+        let (unit, rest) = rest.split_at(rest.len().min(u32::from_be_bytes(*length) as usize));
+        picture.extend(CODE);
+        picture.extend(unit);
+        units = rest;
+    }
+    picture
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,5 +127,24 @@ mod tests {
         let data =
             [0, 0, 0, 1, 9, 0x10, 0, 0, 1, 0x67, 1, 0, 0, 1, 0x68, 2, 0, 0, 1, 6, 3, 0, 0, 1, 0x65, 4, 5];
         assert_eq!(with_lengths(&data), [0, 0, 0, 2, 6, 3, 0, 0, 0, 3, 0x65, 4, 5]);
+    }
+
+    #[test]
+    fn a_picture_and_its_sets_come_back() {
+        let sets_of = [0, 0, 0, 1, 0x67, 77, 0, 30, 5, 0, 0, 0, 1, 0x68, 0xee, 0x3c];
+        let picture = [0, 0, 0, 1, 6, 3, 0, 0, 0, 1, 0x65, 4, 5];
+        let data = [&sets_of[..], &picture].concat();
+        assert_eq!(sets(&record(&data).unwrap()).unwrap(), sets_of);
+        assert_eq!(with_codes(&with_lengths(&data)), picture);
+    }
+
+    #[test]
+    fn what_is_cut_off_is_bearable() {
+        assert_eq!(with_codes(&[0, 0, 0, 9, 0x65, 4]), [0, 0, 0, 1, 0x65, 4]);
+        assert_eq!(with_codes(&[0, 0, 0]), []);
+        let record = record(&[0, 0, 1, 0x67, 77, 0, 30, 0, 0, 1, 0x68, 0xee]).unwrap();
+        for length in 0..record.len() {
+            assert_eq!(sets(&record[..length]), None, "{length} bytes");
+        }
     }
 }
